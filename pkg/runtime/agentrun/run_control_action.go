@@ -126,7 +126,7 @@ func (v *RunActionValidator) ValidateActionProposal(ctx context.Context, input A
 	if err := validateConversationTaskControl(ctx, v.store, input.Run, target); err != nil {
 		return nil, err
 	}
-	if target.ID == input.Run.ID || target.Kind == models.RunKindConversation {
+	if target.ID == input.Run.ID || foregroundConversationRun(target) {
 		return nil, errors.New("a conversation cannot control its own coordination Run")
 	}
 	if target.Revision != revision {
@@ -209,8 +209,15 @@ func runControlPositiveInt64(value interface{}) (int64, bool) {
 	}
 }
 
+// foregroundConversationRun is a chat reply the person is waiting on. It
+// takes follow-ups instead of run controls; a conversation task's work runs
+// in the background and can be paused or canceled like other work.
+func foregroundConversationRun(run *models.AgentRun) bool {
+	return run.Kind == models.RunKindConversation && run.Context[models.ConversationTaskContextKey] == nil
+}
+
 func ApplicableAgentRunCommands(run *models.AgentRun) []string {
-	if run == nil || models.IsTerminalAgentRunStatus(run.Status) || run.Kind == models.RunKindConversation {
+	if run == nil || models.IsTerminalAgentRunStatus(run.Status) || foregroundConversationRun(run) {
 		return nil
 	}
 	if run.Status == models.AgentRunStatusPaused {

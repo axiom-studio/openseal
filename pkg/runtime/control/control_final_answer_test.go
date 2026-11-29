@@ -10,7 +10,6 @@ import (
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/conversation"
-	"github.com/axiom-studio/openseal/pkg/runtime/conversationrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep/modelsteptest"
 	"github.com/axiom-studio/openseal/pkg/skill"
@@ -240,30 +239,6 @@ func TestFinalAnswerParksForOTPKeepsRunAlive(t *testing.T) {
 	final = requireFinal(t, f.plain("step-3", 3, agentrun.ControlAuthority{}, "What is the code?"))
 	if final.Park != nil {
 		t.Fatalf("park without ask = %#v", final.Park)
-	}
-}
-
-func TestTaskFinalParksOnPendingSetup(t *testing.T) {
-	f := newFinalFixture(t, agentrun.LoopToolCall{ID: "setup", Name: "openseal_skills_request_setup", Arguments: json.RawMessage(`{}`)})
-	f.run.Kind = models.RunKindAgentWork
-	f.run.Context = map[string]interface{}{models.ConversationTaskContextKey: "task-1"}
-	f.governedEntry("setup", models.SkillManagementSkillID, agentrun.SkillActionRequestSetup, map[string]interface{}{
-		"setupRequest": map[string]interface{}{"id": "setup-1", "status": "pending", "runId": f.run.ID, "actionCallId": "action-setup"},
-	})
-	final := requireFinal(t, f.plain("step-2", 2, agentrun.ControlAuthority{TaskWork: true, CanAskUser: true}, "I asked you to connect the account."))
-	park := final.Park
-	if park == nil || park.Deliver || park.Park.Status != models.AgentRunStatusWaitingForEvent || park.Park.Wake == nil ||
-		park.Park.Wake.Type != conversationrun.ConversationTaskSkillSetupWakeType || park.Park.Wake.Reference != "setup-1" ||
-		park.Park.Summary != skillSetupWaitSummary {
-		t.Fatalf("park = %#v", park)
-	}
-	// A kernel resolution receipt clears it.
-	f.run.PendingInterventions = []models.AgentRunIntervention{{ID: "i1", SkillSetupResolution: &models.SkillSetupResolutionReceipt{
-		Scope: f.run.Scope, RunID: f.run.ID, RequestID: "setup-1", ActionCallID: "action-setup", Status: "resolved",
-	}}}
-	final = requireFinal(t, f.plain("step-3", 3, agentrun.ControlAuthority{TaskWork: true}, "Connected; here is the report."))
-	if final.Park != nil {
-		t.Fatalf("park after resolution = %#v", final.Park)
 	}
 }
 

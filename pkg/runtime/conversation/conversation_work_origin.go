@@ -75,7 +75,7 @@ func WorkOriginForState(ctx context.Context, runs models.PortfolioStore, convers
 // chat has ended. Only the canonical task ledger can establish that authority;
 // copied context fields on an unrelated root Run never grant conversation access.
 func conversationTaskWorkOrigin(ctx context.Context, runs models.PortfolioStore, conversations models.ConversationStore, run *models.AgentRun) (*models.AgentRun, *models.Conversation, *models.ChannelMessage, error) {
-	if run == nil || run.Kind != models.RunKindAgentWork || (run.Owner.Type != models.OwnerTypeAgent && run.Owner.Type != models.OwnerTypeTeam) || run.ParentRunID != "" || conversations == nil {
+	if run == nil || run.Kind != models.RunKindConversation || (run.Owner.Type != models.OwnerTypeAgent && run.Owner.Type != models.OwnerTypeTeam) || run.ParentRunID != "" || conversations == nil {
 		return nil, nil, nil, nil
 	}
 	proof, ok := runs.(models.ConversationTaskProofStore)

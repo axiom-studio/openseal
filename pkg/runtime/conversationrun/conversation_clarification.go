@@ -207,7 +207,7 @@ func (s *Scheduler) resumeConversationAnswer(ctx context.Context, conversation *
 		AuthenticatedActor: actor,
 	}
 	payload := map[string]interface{}{"conversationId": conversation.ID, "questionMessageId": q.message.ID, "answerMessageId": answer.ID}
-	if q.run.Kind == models.RunKindAgentWork && q.run.ParentRunID == "" {
+	if q.run.ParentRunID == "" {
 		receipt.ConversationTaskID, _ = q.run.Context[models.ConversationTaskContextKey].(string)
 	}
 	if receipt.ConversationTaskID != "" {

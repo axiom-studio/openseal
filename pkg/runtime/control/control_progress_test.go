@@ -124,36 +124,6 @@ func TestReportProgressEmitsCommentary(t *testing.T) {
 	}
 }
 
-func TestReportProgressTaskWorkActivityOnly(t *testing.T) {
-	f := progressFixture(t,
-		progressCall("commentary", `{"summary":"Drafting the summary.","destination":"commentary"}`),
-		progressCall("default", `{"summary":"Pulled the account history."}`),
-	)
-	authority := agentrun.ControlAuthority{CanReportProgress: true, TaskWork: true}
-	spec := progressSpec(t, authority)
-	props, _ := spec.InputSchema["properties"].(map[string]interface{})
-	if props == nil || !reflect.DeepEqual(props["destination"].(map[string]interface{})["enum"], []string{"activity"}) ||
-		!strings.Contains(spec.Description, "activity-trail") {
-		t.Fatalf("task-work spec = %#v", spec)
-	}
-	for _, id := range []string{"commentary", "default"} {
-		result, err := f.exec.Inline(f.ctx, f.context(id, authority))
-		if err != nil {
-			t.Fatalf("inline %s: %v", id, err)
-		}
-		requirePosted(t, result)
-	}
-	events := f.progressEvents()
-	if len(events) != 2 {
-		t.Fatalf("events = %d", len(events))
-	}
-	for _, event := range events {
-		if event.EventType != "turn.progress" {
-			t.Fatalf("task work published %s", event.EventType)
-		}
-	}
-}
-
 func TestReportProgressRejectsRepeat(t *testing.T) {
 	f := progressFixture(t,
 		progressCall("first", `{"summary":"Found the duplicate charge."}`),

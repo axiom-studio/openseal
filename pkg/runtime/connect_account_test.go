@@ -176,13 +176,3 @@ func TestConnectAppKeyMatchesHostKey(t *testing.T) {
 		t.Fatalf("custom key = %q", key)
 	}
 }
-
-// A request_setup receipt of the previous bundled version still verifies a
-// parked setup task.
-func TestTaskSetupActionMatchesPreviousBundledVersion(t *testing.T) {
-	run := &models.AgentRun{Scope: models.Scope{Kind: "tenant", ID: "one"}, ID: "run"}
-	call := &models.ActionCall{Scope: run.Scope, RunID: run.ID, DeploymentID: "agent", SkillID: models.SkillManagementSkillID, SkillVersion: "1.6.0", Action: agentrun.SkillActionRequestSetup}
-	if !skillbinding.TaskSetupActionMatches(call, run, "agent") {
-		t.Fatal("a 1.6.0 request_setup receipt no longer verifies")
-	}
-}

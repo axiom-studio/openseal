@@ -121,12 +121,16 @@ func ConversationTaskMatchesWorkRun(task *ConversationTask, run *AgentRun) bool 
 		task.TargetAgentID == "" && IsValidOpaqueIdentifier(run.AssignedAgentID, 128)) {
 		return false
 	}
-	if task.Mode == ConversationTaskModeContinuation {
-		thread, _ := run.Context["threadRootMessageId"].(string)
-		return run.Kind == RunKindConversation && task.SourceRunID == run.ID && task.ForegroundDeadline.Equal(run.CreatedAt.Add(ConversationTaskForegroundTimeout)) &&
-			(thread == task.ThreadRootID || thread == "" && task.ThreadRootID == task.SourceMessageID)
+	// A task's work is a chat Run in the source message's thread, whether it
+	// continues the foreground Run or was started beside it.
+	thread, _ := run.Context["threadRootMessageId"].(string)
+	if run.Kind != RunKindConversation || thread != task.ThreadRootID && (thread != "" || task.ThreadRootID != task.SourceMessageID) {
+		return false
 	}
-	return run.Kind == RunKindAgentWork && run.Goal == task.Goal
+	if task.Mode == ConversationTaskModeContinuation {
+		return task.SourceRunID == run.ID && task.ForegroundDeadline.Equal(run.CreatedAt.Add(ConversationTaskForegroundTimeout))
+	}
+	return run.Goal == task.Goal
 }
 
 func ConversationTaskDigest(task *ConversationTask) (string, error) {
@@ -275,10 +279,10 @@ func ValidateConversationTaskCreateRecord(record ConversationTaskCreateRecord) e
 	}
 	t, w, source := record.Task, record.WorkRun, record.SourceRun
 	if t.ID != ConversationTaskID(t.Scope, t.SourceRunID, t.TaskKey) || w.ID != t.WorkRunID || w.Scope != t.Scope || w.Owner != t.Owner ||
-		w.AssignedAgentID != t.TargetAgentID || w.Goal != t.Goal || w.Kind != RunKindAgentWork || w.Source != RunSourceChat ||
+		w.AssignedAgentID != t.TargetAgentID || w.Goal != t.Goal || w.Kind != RunKindConversation || w.Source != RunSourceChat ||
 		w.ParentRunID != "" || w.RootRunID != w.ID || w.ConcurrencyKey != "task:"+t.ID || w.Status != AgentRunStatusQueued || w.ObjectiveID != "" || w.Entrypoint != "" ||
 		w.Context[ConversationTaskContextKey] != t.ID || w.Context[ConversationRunConversationIDContextKey] != t.ConversationID || w.Context[ConversationRunTriggerIDContextKey] != t.SourceMessageID ||
-		w.Context[RunReportingRootRunIDContextKey] != w.ID || source.ID != t.SourceRunID || source.Scope != t.Scope || source.Owner != t.Owner ||
+		!ConversationTaskMatchesWorkRun(t, w) || source.ID != t.SourceRunID || source.Scope != t.Scope || source.Owner != t.Owner ||
 		source.Revision != record.ExpectedSourceRevision+1 || source.Status != AgentRunStatusCompleted || source.Output["summary"] != t.Acknowledgment ||
 		source.Output["conversationTaskWorkRunId"] != w.ID || source.LeaseOwner != "" || source.LeaseExpiresAt != nil || source.CompletedAt == nil ||
 		record.Event.Scope != t.Scope || record.Event.RunID != source.ID || record.Event.CorrelationID != t.ID {

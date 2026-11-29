@@ -99,6 +99,9 @@ func (h *conversationFinalHandler) Deliver(ctx context.Context, d agentrun.Final
 	if err != nil {
 		return agentrun.FinalDeliveryResult{}, err
 	}
+	if err := projectTaskAcknowledgment(ctx, r.conversationStore, run); err != nil {
+		return agentrun.FinalDeliveryResult{}, err
+	}
 	base := map[string]interface{}{"conversationId": conversation.ID, "triggerMessageId": trigger.ID}
 	content := strings.TrimSpace(answer.Answer)
 	guard := d.Guard

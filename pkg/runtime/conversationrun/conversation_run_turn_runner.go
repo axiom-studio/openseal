@@ -535,7 +535,7 @@ func (r *TurnRunner) validateConversationRun(ctx context.Context, run *models.Ag
 		return models.ErrInvalidAgentRun
 	}
 	if taskID, _ := run.Context[models.ConversationTaskContextKey].(string); taskID != "" {
-		task, err := canonicalConversationTaskContinuation(ctx, r.portfolio, run)
+		task, err := canonicalConversationTask(ctx, r.portfolio, run)
 		if err != nil {
 			return err
 		}
@@ -568,7 +568,7 @@ func (r *TurnRunner) conversationTaskResponseReferences(ctx context.Context, run
 		}
 		return result, nil
 	}
-	task, err := canonicalConversationTaskContinuation(ctx, r.portfolio, current)
+	task, err := canonicalConversationTask(ctx, r.portfolio, current)
 	if err != nil || task == nil {
 		return result, err
 	}

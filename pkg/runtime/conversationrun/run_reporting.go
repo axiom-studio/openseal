@@ -171,16 +171,6 @@ func ProjectTerminalRunReporting(ctx context.Context, store models.ConversationS
 	if models.FailedConversationReportCandidate(run) {
 		return ProjectFailedConversationReply(ctx, store, run)
 	}
-	if run.Kind == models.RunKindConversation && run.Context[models.ConversationTaskContextKey] != nil {
-		task, sourceReport, err := conversation.TaskForReport(ctx, store, run)
-		if err != nil {
-			return err
-		}
-		if task == nil || sourceReport || task.Mode != models.ConversationTaskModeContinuation {
-			return models.ErrInvalidConversationTask
-		}
-		return projectConversationTaskContinuationResult(ctx, store, task, run)
-	}
 	rootRunID, _ := run.Context[models.RunReportingRootRunIDContextKey].(string)
 	if strings.TrimSpace(rootRunID) == "" || strings.TrimSpace(rootRunID) != run.ID {
 		return nil
@@ -213,43 +203,21 @@ func ProjectTerminalRunReporting(ctx context.Context, store models.ConversationS
 	if !models.RunReportsMilestone(run, milestone) {
 		return nil
 	}
+	// A task's work Run answers through the chat delivery; the only task
+	// report is its source Run's acknowledgment.
 	task, sourceTaskReport, taskErr := conversation.TaskForReport(ctx, store, run)
 	if taskErr != nil {
 		return taskErr
 	}
+	if task != nil && !sourceTaskReport {
+		return models.ErrInvalidConversationTask
+	}
 	intent := models.MessageIntentUpdate
 	audience := models.ConversationAudience{Kind: models.ConversationAudienceChannel}
 	broadcast := true
-	resolvesMessageID := ""
 	responseMode := ""
 	references := []models.ConversationReference{{Kind: models.ConversationReferenceRun, ID: run.ID}}
 	if task != nil {
-		if !sourceTaskReport {
-			portfolio, ok := store.(models.PortfolioStore)
-			if !ok {
-				return models.ErrInvalidConversationTask
-			}
-			sourceRun, err := portfolio.GetAgentRun(ctx, task.Scope, task.SourceRunID)
-			if err != nil {
-				return err
-			}
-			if sourceRun == nil || sourceRun.Status != models.AgentRunStatusCompleted {
-				return models.ErrInvalidConversationTask
-			}
-			verified, sourceReport, err := conversation.TaskForReport(ctx, store, sourceRun)
-			if err != nil || verified == nil || verified.ID != task.ID || !sourceReport {
-				if err != nil {
-					return err
-				}
-				return models.ErrInvalidConversationTask
-			}
-			// Source and work share the existing outbox, whose concurrent claims
-			// may arrive in either order. Commit the idempotent acknowledgment
-			// before the final result so a fast task cannot speak in reverse.
-			if err := ProjectTerminalRunReporting(ctx, store, sourceRun); err != nil {
-				return err
-			}
-		}
 		source, err := store.GetChannelMessage(ctx, task.Scope, task.ConversationID, task.SourceMessageID)
 		if err != nil {
 			return err
@@ -263,13 +231,13 @@ func ProjectTerminalRunReporting(ctx context.Context, store models.ConversationS
 		// directed question without widening access past those ancestors.
 		audience = models.ConversationAudience{Kind: models.ConversationAudienceChannel}
 		broadcast = source.ThreadRootID == "" || source.BroadcastToChannel
-		content = conversationTaskReportContent(ctx, store, task, sourceTaskReport, run, content)
+		// The acknowledgment leaves the request open, like a continued
+		// task's handoff: the task's own reply resolves it, and a canceled
+		// task gets the same cancellation notice as any chat Run.
+		content = task.Acknowledgment
 		intent = models.MessageIntentAnswer
-		references = append(references, models.ConversationReference{Kind: models.ConversationReferenceTask, ID: task.ID})
-		if sourceTaskReport {
-			resolvesMessageID = task.SourceMessageID
-			references = append(references, models.ConversationReference{Kind: models.ConversationReferenceRun, ID: task.WorkRunID})
-		}
+		references = append(references, models.ConversationReference{Kind: models.ConversationReferenceTask, ID: task.ID},
+			models.ConversationReference{Kind: models.ConversationReferenceRun, ID: task.WorkRunID})
 	}
 	replyTo := rootMessageID
 	if task == nil && RoutineOccurrenceRun(run) {
@@ -285,7 +253,7 @@ func ProjectTerminalRunReporting(ctx context.Context, store models.ConversationS
 	request := conversation.PostChannelMessageRequest{
 		Scope: run.Scope, ConversationID: channel.ID, ExpectedRevision: channel.Revision,
 		Sender:            models.ConversationParticipant{Type: models.ConversationParticipantAgent, ID: run.AssignedAgentID},
-		SenderDisplayName: "Agent", Intent: intent, Content: content, ResolvesMessageID: resolvesMessageID,
+		SenderDisplayName: "Agent", Intent: intent, Content: content,
 		Audience: audience, ReplyToMessageID: replyTo, BroadcastToChannel: broadcast,
 		ResponseMode:   responseMode,
 		References:     references,

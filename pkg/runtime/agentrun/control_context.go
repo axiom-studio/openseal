@@ -26,7 +26,6 @@ type ControlAuthority struct {
 	DelegateTargets   []HostedAgentTarget
 	Operations        []HostedRunbookOperation
 	TaskStart         *models.HostedConversationTaskContext // offered iff non-nil && CanStart && !VoiceCallStarted
-	TaskWork          bool                                  // the Run is the work of a conversation task
 	CanReportProgress bool
 	CanReact          bool
 	CanAskUser        bool

@@ -153,6 +153,7 @@ func TestSkillSetupTaskOriginSupportsIndependentWorkAndExactForkLineage(t *testi
 				child.ID = "setup-child"
 				child.ParentRunID = run.ID
 				child.Source = models.RunSourceFork
+				child.Kind = models.RunKindAgentWork
 				if err := store.CreateAgentRun(t.Context(), child); err != nil {
 					t.Fatal(err)
 				}
@@ -164,7 +165,7 @@ func TestSkillSetupTaskOriginSupportsIndependentWorkAndExactForkLineage(t *testi
 				// proposal and inline execution; seed its running state here to keep
 				// this test focused on origin resolution.
 				now := time.Now().UTC()
-				claimed, err := store.ClaimNextAgentRun(t.Context(), models.AgentRunClaim{Scope: run.Scope, Kind: models.RunKindAgentWork, WorkerID: "setup-worker",
+				claimed, err := store.ClaimNextAgentRun(t.Context(), models.AgentRunClaim{Scope: run.Scope, Kind: models.RunKindConversation, WorkerID: "setup-worker",
 					AssignedAgentID: run.AssignedAgentID, Now: now, LeaseDuration: time.Minute, AgingInterval: time.Minute, MaxActiveForAgent: 4})
 				if err != nil || claimed == nil || claimed.ID != run.ID {
 					t.Fatalf("claim task work: %#v %v", claimed, err)

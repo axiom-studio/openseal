@@ -129,35 +129,6 @@ func TestDecisionRunOffersOnlyDecisionTool(t *testing.T) {
 	assertOnlyFinalTool(t, authority, agentrun.FinalModeDecision, models.ControlToolRequestDecision)
 }
 
-func TestTaskWorkerForksSelfOnlyAndCannotDelegateOrStartTasks(t *testing.T) {
-	scope := models.Scope{Kind: "tenant", ID: "control-authority"}
-	catalog := controlAuthorityTeamCatalog(scope)
-
-	// The same Team Run outside a task may fork to and delegate to the reviewer.
-	ordinary := resolveControlAuthorityForTest(t, AuthorityInput{
-		Run: controlAuthorityTeamRun(scope, map[string]interface{}{}), DeploymentID: "lead", Catalog: catalog,
-	})
-	want := []agentrun.HostedAgentTarget{{ID: "reviewer", DisplayName: "Reviewer", Purpose: "Review"}}
-	if !ordinary.ForkAllowed || !reflect.DeepEqual(ordinary.ForkTargets, want) || !reflect.DeepEqual(ordinary.DelegateTargets, want) || ordinary.TaskWork {
-		t.Fatalf("ordinary authority = %#v", ordinary)
-	}
-
-	worker := resolveControlAuthorityForTest(t, AuthorityInput{
-		Run: controlAuthorityTeamRun(scope, map[string]interface{}{models.ConversationTaskContextKey: "task-1"}), DeploymentID: "lead", Catalog: catalog,
-		Operations: []agentrun.HostedRunbookOperation{{Name: "op"}},
-	})
-	if !worker.ForkAllowed || len(worker.ForkTargets) != 0 || len(worker.DelegateTargets) != 0 || !worker.TaskWork {
-		t.Fatalf("task worker authority = %#v", worker)
-	}
-	if worker.TaskStart != nil && worker.TaskStart.CanStart {
-		t.Fatalf("task worker may start tasks: %#v", worker.TaskStart)
-	}
-	got := offeredControlTools(worker)
-	if !reflect.DeepEqual(got, []string{"turn_report_progress", "wait", "start_subagents", "run_operation"}) {
-		t.Fatalf("task worker offered = %v", got)
-	}
-}
-
 func TestForkChildCannotFork(t *testing.T) {
 	scope := models.Scope{Kind: "tenant", ID: "control-authority"}
 	run := controlAuthorityTeamRun(scope, map[string]interface{}{})

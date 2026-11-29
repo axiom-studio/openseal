@@ -5,7 +5,7 @@ import "github.com/axiom-studio/openseal/pkg/models"
 // Use only after conversationWorkOrigin has verified the canonical origin.
 func ClarificationReferences(run *models.AgentRun) []models.ConversationReference {
 	references := []models.ConversationReference{{Kind: models.ConversationReferenceRun, ID: run.ID}}
-	if run.Kind == models.RunKindAgentWork && run.ParentRunID == "" {
+	if run.ParentRunID == "" {
 		if taskID, ok := run.Context[models.ConversationTaskContextKey].(string); ok && taskID != "" {
 			references = append(references, models.ConversationReference{Kind: models.ConversationReferenceTask, ID: taskID})
 		}

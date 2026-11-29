@@ -243,8 +243,10 @@ func TestConversationTaskContinuationTerminalReportingReusesCanonicalAnswer(t *t
 	}
 }
 
-func TestConversationTaskContinuationFailureAndCancellationReportOnce(t *testing.T) {
-	for _, status := range []models.AgentRunStatus{models.AgentRunStatusFailed, models.AgentRunStatusCanceled} {
+// A canceled task gets the canceled-run notice of the conversation
+// scheduler, like any chat Run; only failure is a terminal report.
+func TestConversationTaskContinuationFailureReportsOnce(t *testing.T) {
+	for _, status := range []models.AgentRunStatus{models.AgentRunStatusFailed} {
 		t.Run(string(status), func(t *testing.T) {
 			store, result, _, _ := promotedContinuationAuthorityFixture(t, "continued-"+string(status))
 			run := finishContinuationAuthorityRun(t, store, result.WorkRun, status)

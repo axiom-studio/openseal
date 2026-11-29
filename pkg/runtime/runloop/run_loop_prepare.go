@@ -244,9 +244,6 @@ func (p *CatalogModelStepPreparer) system(binding *agentrun.TurnRunnerBinding, s
 	texts := map[string]string{}
 	if offered[string(models.ControlToolReportProgress)] {
 		texts[modelstep.LoopSectionProgressRules] = modelstep.LoopProgressRulesText
-		if binding.Authority.TaskWork {
-			texts[modelstep.LoopSectionProgressRules] = modelstep.LoopProgressRulesTaskWorkText
-		}
 	}
 	if offered[string(models.ControlToolStartTask)] {
 		texts[modelstep.LoopSectionConversationTasks] = modelstep.LoopConversationTasksText

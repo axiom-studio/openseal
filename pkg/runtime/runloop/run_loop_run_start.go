@@ -177,13 +177,9 @@ func rateLimitedSourceNote(run *models.AgentRun, sessionID string, step *models.
 	return nil
 }
 
-// runStartSetupPendingNote follows pendingSkillSetupID and builds the same
-// entry as pendingSkillSetupNote (id, source key, text, data), for foreground
-// Runs only.
+// runStartSetupPendingNote finds the newest pending setup form and builds
+// the same entry as PendingSkillSetupNote (id, source key, text, data).
 func runStartSetupPendingNote(run *models.AgentRun, sessionID string, step *models.AgentTurn, views []control.GovernedToolView) *models.SessionEntry {
-	if control.IsBackgroundTaskRun(run) {
-		return nil
-	}
 	for index := len(views) - 1; index >= 0; index-- {
 		view := views[index]
 		if view.SkillID != models.SkillManagementSkillID || view.Status != string(models.ActionCallStatusSucceeded) ||

@@ -98,9 +98,10 @@ func (r *ConversationTaskContinuationReconciler) ReconcileScope(ctx context.Cont
 	return results, nil
 }
 
-// canonicalConversationTaskContinuation proves a task lane using the ledger,
-// never a Run context marker supplied by an adapter or a model.
-func canonicalConversationTaskContinuation(ctx context.Context, store interface{}, run *models.AgentRun) (*models.ConversationTask, error) {
+// canonicalConversationTask proves a task's work Run, continued or started
+// beside the chat, using the ledger, never a Run context marker supplied by
+// an adapter or a model.
+func canonicalConversationTask(ctx context.Context, store interface{}, run *models.AgentRun) (*models.ConversationTask, error) {
 	if run == nil {
 		return nil, models.ErrInvalidAgentRun
 	}
@@ -116,7 +117,7 @@ func canonicalConversationTaskContinuation(ctx context.Context, store interface{
 	if err != nil {
 		return nil, err
 	}
-	if task == nil || task.Mode != models.ConversationTaskModeContinuation {
+	if task == nil {
 		return nil, models.ErrInvalidConversationTask
 	}
 	proof, ok := store.(models.ConversationTaskProofStore)

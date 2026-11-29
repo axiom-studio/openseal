@@ -62,14 +62,12 @@ func ResolveControlAuthority(ctx context.Context, in AuthorityInput) (agentrun.C
 	if scope.Kind == "" && scope.ID == "" {
 		scope = skill.ScopeReference{Kind: run.Scope.Kind, ID: run.Scope.ID}
 	}
-	taskWork := run.Kind == models.RunKindAgentWork && run.Context[models.ConversationTaskContextKey] != nil
 	conversationID, _ := run.Context[models.ConversationRunConversationIDContextKey].(string)
 	triggerID, _ := run.Context[models.ConversationRunTriggerIDContextKey].(string)
 	chatReply := strings.TrimSpace(conversationID) != "" && strings.TrimSpace(triggerID) != ""
 	voiceCall := run.Context["voiceCallStarted"] == true
 
 	authority.VisualAllowed = mode == agentrun.FinalModeDefault
-	authority.TaskWork = taskWork
 	authority.CanReportProgress = true
 	authority.CanWait = !chatReply
 	authority.VoiceCallStarted = voiceCall
@@ -79,15 +77,12 @@ func ResolveControlAuthority(ctx context.Context, in AuthorityInput) (agentrun.C
 	if err != nil {
 		return agentrun.ControlAuthority{}, fmt.Errorf("resolve eligible Agent targets: %w", err)
 	}
-	// No nested model forks (DI-15). Targets exclude the current Agent, so a
-	// task worker, which may fork only itself, gets none (self only).
+	// No nested model forks (DI-15).
 	authority.ForkAllowed = run.Source != models.RunSourceFork
-	if authority.ForkAllowed && !taskWork {
+	if authority.ForkAllowed {
 		authority.ForkTargets = targets
 	}
-	if !taskWork {
-		authority.DelegateTargets = append([]agentrun.HostedAgentTarget(nil), targets...)
-	}
+	authority.DelegateTargets = append([]agentrun.HostedAgentTarget(nil), targets...)
 
 	tasks, err := conversationrun.ResolveCatalogConversationTaskContext(ctx, in.Catalog, run, in.ConversationTasks)
 	if err != nil {

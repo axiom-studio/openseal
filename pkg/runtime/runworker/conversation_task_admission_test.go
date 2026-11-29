@@ -42,11 +42,11 @@ func TestConversationTaskForegroundReserveLeavesFourthSlotForConversation(t *tes
 			tasks[i] = storetest.CreateConversationTaskAdmissionTask(t, store, fmt.Sprintf("reserve-%d", i))
 		}
 		scheduler := agentrun.NewScheduler(store, models.WithClock(func() time.Time { return now }))
-		request := agentrun.ClaimRequest{Scope: tasks[0].Task.Scope, Kind: models.RunKindAgentWork, WorkerID: "worker",
+		request := agentrun.ClaimRequest{Scope: tasks[0].Task.Scope, Kind: models.RunKindConversation, WorkerID: "worker",
 			AssignedAgentID: tasks[0].Task.TargetAgentID, MaxActiveForAgent: 4, ConversationTaskForegroundReserve: 1}
 		for i := 0; i < 3; i++ {
 			decision, err := scheduler.ClaimNextDecision(t.Context(), request)
-			if err != nil || decision.Run == nil || decision.Run.Kind != models.RunKindAgentWork {
+			if err != nil || decision.Run == nil || decision.Run.Kind != models.RunKindConversation {
 				t.Fatalf("claim %d: %#v %v", i, decision, err)
 			}
 		}
@@ -66,15 +66,14 @@ func TestConversationTaskForegroundReserveLeavesFourthSlotForConversation(t *tes
 		if err := store.CreateAgentRun(t.Context(), foreground); err != nil {
 			t.Fatal(err)
 		}
-		claim := storetest.ConversationTaskAdmissionClaim(now, 0)
-		claim.Kind = models.RunKindConversation
+		// Task work and the foreground are both chat Runs; the reserve keeps
+		// the fourth slot for the foreground.
+		claim := storetest.ConversationTaskAdmissionClaim(now, 1)
 		claimed, err := store.ClaimNextAgentRun(t.Context(), claim)
 		if err != nil || claimed == nil || claimed.ID != foreground.ID {
 			t.Fatalf("foreground fourth slot: %#v %v", claimed, err)
 		}
 		// The reserve does not bypass the existing ceiling when that slot is held.
-		claim.ConversationTaskForegroundReserve = 1
-		claim.Kind = models.RunKindAgentWork
 		decision, err = store.ClaimNextAgentRunWithDecision(t.Context(), claim)
 		if err != nil {
 			t.Fatal(err)
@@ -253,6 +252,7 @@ func TestConversationTaskForegroundReservePreservesOrdinaryAndDefaultPolicy(t *t
 			}
 		}
 		claim := storetest.ConversationTaskAdmissionClaim(time.Now(), 1)
+		claim.Kind = models.RunKindAgentWork
 		for i := 0; i < 4; i++ {
 			run, err := store.ClaimNextAgentRun(t.Context(), claim)
 			if err != nil || run == nil {

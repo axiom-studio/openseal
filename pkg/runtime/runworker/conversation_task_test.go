@@ -57,7 +57,7 @@ func TestConversationTaskAdmissionConcurrentReplayAndProvenance(t *testing.T) {
 		t.Fatal("task did not retain canonical source provenance")
 	}
 	work := accepted.WorkRun
-	if work.ParentRunID != "" || work.RootRunID != work.ID || work.Kind != models.RunKindAgentWork || work.ConcurrencyKey != "task:"+accepted.Task.ID || work.Context["voiceCallStarted"] != nil {
+	if work.ParentRunID != "" || work.RootRunID != work.ID || work.Kind != models.RunKindConversation || work.ConcurrencyKey != "task:"+accepted.Task.ID || work.Context["voiceCallStarted"] != nil {
 		t.Fatalf("work retained foreground ownership: %#v", work)
 	}
 	current, err := store.GetAgentRun(t.Context(), source.Scope, source.ID)
@@ -181,9 +181,9 @@ func TestConversationTaskReportingPreservesOriginalReadersAndThread(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The completed work answers through the chat delivery, so its own
+			// terminal report posts nothing; only the acknowledgment reports.
 			work := externalconversationtest.CompleteTerminalReportingRun(t, store, accepted.WorkRun, time.Now())
-			// Deliver a final claim first, as a concurrent outbox worker or a fast
-			// completed task can do. It must durably post the acknowledgment first.
 			if err := conversationrun.ProjectTerminalRunReporting(t.Context(), store, work); err != nil {
 				t.Fatal(err)
 			}
@@ -217,8 +217,8 @@ func TestConversationTaskReportingPreservesOriginalReadersAndThread(t *testing.T
 					t.Fatalf("private source widened report visibility: %v", err)
 				}
 			}
-			if count != 2 {
-				t.Fatalf("expected one acknowledgment and one final: %d", count)
+			if count != 1 {
+				t.Fatalf("expected one acknowledgment: %d", count)
 			}
 		})
 	}
@@ -226,12 +226,12 @@ func TestConversationTaskReportingPreservesOriginalReadersAndThread(t *testing.T
 
 func TestConversationTaskLifecycleKeepsStatusForegroundAndCancelGoverned(t *testing.T) {
 	store := kerneltest.NewStore(t)
-	source, turn, conversation, trigger := settledWorkerTaskFixture(t, store)
+	source, turn, conversation, _ := settledWorkerTaskFixture(t, store)
 	first, err := conversationrun.NewConversationTaskService(store).Start(t.Context(), conversationruntest.TaskStartRequest(t, store, source, turn))
 	if err != nil {
 		t.Fatal(err)
 	}
-	held, err := store.ClaimNextAgentRun(t.Context(), models.AgentRunClaim{Scope: source.Scope, Kind: models.RunKindAgentWork, WorkerID: "background", Now: time.Now(), LeaseDuration: time.Minute, AgingInterval: time.Minute, MaxActiveForAgent: 4})
+	held, err := store.ClaimNextAgentRun(t.Context(), models.AgentRunClaim{Scope: source.Scope, Kind: models.RunKindConversation, WorkerID: "background", Now: time.Now(), LeaseDuration: time.Minute, AgingInterval: time.Minute, MaxActiveForAgent: 4})
 	if err != nil || held == nil || held.ID != first.WorkRun.ID {
 		t.Fatalf("hold background: %#v %v", held, err)
 	}
@@ -300,6 +300,8 @@ func TestConversationTaskLifecycleKeepsStatusForegroundAndCancelGoverned(t *test
 	if cancelled.Status != models.AgentRunStatusCanceled || still.Status != models.AgentRunStatusRunning {
 		t.Fatal("governed cancellation affected unrelated work")
 	}
+	// The work answers through the chat delivery; its summary is never
+	// posted by terminal reporting, which posts only the acknowledgment.
 	terminal, _, err := activity.NewRunActivityService(store, store).TransitionRun(t.Context(), held.Scope, held.ID, activity.RunTransitionRequest{ExpectedRevision: still.Revision, Status: models.AgentRunStatusCompleted, Output: map[string]interface{}{"summary": "The release review found two fixes."}})
 	if err != nil {
 		t.Fatal(err)
@@ -307,50 +309,24 @@ func TestConversationTaskLifecycleKeepsStatusForegroundAndCancelGoverned(t *test
 	if err := conversationrun.ProjectTerminalRunReporting(t.Context(), store, terminal); err != nil {
 		t.Fatal(err)
 	}
-	if err := conversationrun.ProjectTerminalRunReporting(t.Context(), store, terminal); err != nil {
+	worker := externalconversationtest.TerminalReportingWorker(t, store, time.Now())
+	if _, err := worker.ProcessBatch(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	messages, err := store.ListChannelMessages(t.Context(), models.ChannelMessageFilter{Scope: source.Scope, ConversationID: conversation.ID, Limit: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ackSequence, resultSequence := int64(0), int64(0)
+	acks := 0
 	for _, message := range messages {
 		if message.Content == first.Task.Acknowledgment {
-			if ackSequence != 0 {
-				t.Fatal("duplicate acknowledgment")
-			}
-			ackSequence = message.Sequence
+			acks++
 		}
 		if message.Content == "The release review found two fixes." {
-			if resultSequence != 0 {
-				t.Fatal("duplicate final result")
-			}
-			resultSequence = message.Sequence
-			if message.ReplyToMessageID != trigger.ID || message.ThreadRootID != trigger.ID || len(message.References) != 2 || message.References[1].Kind != models.ConversationReferenceTask || message.References[1].ID != first.Task.ID {
-				t.Fatalf("final lost canonical task/thread identity: %#v", message)
-			}
+			t.Fatalf("terminal reporting posted the raw summary: %#v", message)
 		}
 	}
-	if ackSequence == 0 || resultSequence <= ackSequence {
-		t.Fatalf("final preceded durable acknowledgment: ack=%d final=%d", ackSequence, resultSequence)
-	}
-	snapshot, err := conversationrun.NewConversationTaskService(store).Get(t.Context(), conversationrun.GetConversationTaskRequest{Scope: source.Scope, Owner: source.Owner, ConversationID: conversation.ID, AuthenticatedActor: trigger.Sender, TaskID: first.Task.ID})
-	if err != nil || snapshot.TerminalReportMessageID == "" {
-		t.Fatalf("terminal delivery receipt missing: %#v %v", snapshot, err)
-	}
-	worker := externalconversationtest.TerminalReportingWorker(t, store, time.Now())
-	if _, err := worker.ProcessBatch(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	messagesAfter, _ := store.ListChannelMessages(t.Context(), models.ChannelMessageFilter{Scope: source.Scope, ConversationID: conversation.ID, Limit: 100})
-	count := 0
-	for _, message := range messagesAfter {
-		if message.Content == "The release review found two fixes." {
-			count++
-		}
-	}
-	if count != 1 {
-		t.Fatal("outbox replay duplicated independently completed work")
+	if acks != 1 {
+		t.Fatalf("acknowledgments = %d", acks)
 	}
 }

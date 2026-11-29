@@ -154,7 +154,7 @@ func (s *Service) RespondAgentRequest(ctx context.Context, req RespondAgentReque
 		if err != nil {
 			return nil, err
 		}
-		if task != nil && task.Mode == models.ConversationTaskModeContinuation {
+		if task != nil {
 			child.Kind = models.RunKindAgentWork
 		}
 		entrypoint, err := agentrun.RequestedAcceptedChildEntrypoint(updated.SharedContext)

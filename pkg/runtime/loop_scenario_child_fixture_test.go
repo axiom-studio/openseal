@@ -37,6 +37,9 @@ type childFixture struct {
 	authority func(run *models.AgentRun, authority *agentrun.ControlAuthority)
 	// claims counts claims per Run.
 	claims map[string]int
+	// capabilities are the Skills a model Run is offered without loading
+	// them; zero offers none.
+	capabilities modelstep.CapabilitySetConfig
 }
 
 type childTestStore interface {
@@ -293,6 +296,7 @@ func (c *childFixture) bindingFor(run *models.AgentRun) *agentrun.TurnRunnerBind
 	host := looptest.FakeStepHost{ScriptedModel: c.Model, FakeHostTools: c.Tools}
 	preparer := runloop.NewCatalogModelStepPreparer(runloop.CatalogModelStepPreparerConfig{
 		AgentInstructions: []string{"You are " + run.AssignedAgentID + ", the fixture Agent."},
+		Capabilities:      c.capabilities,
 	})
 	producer, err := modelstep.NewProducer(host, preparer, c.Store)
 	if err != nil {
@@ -304,7 +308,7 @@ func (c *childFixture) bindingFor(run *models.AgentRun) *agentrun.TurnRunnerBind
 		ModelProvider: string(looptest.ModelProvider), Model: looptest.ModelName,
 		Producer: producer, Host: host, Authority: control,
 		Preparers: []agentrun.StepPreparer{runloop.NewRunStartPreparer(c.Store.(models.AgentSessionStore), c.Store, c.Store)},
-		Tools:     c.Dispatcher.ForClaim(runloop.LoopToolClaim{}),
+		Tools:     c.Dispatcher.ForClaim(runloop.LoopToolClaim{CapabilityConfig: c.capabilities}),
 	}
 	if _, decision := run.Context[agentrun.AgentRequestInboxContextKey]; !decision {
 		binding.ModelActions = append([]capability.ModelAction(nil), c.Offered...)

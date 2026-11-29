@@ -242,9 +242,6 @@ func (s *Scheduler) ReconcileScope(ctx context.Context, scope models.Scope) (*Re
 		return nil, err
 	}
 	result := &ReconcileResult{}
-	if err := s.reconcileSkillSetupTasks(ctx, scope, result); err != nil {
-		return result, err
-	}
 	if err := s.reconcileConversationQuestions(ctx, scope, result); err != nil {
 		return result, err
 	}

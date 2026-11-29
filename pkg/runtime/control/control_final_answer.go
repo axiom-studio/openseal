@@ -241,7 +241,7 @@ func (x *Executor) finalPark(ctx context.Context, cc agentrun.ControlContext, an
 	if err != nil {
 		return nil, err
 	}
-	plan := finalAnswerPark(cc.Run, views, cc.Authority.CanAskUser, answer, cc.Run.PendingInterventions)
+	plan := finalAnswerPark(cc.Run, views, cc.Authority.CanAskUser, answer)
 	if plan == nil {
 		return nil, nil
 	}

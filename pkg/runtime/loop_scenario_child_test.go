@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/axiom-studio/openseal/pkg/models"
+	"github.com/axiom-studio/openseal/pkg/presentation"
 	"github.com/axiom-studio/openseal/pkg/runbook"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/conversationrun"
@@ -544,8 +545,102 @@ func TestLoopConversationTaskStartsWithoutPark(t *testing.T) {
 				rendered = text
 			}
 		}
-		if header, _, _ := strings.Cut(rendered, "\n"); !strings.Contains(header, looptest.FixtureAgent) || !strings.HasPrefix(header, "[Agent") {
+		// The task answered as the Agent itself, from its own session, so the
+		// chat sees its own reply made elsewhere.
+		if header, _, _ := strings.Cut(rendered, "\n"); !strings.HasPrefix(header, "["+looptest.FixtureAgent+" (you, elsewhere") {
 			t.Fatalf("report renders as %q, want a header from the task's Agent", rendered)
+		}
+	})
+}
+
+// A background task answers through the same chat delivery as a direct
+// reply: an image it links is stored, the link points at the stored file,
+// and the file is attached next to the Run and Task references.
+func TestLoopConversationTaskAnswerAttachesLinkedImage(t *testing.T) {
+	looptest.EachStore(t, "child_task_image", func(t *testing.T, store models.KernelStore) {
+		const ack = "On it, I will chart the revenue in the background."
+		taskStep := func(v looptest.StepView) bool {
+			for _, text := range v.UserTexts() {
+				if strings.Contains(text, "Chart the quarterly revenue") && !strings.Contains(text, "chart the revenue please") {
+					return true
+				}
+			}
+			return false
+		}
+		c := newChildFixture(t, store, looptest.WithRules(
+			&looptest.ModelRule{Name: "chart", When: taskStep, Times: 1, Reply: func(v looptest.StepView) models.ModelStepResult {
+				return looptest.Act("Drawing the chart.", looptest.Call(looptest.GovernedTool(v, "lookup"), map[string]any{"id": "revenue"}))
+			}},
+			&looptest.ModelRule{Name: "task-answer", When: taskStep, Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Say("Revenue grew 4%.\n\n![Revenue](images/revenue.png)")
+			}},
+			&looptest.ModelRule{Name: "start", Times: 1, Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Act("", looptest.Call(string(models.ControlToolStartTask), map[string]any{"goal": "Chart the quarterly revenue", "acknowledgment": ack}))
+			}},
+		))
+		c.capabilities = modelstep.CapabilitySetConfig{PinnedSkillIDs: []string{looptest.FixtureSkillID}}
+		c.Dispatch.On("lookup", func(agentrun.ActionDispatchInput) (map[string]interface{}, error) {
+			return map[string]interface{}{"artifactRefs": []interface{}{
+				map[string]interface{}{"id": "revenue-png", "version": 3, "path": "images/revenue.png"},
+			}}, nil
+		})
+		c.authority = func(run *models.AgentRun, a *agentrun.ControlAuthority) {
+			if run.Kind == models.RunKindConversation && run.Context[models.ConversationTaskContextKey] == nil {
+				conversationID, _ := run.Context[models.ConversationRunConversationIDContextKey].(string)
+				threadRootID, _ := run.Context["threadRootMessageId"].(string)
+				a.TaskStart = &models.HostedConversationTaskContext{ConversationID: conversationID, ThreadRootID: threadRootID, CanStart: true}
+			}
+		}
+		conversation, source := c.StartChat("chart the revenue please")
+		if _, ended := c.drive(source.ID); ended.Status != models.AgentRunStatusCompleted {
+			t.Fatalf("source = %s", ended.Status)
+		}
+		tasks, err := c.Chats.(models.ConversationTaskKernelStore).ListConversationTasks(c.Ctx, models.ConversationTaskFilter{
+			Scope: c.Scope, Owner: source.Owner, ConversationID: conversation.ID, Limit: 10,
+		})
+		if err != nil || len(tasks) != 1 || tasks[0].WorkRun == nil {
+			t.Fatalf("tasks = %#v, %v", tasks, err)
+		}
+		task, work := tasks[0].Task, tasks[0].WorkRun
+		if work.Kind != models.RunKindConversation {
+			t.Fatalf("task work kind = %s, want a chat Run", work.Kind)
+		}
+		c.work(6)
+		c.MustStatus(work, models.AgentRunStatusCompleted)
+
+		var answer *models.ChannelMessage
+		for _, m := range c.Messages(conversation.ID) {
+			if strings.Contains(m.Content, "Revenue grew 4%") {
+				answer = m
+			}
+		}
+		if answer == nil {
+			t.Fatalf("no task answer in %s", looptest.DescribeMessages(c.Messages(conversation.ID)))
+		}
+		if want := "Revenue grew 4%.\n\n![Revenue](" + presentation.ArtifactContentURL("revenue-png", 3) + ")"; answer.Content != want {
+			t.Fatalf("answer = %q, want %q", answer.Content, want)
+		}
+		if answer.ReplyToMessageID != task.SourceMessageID || answer.ResolvesMessageID != task.SourceMessageID {
+			t.Fatalf("answer does not reply to and resolve the request: %#v", answer)
+		}
+		want := map[models.ConversationReference]bool{
+			{Kind: models.ConversationReferenceRun, ID: work.ID}:                        false,
+			{Kind: models.ConversationReferenceTask, ID: task.ID}:                       false,
+			{Kind: models.ConversationReferenceArtifact, ID: "revenue-png", Version: 3}: false,
+		}
+		for _, reference := range answer.References {
+			if _, ok := want[reference]; ok {
+				want[reference] = true
+			}
+		}
+		for reference, found := range want {
+			if !found {
+				t.Fatalf("answer references %#v lack %#v", answer.References, reference)
+			}
+		}
+		found, err := conversationrun.FindConversationTaskResultMessage(c.Ctx, c.Chats, task, c.MustRun(work.ID))
+		if err != nil || found == nil || found.ID != answer.ID {
+			t.Fatalf("task result message = %#v, %v", found, err)
 		}
 	})
 }

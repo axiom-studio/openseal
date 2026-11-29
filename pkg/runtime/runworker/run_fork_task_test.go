@@ -32,7 +32,7 @@ func claimedForkTaskFixture(t *testing.T) (*sqlite.Store, *models.AgentRun, *mod
 	root.Revision++
 	storetest.UpdateRun(t, store, root, root.Revision-1)
 	claimed, err := store.ClaimNextAgentRun(t.Context(), models.AgentRunClaim{
-		Scope: accepted.Task.Scope, Kind: models.RunKindAgentWork, AssignedAgentID: accepted.Task.TargetAgentID,
+		Scope: accepted.Task.Scope, Kind: models.RunKindConversation, AssignedAgentID: accepted.Task.TargetAgentID,
 		WorkerID: "fork-worker", Now: time.Now(), LeaseDuration: time.Minute, AgingInterval: time.Minute,
 	})
 	if err != nil || claimed == nil || claimed.ID != accepted.WorkRun.ID {

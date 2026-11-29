@@ -225,6 +225,7 @@ func TestConversationTaskSQLScopedPaginationAndCurrentWorkStatus(t *testing.T) {
 			record := conversationTaskSQLRecord(t, fixture.store, suffix)
 			if suffix == "page-c" {
 				record.Task.ThreadRootID = "other-thread"
+				record.WorkRun.Context["threadRootMessageId"] = "other-thread"
 				record.Task.RequestDigest, _ = models.ConversationTaskDigest(record.Task)
 			}
 			if _, err := fixture.store.CreateConversationTask(t.Context(), record); err != nil {

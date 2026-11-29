@@ -244,7 +244,7 @@ func TestStartTaskCompletesForegroundWithAcknowledgmentAtomically(t *testing.T) 
 			source.Output["conversationTaskWorkRunId"] != work.ID || source.Revision != f.run.Revision+1 {
 			t.Fatalf("source = %#v", source)
 		}
-		if work.Kind != models.RunKindAgentWork || work.Status != models.AgentRunStatusQueued || work.Goal != startTaskTestGoal ||
+		if work.Kind != models.RunKindConversation || work.Status != models.AgentRunStatusQueued || work.Goal != startTaskTestGoal ||
 			work.ParentRunID != "" || work.RootRunID != work.ID || task.Acknowledgment != startTaskTestAck {
 			t.Fatalf("work = %#v task = %#v", work, task)
 		}

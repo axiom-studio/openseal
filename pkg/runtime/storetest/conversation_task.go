@@ -56,12 +56,11 @@ func ConversationTaskRecord(t testing.TB, store ConversationTaskStore, suffix st
 	if err != nil {
 		t.Fatal(err)
 	}
-	work := &models.AgentRun{ID: workID, Scope: scope, Kind: models.RunKindAgentWork, RootRunID: workID, Owner: owner, AssignedAgentID: owner.ID,
+	work := &models.AgentRun{ID: workID, Scope: scope, Kind: models.RunKindConversation, RootRunID: workID, Owner: owner, AssignedAgentID: owner.ID,
 		ConcurrencyKey: "task:" + taskID, Goal: task.Goal, Source: models.RunSourceChat, Status: models.AgentRunStatusQueued, Priority: source.Priority,
 		AvailableAt: now, QueueEnteredAt: now, Budget: models.CloneBudgetPolicy(task.RequestedBudget), Revision: 1, CreatedAt: now, UpdatedAt: now,
 		Context: map[string]interface{}{models.ConversationTaskContextKey: taskID, models.ConversationRunConversationIDContextKey: task.ConversationID,
-			models.ConversationRunTriggerIDContextKey: task.SourceMessageID, models.RunReportingRootRunIDContextKey: workID,
-			models.RunReportingMilestonesContextKey: []interface{}{"completed", "failed"}}}
+			models.ConversationRunTriggerIDContextKey: task.SourceMessageID, "threadRootMessageId": task.ThreadRootID}}
 	updated := models.CloneAgentRun(source)
 	if err := models.AddRunBudgetAllocation(updated, workID, work.Budget); err != nil {
 		t.Fatal(err)
