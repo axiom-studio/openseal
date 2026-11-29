@@ -64,7 +64,7 @@ func CreateConversationTaskAdmissionTask(t testing.TB, store ConversationTaskAdm
 // ConversationTaskAdmissionClaim claims task work of the admission fixtures'
 // agent, leaving reserve of its four slots to the foreground.
 func ConversationTaskAdmissionClaim(now time.Time, reserve int) models.AgentRunClaim {
-	return models.AgentRunClaim{Scope: models.Scope{Kind: "tenant", ID: "task-sql"}, Kind: models.RunKindAgentWork,
+	return models.AgentRunClaim{Scope: models.Scope{Kind: "tenant", ID: "task-sql"}, Kind: models.RunKindConversation,
 		WorkerID: "task-admission-worker", AssignedAgentID: "task-agent", Now: now,
 		LeaseDuration: 5 * time.Minute, AgingInterval: time.Minute, MaxActiveForAgent: 4,
 		ConversationTaskForegroundReserve: reserve}

@@ -7,7 +7,6 @@ import (
 
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
-	"github.com/axiom-studio/openseal/pkg/runtime/conversationrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/skillbinding"
 	"github.com/axiom-studio/openseal/pkg/skillerror"
 )
@@ -28,7 +27,6 @@ const (
 	LiveBrowserRateLimitedCode  = "source_rate_limited"
 	LiveBrowserRateLimitedError = "The source rate-limited requests (HTTP 429). The live browser is not available to work around it in this run; use another source, or tell the person and suggest trying later."
 
-	skillSetupWaitSummary = "Waiting for you to finish connection setup."
 	SkillSetupPendingNote = "A setup form is waiting for the person. Tell them to complete it and finish your answer; do not poll list_setup_requests."
 )
 
@@ -207,23 +205,13 @@ type finalAnswerParkPlan struct {
 // complete the Run, whether the Run must park instead. It returns nil to
 // complete.
 //
-//   - Background task Runs with a pending setup form park on skill_setup
-//     without posting (this wins over a browser wait, as before).
 //   - A Run that can ask its conversation, whose live browser waits for a code
 //     or an in-app approval, posts the answer (the question) and parks on the
 //     person's reply; the browser stays open because the Run is not terminal.
 //     An empty answer completes normally.
-func finalAnswerPark(run *models.AgentRun, views []GovernedToolView, canAskConversation bool, answer string, interventions []models.AgentRunIntervention) *finalAnswerParkPlan {
+func finalAnswerPark(run *models.AgentRun, views []GovernedToolView, canAskConversation bool, answer string) *finalAnswerParkPlan {
 	if run == nil {
 		return nil
-	}
-	if IsBackgroundTaskRun(run) {
-		if id := pendingSkillSetupID(run, views, interventions); id != "" {
-			return &finalAnswerParkPlan{
-				Status: models.AgentRunStatusWaitingForEvent, Summary: skillSetupWaitSummary,
-				Wake: &models.WakeCondition{Type: conversationrun.ConversationTaskSkillSetupWakeType, Reference: id},
-			}
-		}
 	}
 	answer = strings.TrimSpace(answer)
 	if canAskConversation && answer != "" && browserAwaitsUserReply(views) {
@@ -233,32 +221,6 @@ func finalAnswerPark(run *models.AgentRun, views []GovernedToolView, canAskConve
 		}
 	}
 	return nil
-}
-
-// IsBackgroundTaskRun reports whether run is an independent conversation
-// task's work Run.
-func IsBackgroundTaskRun(run *models.AgentRun) bool {
-	return run != nil && run.Kind == models.RunKindAgentWork && run.Context[models.ConversationTaskContextKey] != nil
-}
-
-// pendingSkillSetupID: the newest successful openseal.skills request_setup
-// (result.setupRequest) or list_setup_requests (result.requests[]) call whose
-// item is pending for this Run and is not superseded by a kernel-authored
-// SkillSetupResolution intervention with matching scope, runId, requestId and
-// actionCallId and status resolved|dismissed. Model text never clears it.
-func pendingSkillSetupID(run *models.AgentRun, views []GovernedToolView, interventions []models.AgentRunIntervention) string {
-	if run == nil {
-		return ""
-	}
-	for index := len(views) - 1; index >= 0; index-- {
-		view := views[index]
-		if view.SkillID != models.SkillManagementSkillID || view.Status != string(models.ActionCallStatusSucceeded) ||
-			view.Action != agentrun.SkillActionRequestSetup && view.Action != skillbinding.SkillActionListSetupRequests {
-			continue
-		}
-		return PendingSetupRequestID(run, view, interventions)
-	}
-	return ""
 }
 
 func PendingSetupRequestID(run *models.AgentRun, view GovernedToolView, interventions []models.AgentRunIntervention) string {
@@ -302,12 +264,11 @@ func SkillSetupPendingSourceKey(runID, requestID string) string {
 }
 
 // PendingSkillSetupNote is the note the loop appends right after the governed
-// tool entry that created or listed a pending setup form, on foreground Runs
-// (background task Runs park at the final answer instead). The tool list never
+// tool entry that created or listed a pending setup form. The tool list never
 // changes; the final answer then completes the Run normally. It returns nil
 // when no note is due. The note is idempotent by SourceKey.
 func PendingSkillSetupNote(run *models.AgentRun, sessionID string, entry *models.SessionEntry, call *models.ActionCall, interventions []models.AgentRunIntervention) *models.SessionEntry {
-	if run == nil || IsBackgroundTaskRun(run) || sessionID == "" || entry == nil || call == nil ||
+	if run == nil || sessionID == "" || entry == nil || call == nil ||
 		entry.Type != models.SessionEntryTool || entry.ActionCallID == "" || entry.ActionCallID != call.ID ||
 		call.RunID != run.ID || call.SkillID != models.SkillManagementSkillID || call.Status != models.ActionCallStatusSucceeded {
 		return nil

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
-	"github.com/axiom-studio/openseal/pkg/runtime/conversationrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/skillbinding"
 	"github.com/axiom-studio/openseal/pkg/skill"
 	"slices"
@@ -23,7 +22,6 @@ type SkillSetupResolutionReceipt = models.SkillSetupResolutionReceipt
 
 const SkillActionRequestSetup = agentrun.SkillActionRequestSetup
 const SkillActionListSetupRequests = skillbinding.SkillActionListSetupRequests
-const ConversationTaskSkillSetupWakeType = conversationrun.ConversationTaskSkillSetupWakeType
 
 var ErrSkillSetupConflict = models.ErrSkillSetupConflict
 var ErrInvalidSkillSetup = models.ErrInvalidSkillSetup
@@ -32,19 +30,6 @@ var ErrInvalidSkillSetup = models.ErrInvalidSkillSetup
 // without completing the separate configuration or reauthorization step.
 func RebaseSkillSetupRequestAfterBindingUpgrade(request *SkillSetupRequest, expected int64, binding *skill.Binding) (*SkillSetupRequest, error) {
 	return skillbinding.RebaseSkillSetupRequestAfterBindingUpgrade(request, expected, binding)
-}
-
-// ReconcileSkillSetupTask delivers a saved setup result to the exact background
-// task. A handled result must not also schedule a foreground conversation reply.
-func (e *Engine) ReconcileSkillSetupTask(ctx context.Context, scope models.Scope, requestID string) (*agentrun.CommandResult, bool, error) {
-	if e == nil || e.conversationRunScheduler == nil {
-		return nil, false, errors.New("conversation run scheduling is unavailable")
-	}
-	result, handled, err := e.conversationRunScheduler.ReconcileSkillSetupTask(ctx, scope, requestID)
-	if err == nil && result != nil && result.Event != nil {
-		e.wakeAgentWorkersForScope(scope)
-	}
-	return result, handled, err
 }
 
 // ListSkillSetupRequests lists a conversation's setup requests. owner must
@@ -163,10 +148,7 @@ func (e *Engine) reconcileSkillSetupRequestsForBinding(ctx context.Context, bind
 		}
 	}
 	for _, request := range matches {
-		resolved, err := e.ResolveSkillSetupRequest(ctx, scope, request.Owner, request.ID, request.Revision, binding.ID, InteractionResolver{System: skillSetupReconciliationActor}, false)
-		if err == nil && resolved.Status == "resolved" {
-			_, _, _ = e.ReconcileSkillSetupTask(ctx, scope, resolved.ID)
-		}
+		_, _ = e.ResolveSkillSetupRequest(ctx, scope, request.Owner, request.ID, request.Revision, binding.ID, InteractionResolver{System: skillSetupReconciliationActor}, false)
 	}
 }
 

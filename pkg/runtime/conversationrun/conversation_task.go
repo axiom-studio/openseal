@@ -264,11 +264,13 @@ func (s *ConversationTaskService) Start(ctx context.Context, req StartConversati
 	if models.IsValidActingUser(task.AuthenticatedActor.ID) {
 		actingUser = task.AuthenticatedActor.ID
 	}
-	workRequest := models.CreateAgentRunRequest{Scope: req.Scope, Kind: models.RunKindAgentWork, Owner: source.Owner, AssignedAgentID: source.AssignedAgentID,
+	// The work is the source chat Run's reply, run in the background: the
+	// same kind and chat context, so it answers through the same delivery.
+	workContext := maps.Clone(source.Context)
+	workContext[models.ConversationTaskContextKey] = id
+	workRequest := models.CreateAgentRunRequest{Scope: req.Scope, Kind: models.RunKindConversation, Owner: source.Owner, AssignedAgentID: source.AssignedAgentID,
 		ActingUser: actingUser, ConcurrencyKey: "task:" + id, Goal: req.Goal, SessionID: models.RunAgentSessionID(req.Scope, workID), Source: models.RunSourceChat, Priority: source.Priority, Deadline: source.Deadline, Budget: budget, Policy: maps.Clone(source.Policy),
-		Context: map[string]interface{}{models.ConversationTaskContextKey: id, models.ConversationRunConversationIDContextKey: conversation.ID,
-			models.ConversationRunTriggerIDContextKey: message.ID, "threadRootMessageId": threadID, models.RunReportingRootRunIDContextKey: workID,
-			models.RunReportingMilestonesContextKey: []interface{}{"completed", "failed"}}}
+		Context: workContext}
 	if err := agentrun.PrepareAcceptedChildRun(ctx, source, &workRequest, s.executionPreparer, false); err != nil {
 		return nil, err
 	}

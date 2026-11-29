@@ -64,7 +64,7 @@ func newConversationTaskClarificationFixture(t *testing.T, store controltest.Sto
 	}
 	f.task, f.source, f.work = accepted.Task, accepted.SourceRun, accepted.WorkRun
 	if f.source.Status != models.AgentRunStatusCompleted || f.source.Output["summary"] != proposal.Acknowledgment ||
-		f.work.Kind != models.RunKindAgentWork || f.work.ParentRunID != "" || f.work.RootRunID != f.work.ID || !models.ConversationTaskMatchesWorkRun(f.task, f.work) ||
+		f.work.Kind != models.RunKindConversation || f.work.ParentRunID != "" || f.work.RootRunID != f.work.ID || !models.ConversationTaskMatchesWorkRun(f.task, f.work) ||
 		f.work.ActingUser != "requester" {
 		t.Fatalf("admission lost independent execution identity: %#v", accepted)
 	}
@@ -147,7 +147,14 @@ func (f *conversationTaskClarificationFixture) question(t *testing.T) *models.Ch
 
 func (f *conversationTaskClarificationFixture) assertSingleForeground(t *testing.T) {
 	t.Helper()
-	runs, err := f.store.ListAgentRuns(t.Context(), models.AgentRunFilter{Scope: f.task.Scope, Kind: models.RunKindConversation, Limit: 100})
+	all, err := f.store.ListAgentRuns(t.Context(), models.AgentRunFilter{Scope: f.task.Scope, Kind: models.RunKindConversation, Limit: 100})
+	// The task's work is a chat Run too; only the others are foreground.
+	var runs []*models.AgentRun
+	for _, run := range all {
+		if run.ID != f.work.ID {
+			runs = append(runs, run)
+		}
+	}
 	if err != nil || len(runs) != 1 || runs[0].ID != f.source.ID || runs[0].Status != models.AgentRunStatusCompleted {
 		t.Fatalf("clarification created or reopened foreground work: %#v, %v", runs, err)
 	}

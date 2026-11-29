@@ -202,7 +202,6 @@ func TestResolveLoopBindingPerRunKind(t *testing.T) {
 		producer      string
 		finalMode     agentrun.FinalAnswerMode
 		fork          bool
-		taskWork      bool
 		actions       int
 		instruction   string
 		goalKind      string // "" = no seed
@@ -213,9 +212,6 @@ func TestResolveLoopBindingPerRunKind(t *testing.T) {
 		{name: "routine", run: models.AgentRun{Goal: "Report the weekly numbers", Source: models.RunSourceSchedule, Context: map[string]interface{}{
 			models.ConversationRunConversationIDContextKey: "chat-1", routine.ScriptContextKey: script,
 		}}, producer: "model", fork: true, actions: 1, goalKind: "routine", hostTools: true},
-		{name: "task work", run: models.AgentRun{Goal: "Research in the background", Source: models.RunSourceFork, Context: map[string]interface{}{
-			models.ConversationTaskContextKey: "task-1",
-		}}, producer: "model", taskWork: true, actions: 1, goalKind: "task"},
 		{name: "fork", run: models.AgentRun{Goal: "Check one source", Source: models.RunSourceFork, Checkpoint: map[string]interface{}{
 			"forkChild": map[string]interface{}{"groupId": "group", "branchId": "branch"},
 		}}, producer: "model", actions: 1, goalKind: "fork_branch"},
@@ -263,7 +259,7 @@ func TestResolveLoopBindingPerRunKind(t *testing.T) {
 			}
 			authority := binding.Authority
 			if authority.AgentID != "agent" || authority.EffectiveFinalMode() != tc.finalMode && !(tc.finalMode == "" && authority.EffectiveFinalMode() == agentrun.FinalModeDefault) ||
-				authority.ForkAllowed != tc.fork || authority.TaskWork != tc.taskWork {
+				authority.ForkAllowed != tc.fork {
 				t.Fatalf("authority = %#v", authority)
 			}
 			if tc.deterministic {

@@ -157,11 +157,7 @@ func ConversationTaskAdmissionLineage(ctx context.Context, scope Scope, task *Co
 		if err != nil {
 			return false, err
 		}
-		if task.Mode == ConversationTaskModeIndependent {
-			if current.Owner != task.Owner || current.AssignedAgentID != task.TargetAgentID || NormalizeRunKind(current.Kind) != RunKindAgentWork || current.Source != RunSourceFork {
-				return false, nil
-			}
-		} else if !validConversationTaskContinuationChild(current, parent) {
+		if !validConversationTaskChild(current, parent) {
 			if getRequest == nil || current.Source != RunSourceRequest && current.Source != RunSourceHandoff && current.Source != RunSourceEscalation {
 				return false, nil
 			}
@@ -174,7 +170,7 @@ func ConversationTaskAdmissionLineage(ctx context.Context, scope Scope, task *Co
 			if err != nil {
 				return false, err
 			}
-			if !validConversationTaskContinuationDelegation(current, parent, request) {
+			if !validConversationTaskDelegation(current, parent, request) {
 				return false, nil
 			}
 		}
@@ -183,13 +179,13 @@ func ConversationTaskAdmissionLineage(ctx context.Context, scope Scope, task *Co
 	return false, nil
 }
 
-func validConversationTaskContinuationChild(child, parent *AgentRun) bool {
+func validConversationTaskChild(child, parent *AgentRun) bool {
 	return child != nil && parent != nil && child.Scope == parent.Scope && child.ParentRunID == parent.ID && child.RootRunID == parent.RootRunID &&
 		child.Source == RunSourceFork && (child.Kind == RunKindAgentWork || child.Kind == RunKindConversation) &&
 		child.Owner == parent.Owner && child.AssignedAgentID == parent.AssignedAgentID
 }
 
-func validConversationTaskContinuationDelegation(child, parent *AgentRun, request *AgentRequest) bool {
+func validConversationTaskDelegation(child, parent *AgentRun, request *AgentRequest) bool {
 	if child == nil || parent == nil || request == nil || request.Validate() != nil || child.Scope != parent.Scope || request.Scope != child.Scope ||
 		child.ParentRunID != parent.ID || child.RootRunID != parent.RootRunID || request.SourceRunID != parent.ID || request.ChildRunID != child.ID ||
 		request.AssignedAgentID != child.AssignedAgentID || request.Goal != child.Goal || !RequesterControlsRun(request.Requester, parent) ||

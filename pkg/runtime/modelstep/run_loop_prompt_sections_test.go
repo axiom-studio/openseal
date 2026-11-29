@@ -10,13 +10,12 @@ import (
 
 func loopKernelSectionTexts() map[string]string {
 	return map[string]string{
-		"skill_access":            modelstep.LoopSkillAccessText,
-		"progress_rules":          modelstep.LoopProgressRulesText,
-		"progress_rules/taskwork": modelstep.LoopProgressRulesTaskWorkText,
-		"conversation_tasks":      modelstep.LoopConversationTasksText,
-		"workspace":               modelstep.LoopWorkspaceText,
-		"media":                   modelstep.LoopMediaText,
-		"review_summaries":        modelstep.LoopReviewSummariesText,
+		"skill_access":       modelstep.LoopSkillAccessText,
+		"progress_rules":     modelstep.LoopProgressRulesText,
+		"conversation_tasks": modelstep.LoopConversationTasksText,
+		"workspace":          modelstep.LoopWorkspaceText,
+		"media":              modelstep.LoopMediaText,
+		"review_summaries":   modelstep.LoopReviewSummariesText,
 	}
 }
 

@@ -9,29 +9,12 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/conversation"
 )
 
-// This is a reporting affordance only. The projector retrieves the canonical
-// ledger and source message before publishing any conversation task result.
-func conversationTaskTerminalReportingCandidate(run *models.AgentRun) bool {
-	return run != nil && models.IsTerminalAgentRunStatus(run.Status) &&
-		(run.Kind == models.RunKindAgentWork || run.Kind == models.RunKindConversation && run.ParentRunID == "" && run.Context[models.ConversationTaskContextKey] != nil)
-}
-
-// FindConversationTaskResultMessage resolves the exact saved answer of a
-// continued conversation rather than requiring a second terminal message.
-// Independent tasks retain their original reporting key and Task reference.
+// FindConversationTaskResultMessage resolves the saved answer of a task's
+// work Run: the chat reply it delivered, its failure reply, or its
+// cancellation notice.
 func FindConversationTaskResultMessage(ctx context.Context, store models.ConversationStore, task *models.ConversationTask, run *models.AgentRun) (*models.ChannelMessage, error) {
 	if store == nil || !models.ConversationTaskMatchesWorkRun(task, run) || !models.IsTerminalAgentRunStatus(run.Status) {
 		return nil, models.ErrInvalidConversationTask
-	}
-	if task.Mode != models.ConversationTaskModeContinuation {
-		message, err := store.FindChannelMessageByIdempotencyKey(ctx, task.Scope, task.ConversationID, "run-reporting-terminal:"+run.ID+":"+string(run.Status))
-		if err != nil || message == nil {
-			return message, err
-		}
-		if !conversationTaskResultMessageMatches(task, run, message, true) {
-			return nil, models.ErrInvalidConversationTask
-		}
-		return message, nil
 	}
 	verified, sourceReport, err := conversation.TaskForReport(ctx, store, run)
 	if err != nil {
@@ -45,7 +28,6 @@ func FindConversationTaskResultMessage(ctx context.Context, store models.Convers
 		models.ConversationTaskFinalResponseKey(run),
 		"team-action-outcome:" + models.SHA256DigestString(run.Scope.Kind+"\x00"+run.Scope.ID+"\x00"+run.ID+"\x00"+task.SourceMessageID),
 		"conversation-run-canceled-result:" + run.ID,
-		"run-reporting-terminal:" + run.ID + ":" + string(run.Status),
 	}
 	for _, key := range keys {
 		message, err := store.FindChannelMessageByIdempotencyKey(ctx, task.Scope, task.ConversationID, key)
@@ -123,59 +105,32 @@ func conversationTaskResultMessageMatches(task *models.ConversationTask, run *mo
 	return runReference && (!requireTaskReference || taskReference)
 }
 
-func projectConversationTaskContinuationResult(ctx context.Context, store models.ConversationStore, task *models.ConversationTask, run *models.AgentRun) error {
-	if message, err := FindConversationTaskResultMessage(ctx, store, task, run); err != nil || message != nil {
-		return err
+// projectTaskAcknowledgment posts the acknowledgment of the task run works
+// for before the run's own answer. The acknowledgment is the source Run's
+// terminal report and travels through the reporting outbox, which a fast task
+// could otherwise overtake. A continued task has no separate source Run; its
+// handoff message is committed with the promotion.
+func projectTaskAcknowledgment(ctx context.Context, store models.ConversationStore, run *models.AgentRun) error {
+	if run == nil || run.Context[models.ConversationTaskContextKey] == nil {
+		return nil
 	}
-	source, err := store.GetChannelMessage(ctx, task.Scope, task.ConversationID, task.SourceMessageID)
+	task, _, err := conversation.TaskForReport(ctx, store, run)
 	if err != nil {
 		return err
 	}
-	if source == nil {
-		return models.ErrChannelMessageNotFound
+	if task == nil || task.Mode == models.ConversationTaskModeContinuation {
+		return nil
 	}
-	service := conversation.NewService(store)
-	channel, err := service.GetConversation(ctx, task.Scope, task.ConversationID)
+	runs, ok := store.(models.PortfolioStore)
+	if !ok {
+		return models.ErrInvalidConversationTask
+	}
+	source, err := runs.GetAgentRun(ctx, task.Scope, task.SourceRunID)
 	if err != nil {
 		return err
 	}
-	content := terminalRunStatusLabel(run.Status) + ": " + strings.TrimSpace(task.Goal)
-	content = conversationTaskReportContent(ctx, store, task, false, run, content)
-	sender := models.ConversationParticipant{Type: models.ConversationParticipantAgent, ID: run.AssignedAgentID}
-	if sender.ID == "" {
-		sender = models.ConversationParticipant{Type: models.ConversationParticipantService, ID: "openseal.conversation"}
+	if source == nil || source.Status != models.AgentRunStatusCompleted {
+		return models.ErrInvalidConversationTask
 	}
-	request := conversation.PostChannelMessageRequest{
-		Scope: task.Scope, ConversationID: task.ConversationID, ExpectedRevision: channel.Revision,
-		Sender: sender, SenderDisplayName: "Agent", Intent: models.MessageIntentAnswer, Content: content,
-		Audience: models.ConversationAudience{Kind: models.ConversationAudienceChannel}, ReplyToMessageID: source.ID, ResolvesMessageID: source.ID,
-		BroadcastToChannel: source.ThreadRootID == "" || source.BroadcastToChannel, ResponseMode: source.ResponseMode,
-		References:     []models.ConversationReference{{Kind: models.ConversationReferenceRun, ID: run.ID}, {Kind: models.ConversationReferenceTask, ID: task.ID}},
-		IdempotencyKey: "run-reporting-terminal:" + run.ID + ":" + string(run.Status),
-	}
-	_, err = service.PostChannelMessage(ctx, request)
-	if errors.Is(err, models.ErrRevisionConflict) {
-		channel, getErr := service.GetConversation(ctx, task.Scope, task.ConversationID)
-		if getErr != nil {
-			return getErr
-		}
-		request.ExpectedRevision = channel.Revision
-		_, err = service.PostChannelMessage(ctx, request)
-	}
-	return err
-}
-
-func conversationTaskReportContent(ctx context.Context, store models.ConversationStore, task *models.ConversationTask, source bool, run *models.AgentRun, fallback string) string {
-	if source {
-		return task.Acknowledgment
-	}
-	if run.Status == models.AgentRunStatusFailed {
-		return conversation.TerminalRunFailureReply(ctx, store, store, run)
-	}
-	if run.Status == models.AgentRunStatusCompleted {
-		if answer, ok := run.Output[FinalOutputSummaryKey].(string); ok && strings.TrimSpace(answer) != "" {
-			return strings.TrimSpace(answer)
-		}
-	}
-	return fallback
+	return ProjectTerminalRunReporting(ctx, store, source)
 }

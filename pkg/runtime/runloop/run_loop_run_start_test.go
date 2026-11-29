@@ -128,13 +128,6 @@ func TestRunStartNoteIdempotent(t *testing.T) {
 	if got := prepare(g.run, quiet); len(got) != 0 || actions.lister.pages != pages {
 		t.Fatalf("quiet step: notes %+v, pages %d -> %d", got, pages, actions.lister.pages)
 	}
-	// Background task Runs park at the final answer instead of a setup note.
-	task := models.CloneAgentRun(g.run)
-	task.Kind = models.RunKindAgentWork
-	task.Context = map[string]interface{}{models.ConversationTaskContextKey: map[string]interface{}{"taskId": "t1"}}
-	if got := prepare(task, g.path); len(got) != 1 || got[0].Note.Kind != models.NoteRateLimitedSource {
-		t.Fatalf("task Run notes = %+v", got)
-	}
 	// A newer Lightpanda success clears the rate limit.
 	g.add("read-ok", control.LightpandaBrowserSkillID, "lightpanda-read", models.ActionCallStatusSucceeded, nil, "", nil)
 	actions.lister.calls = append(actions.lister.calls, g.calls["read-ok"])

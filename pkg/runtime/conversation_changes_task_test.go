@@ -109,8 +109,12 @@ func TestConversationChangesProjectIndependentTaskBeforeAndWithTerminalReport(t 
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := conversationrun.ProjectTerminalRunReporting(t.Context(), store.(models.ConversationStore), terminal); err != nil {
-				t.Fatal(err)
+			// The work answers through the chat delivery, so its terminal report
+			// posts nothing; the source's report posts the acknowledgment.
+			for _, run := range []*models.AgentRun{terminal, admitted.SourceRun} {
+				if err := conversationrun.ProjectTerminalRunReporting(t.Context(), store.(models.ConversationStore), run); err != nil {
+					t.Fatal(err)
+				}
 			}
 			finished, err := changes.ListChanges(t.Context(), runtimeconversation.ChangeRequest{Scope: scope, ConversationID: conversation.ID, Cursor: started.Cursor, Viewer: viewer})
 			if err != nil || !finished.RunsChanged || len(finished.Messages) < 1 || len(finished.Messages) > 2 ||
@@ -128,7 +132,7 @@ func TestConversationChangesProjectIndependentTaskBeforeAndWithTerminalReport(t 
 					t.Fatalf("unexpected task report: %#v", reported)
 				}
 			}
-			if acknowledgments != 1 || finalReports != 1 {
+			if acknowledgments != 1 || finalReports != 0 {
 				t.Fatalf("acknowledgment/final report did not arrive once: ack=%d final=%d", acknowledgments, finalReports)
 			}
 			stable, err := changes.ListChanges(t.Context(), runtimeconversation.ChangeRequest{Scope: scope, ConversationID: conversation.ID, Cursor: finished.Cursor, Viewer: viewer})

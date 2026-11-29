@@ -262,9 +262,15 @@ func TestLoopResumesPendingTaskStartWithoutAnotherStep(t *testing.T) {
 	if err != nil || len(tasks) != 1 || tasks[0].Task.SourceToolEntryID != entry.ID || tasks[0].Task.SourceRunID != source.ID {
 		t.Fatalf("admitted tasks: %#v %v", tasks, err)
 	}
-	work, err := store.ListAgentRuns(t.Context(), models.AgentRunFilter{Scope: source.Scope, Kind: models.RunKindAgentWork})
-	if err != nil || len(work) != 1 {
-		t.Fatalf("task work Runs: %#v %v", work, err)
+	runs, err := store.ListAgentRuns(t.Context(), models.AgentRunFilter{Scope: source.Scope, Kind: models.RunKindConversation})
+	work := 0
+	for _, run := range runs {
+		if run.Context[models.ConversationTaskContextKey] != nil {
+			work++
+		}
+	}
+	if err != nil || work != 1 {
+		t.Fatalf("task work Runs: %#v %v", runs, err)
 	}
 }
 

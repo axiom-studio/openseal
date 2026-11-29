@@ -53,7 +53,7 @@ func conversationFollowUpRunEligible(ctx context.Context, store models.Portfolio
 	if conversationID, _ := run.Context[models.ConversationRunConversationIDContextKey].(string); conversationID != conversation.ID {
 		return false, nil
 	}
-	task, err := canonicalConversationTaskContinuation(ctx, store, run)
+	task, err := canonicalConversationTask(ctx, store, run)
 	if err != nil {
 		return false, err
 	}

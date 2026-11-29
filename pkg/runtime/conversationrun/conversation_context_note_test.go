@@ -319,7 +319,7 @@ func runContextTestTask(t *testing.T, f *conversationtest.CatchUpFixture, trigge
 	}
 	task.RequestDigest = digest
 	work := &models.AgentRun{
-		ID: task.WorkRunID, Scope: task.Scope, Owner: task.Owner, AssignedAgentID: f.AgentID, Kind: models.RunKindAgentWork, Goal: goal,
+		ID: task.WorkRunID, Scope: task.Scope, Owner: task.Owner, AssignedAgentID: f.AgentID, Kind: models.RunKindConversation, Goal: goal,
 		Source: models.RunSourceChat, RootRunID: task.WorkRunID, ConcurrencyKey: "task:" + task.ID, Status: status, Revision: 3,
 		Context: map[string]interface{}{models.ConversationTaskContextKey: task.ID, models.ConversationRunConversationIDContextKey: task.ConversationID,
 			models.ConversationRunTriggerIDContextKey: task.SourceMessageID},

@@ -8,13 +8,6 @@ import (
 
 	"github.com/axiom-studio/openseal/pkg/capability"
 	"github.com/axiom-studio/openseal/pkg/models"
-	"github.com/axiom-studio/openseal/pkg/runtime/conversation"
-	"github.com/axiom-studio/openseal/pkg/runtime/conversationrun"
-	"github.com/axiom-studio/openseal/pkg/runtime/conversationrun/conversationruntest"
-	"github.com/axiom-studio/openseal/pkg/runtime/kerneltest"
-	"github.com/axiom-studio/openseal/pkg/runtime/portfolio"
-	"github.com/axiom-studio/openseal/pkg/runtime/skillbinding"
-	"github.com/axiom-studio/openseal/pkg/runtime/storetest"
 	"github.com/axiom-studio/openseal/pkg/skill"
 	kernelteam "github.com/axiom-studio/openseal/pkg/team"
 )
@@ -96,50 +89,5 @@ func TestOwnedItemActivityNamesTheActingMember(t *testing.T) {
 	}
 	if event := models.ObjectiveActivityEvent(&models.Objective{ID: "o", Owner: team}, models.ActivityActor{Type: "user", ID: "operator"}, "", "objective.updated", "Updated", time.Time{}, nil); event.AgentID != "" {
 		t.Fatalf("person's Team objective event names Agent %q", event.AgentID)
-	}
-}
-
-// A Team member's background task reaches account setup exactly as its 1:1
-// task does, and loses it once the member leaves the roster.
-func TestTeamMemberTaskReachesSetupWhileOnTheRoster(t *testing.T) {
-	ctx, memory, scope := t.Context(), kerneltest.NewStore(t), models.Scope{Kind: "tenant", ID: "task-sql"}
-	owner := models.ObjectiveOwner{Type: models.OwnerTypeTeam, ID: "crew"}
-	team := chatRosterTeam(scope, "task-agent")
-	store := teamRosterPortfolio{Store: memory, team: team}
-	conversations := conversation.NewService(store)
-	seedTestSpace(t, memory, scope)
-	chat, _, err := conversations.CreateConversation(ctx, conversation.CreateConversationRequest{Scope: scope, Owner: owner, Title: "Team task", IdempotencyKey: "team-task-chat"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	message := conversationruntest.PostMessage(t, conversations, chat, models.ConversationParticipantUser, models.MessageIntentQuestion, "Read the community in the background", "team-task-source")
-	source, err := portfolio.NewService(store).CreateAgentRun(ctx, models.CreateAgentRunRequest{
-		Scope: scope, Kind: models.RunKindConversation, Owner: owner, AssignedAgentID: "task-agent", Goal: "Answer", Source: models.RunSourceChat,
-		ConcurrencyKey: models.ConversationRunLane(chat.ID, message.ThreadRootID, "task-agent"),
-		Context:        map[string]interface{}{models.ConversationRunConversationIDContextKey: chat.ID, models.ConversationRunTriggerIDContextKey: message.ID, "threadRootMessageId": message.ThreadRootID},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.ClaimNextAgentRun(ctx, models.AgentRunClaim{Scope: scope, Kind: models.RunKindConversation, WorkerID: "worker", Now: time.Now().UTC(), LeaseDuration: time.Minute, AgingInterval: time.Minute}); err != nil {
-		t.Fatal(err)
-	}
-	settled := conversationruntest.SettleTaskSource(t, store, scope, source.ID, "worker", conversationruntest.TaskSourceProposal{
-		Goal: "Read the community and report the outcome", Acknowledgment: "I have started reading the community.", Budget: &models.BudgetPolicy{MaxTurns: 5}})
-	task, err := conversationrun.NewConversationTaskService(store).Start(ctx, settled.Request)
-	if err != nil {
-		t.Fatalf("Team member task start = %v", err)
-	}
-	work, err := store.ClaimNextAgentRun(ctx, storetest.ConversationTaskAdmissionClaim(time.Now().UTC().Add(time.Second), 0))
-	if err != nil || work == nil || work.ID != task.WorkRun.ID {
-		t.Fatalf("claim Team task: %#v %v", work, err)
-	}
-	origin, err := skillbinding.ConversationTaskSetupOrigin(ctx, store, work)
-	if err != nil || origin == nil || origin.TargetAgentID != "task-agent" {
-		t.Fatalf("Team member task setup origin = %#v, %v", origin, err)
-	}
-	team.Roster = nil
-	if _, err := skillbinding.ConversationTaskSetupOrigin(ctx, store, work); !errors.Is(err, models.ErrInvalidSkillSetup) {
-		t.Fatalf("removed member's task setup origin err = %v", err)
 	}
 }

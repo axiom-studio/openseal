@@ -242,10 +242,10 @@ func TestPrepareSectionsFixedOrder(t *testing.T) {
 		t.Errorf("skill prompts = %+v, want only the pinned built-in", req.System.SkillPrompts)
 	}
 
-	// Task work: the activity-only progress rules; no task start, no
-	// workspace, no images, no evidence, no routine script. Loading is
-	// always deferred, so even this small catalog offers search and load.
-	bare := newPrepareFixture(t, agentrun.ControlAuthority{AgentID: "agent-1", CanReportProgress: true, TaskWork: true})
+	// A bare Run: no task start, no workspace, no images, no evidence, no
+	// routine script. Loading is always deferred, so even this small
+	// catalog offers search and load.
+	bare := newPrepareFixture(t, agentrun.ControlAuthority{AgentID: "agent-1", CanReportProgress: true})
 	bare.preparer.config.HostTools = nil
 	bare.binding.ModelActions = bare.binding.ModelActions[:2]
 	bare.preparer.config.SkillPrompts = bare.preparer.config.SkillPrompts[:1]
@@ -253,8 +253,8 @@ func TestPrepareSectionsFixedOrder(t *testing.T) {
 	if ids := sectionIDs(got.System.Sections); !reflect.DeepEqual(ids, []string{"progress_rules", loopSectionCapabilities, "channel_rules"}) {
 		t.Fatalf("bare sections = %v", ids)
 	}
-	if got.System.Sections[0].Text != modelstep.LoopProgressRulesTaskWorkText {
-		t.Errorf("task work progress text not used")
+	if got.System.Sections[0].Text != modelstep.LoopProgressRulesText {
+		t.Errorf("progress text not used")
 	}
 	if names := toolNames(got.Tools); !reflect.DeepEqual(names, []string{"turn_report_progress", "search_capabilities", "load_capabilities", "action_openseal_discover_skills", "action_openseal_list_setup_requests"}) {
 		t.Errorf("bare tools = %v", names)

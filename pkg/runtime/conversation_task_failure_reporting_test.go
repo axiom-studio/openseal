@@ -101,11 +101,9 @@ func taskFailureReportingCases() map[string]taskFailureReportingCase {
 	rateLimitStop := "I couldn't finish this request because one or more sources rate-limited requests (HTTP 429). I stopped this attempt. Try again later."
 	return map[string]taskFailureReportingCase{
 		// A host-supplied code outside the public vocabulary is never echoed.
-		"unknown failure":        {status: models.AgentRunStatusFailed, explanation: &models.RunFailureExplanation{Kind: runtimeconversation.RunFailureKindExecution, Code: "VERDICT_SECRET", Message: "VERDICT_SECRET"}, expected: runtimeconversation.TerminalFailureReply("execution_failed")},
-		"completed":              {status: models.AgentRunStatusCompleted, expected: "Completed fixture result."},
-		"completed rate limited": {status: models.AgentRunStatusCompleted, calls: []taskFailureReportingCall{typed("step-1", rateLimited)}, expected: "Completed fixture result."},
-		"direct rate limited":    {status: models.AgentRunStatusFailed, explanation: actionFailed, calls: []taskFailureReportingCall{typed("step-1", rateLimited)}, expected: rateLimitStop},
-		"direct mixed batch":     {status: models.AgentRunStatusFailed, explanation: actionFailed, calls: []taskFailureReportingCall{typed("step-1", mixed)}, expected: rateLimitStop},
+		"unknown failure":     {status: models.AgentRunStatusFailed, explanation: &models.RunFailureExplanation{Kind: runtimeconversation.RunFailureKindExecution, Code: "VERDICT_SECRET", Message: "VERDICT_SECRET"}, expected: runtimeconversation.TerminalFailureReply("execution_failed")},
+		"direct rate limited": {status: models.AgentRunStatusFailed, explanation: actionFailed, calls: []taskFailureReportingCall{typed("step-1", rateLimited)}, expected: rateLimitStop},
+		"direct mixed batch":  {status: models.AgentRunStatusFailed, explanation: actionFailed, calls: []taskFailureReportingCall{typed("step-1", mixed)}, expected: rateLimitStop},
 		"direct proxy rejected": {status: models.AgentRunStatusFailed, explanation: actionFailed, calls: []taskFailureReportingCall{proxy("browser_proxy_authentication_failed")},
 			expected: "I couldn't finish this request because the platform's browser connection was rejected. I stopped this attempt. Try again later."},
 		"direct proxy unavailable": {status: models.AgentRunStatusFailed, explanation: actionFailed, calls: []taskFailureReportingCall{proxy("browser_proxy_unavailable")},
@@ -130,7 +128,7 @@ func taskFailureReportingCases() map[string]taskFailureReportingCase {
 // requester gets the acknowledgment and one safe final reply, once.
 func TestConversationTaskFailureReportingSafeOnceAcrossRestartAndThread(t *testing.T) {
 	cases := taskFailureReportingCases()
-	for _, outcome := range []string{"unknown failure", "completed", "completed rate limited", "direct rate limited", "direct mixed batch", "direct proxy rejected", "direct proxy unavailable", "direct unclassified", "stale rate limited", "unproven rate limited", "unrelated terminal failure"} {
+	for _, outcome := range []string{"unknown failure", "direct rate limited", "direct mixed batch", "direct proxy rejected", "direct proxy unavailable", "direct unclassified", "stale rate limited", "unproven rate limited", "unrelated terminal failure"} {
 		tc := cases[outcome]
 		for _, threaded := range []bool{false, true} {
 			t.Run(outcome+map[bool]string{false: "/direct", true: "/thread"}[threaded], func(t *testing.T) {
@@ -138,7 +136,7 @@ func TestConversationTaskFailureReportingSafeOnceAcrossRestartAndThread(t *testi
 					store := fixture.store.(taskFailureReportingStore)
 					accepted, trigger := admittedFailureReportingTask(t, store, threaded)
 					now := time.Now().UTC()
-					running, err := store.ClaimNextAgentRun(t.Context(), models.AgentRunClaim{Scope: accepted.WorkRun.Scope, Kind: models.RunKindAgentWork, WorkerID: "w", Now: now, LeaseDuration: time.Hour, AgingInterval: time.Minute})
+					running, err := store.ClaimNextAgentRun(t.Context(), models.AgentRunClaim{Scope: accepted.WorkRun.Scope, Kind: models.RunKindConversation, WorkerID: "w", Now: now, LeaseDuration: time.Hour, AgingInterval: time.Minute})
 					if err != nil || running == nil || running.ID != accepted.WorkRun.ID || running.SessionID == "" {
 						t.Fatalf("work claim = %#v, %v", running, err)
 					}
@@ -226,9 +224,13 @@ func TestConversationTaskFailureReportingSafeOnceAcrossRestartAndThread(t *testi
 					for _, mutate := range []func(*models.AgentRun){func(r *models.AgentRun) { r.Scope.ID = "foreign" }, func(r *models.AgentRun) { r.Owner.ID = "foreign" }, func(r *models.AgentRun) { r.Context[models.ConversationRunTriggerIDContextKey] = "foreign" }} {
 						forged := models.CloneAgentRun(work)
 						mutate(forged)
-						if err := conversationrun.ProjectTerminalRunReporting(t.Context(), store, forged); !errors.Is(err, models.ErrInvalidConversationTask) {
-							t.Fatalf("forged origin accepted: %v", err)
-						}
+						// The chat failure reply refuses or drops a Run whose chat
+						// does not match it; either way nothing is posted.
+						_ = conversationrun.ProjectTerminalRunReporting(t.Context(), store, forged)
+					}
+					after, err := store.ListChannelMessages(t.Context(), models.ChannelMessageFilter{Scope: work.Scope, ConversationID: accepted.Task.ConversationID, Limit: 100})
+					if err != nil || len(after) != len(messages) {
+						t.Fatalf("forged origin posted: %d -> %d %v", len(messages), len(after), err)
 					}
 					intent, err := store.GetRunTerminalReport(t.Context(), work.Scope, work.ID, work.Status)
 					if err != nil || intent.DeliveredAt == nil {

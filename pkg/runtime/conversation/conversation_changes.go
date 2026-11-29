@@ -752,7 +752,6 @@ type conversationChangeTaskProofStore struct {
 func (s *ChangeService) ProveConversationTaskRun(ctx context.Context, conversation *models.Conversation, task *models.ConversationTask, work *models.AgentRun, viewer *models.ConversationViewer) (*models.AgentRun, error) {
 	if task == nil || work == nil || task.Validate() != nil || task.Scope != conversation.Scope || task.Owner != conversation.Owner ||
 		task.ConversationID != conversation.ID || !models.ConversationTaskMatchesWorkRun(task, work) ||
-		task.Mode != models.ConversationTaskModeContinuation && work.Context["threadRootMessageId"] != task.ThreadRootID ||
 		viewer != nil && viewer.Participant.Type == models.ConversationParticipantUser && viewer.Participant != task.AuthenticatedActor {
 		return nil, nil
 	}

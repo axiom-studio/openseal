@@ -35,19 +35,7 @@ type reportProgressArgs struct {
 
 type reportProgressHandler struct{}
 
-func (reportProgressHandler) Spec(a agentrun.ControlAuthority) ToolSpec {
-	if a.TaskWork {
-		return ToolSpec{
-			Description: "Record a concise internal activity-trail note and continue the existing task. Do not send a new public acknowledgment or routine progress commentary.",
-			InputSchema: map[string]interface{}{
-				"type": "object", "additionalProperties": false, "required": []string{"summary"},
-				"properties": map[string]interface{}{
-					"summary":     map[string]interface{}{"type": "string", "minLength": 1, "maxLength": maximumReportProgressRunes},
-					"destination": map[string]interface{}{"type": "string", "enum": []string{reportProgressDestinationActivity}},
-				},
-			},
-		}
-	}
+func (reportProgressHandler) Spec(agentrun.ControlAuthority) ToolSpec {
 	return ToolSpec{
 		Description: "Send one concise public update to the user and continue working. This does not finish the task or execute an action. Use only observed facts or your immediate intended next step.",
 		InputSchema: map[string]interface{}{
@@ -86,9 +74,6 @@ func (reportProgressHandler) Run(ctx context.Context, x *Executor, cc agentrun.C
 	case reportProgressDestinationCommentary, reportProgressDestinationActivity:
 	default:
 		return x.refuse(ctx, cc, controlArgumentsInvalid(`destination must be "commentary" or "activity".`))
-	}
-	if cc.Authority.TaskWork {
-		destination = reportProgressDestinationActivity
 	}
 	repeated, err := x.progressAlreadyReported(ctx, cc, summary)
 	if err != nil {

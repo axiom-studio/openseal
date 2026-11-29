@@ -91,11 +91,14 @@ func ProjectFailedConversationReply(ctx context.Context, store models.Conversati
 		if taskErr != nil {
 			return taskErr
 		}
-		if task == nil || source || task.Mode != models.ConversationTaskModeContinuation {
+		if task == nil || source {
 			return models.ErrInvalidConversationTask
 		}
 		if saved, findErr := FindConversationTaskResultMessage(ctx, store, task, run); findErr != nil || saved != nil {
 			return findErr
+		}
+		if err := projectTaskAcknowledgment(ctx, store, run); err != nil {
+			return err
 		}
 		references = append(references, models.ConversationReference{Kind: models.ConversationReferenceTask, ID: task.ID})
 	}
