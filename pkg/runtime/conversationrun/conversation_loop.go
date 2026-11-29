@@ -338,7 +338,10 @@ func promotionEntryOf(run *models.AgentRun, entry *models.SessionEntry) bool {
 	case models.SessionEntryNote:
 		return entry.Note != nil && entry.Note.Kind == models.NoteTaskPromoted
 	case models.SessionEntryUser:
-		return entry.User != nil && entry.User.Origin == models.UserEntryGoal && entry.SourceKey == models.GoalSourceKey(run.ID)
+		// The goal seed, and a routine occurrence's events, are written for
+		// the Run before its own first step.
+		return entry.User != nil && entry.User.Origin == models.UserEntryGoal && entry.SourceKey == models.GoalSourceKey(run.ID) ||
+			entry.SourceKey == models.RoutineEventEntrySourceKey(run.ID)
 	}
 	return false
 }

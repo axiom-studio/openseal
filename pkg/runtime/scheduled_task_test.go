@@ -138,7 +138,16 @@ func TestScheduledTaskPersistsExecutesReportsAndRetiresAcrossStores(t *testing.T
 					if scheduled == nil || scheduled.Goal != a.Task.Goal || scheduled.Source != models.RunSourceSchedule || scheduled.Entrypoint != "" || scheduled.Plan["runbook"] != nil || scheduled.ActingUser != "user" {
 						t.Fatalf("work=%#v", scheduled)
 					}
-					// Reporting projects the actual result into the original channel exactly once.
+					// Every occurrence is a chat Run in the lane of the message
+					// that made the routine.
+					root, _ := scheduled.Context["threadRootMessageId"].(string)
+					lane := models.ConversationRunLane(a.Task.ConversationID, root, scheduled.AssignedAgentID)
+					if scheduled.Kind != models.RunKindConversation || scheduled.ConcurrencyKey != lane || scheduled.SessionID != models.ConversationSessionID(scheduled.Scope, lane) ||
+						models.ValidateConversationRun(scheduled) != nil {
+						t.Fatalf("occurrence is not a chat Run of its lane: %#v", scheduled)
+					}
+					// Its answer goes through the chat delivery; terminal reporting
+					// never posts its summary.
 					scheduled.Status = models.AgentRunStatusCompleted
 					scheduled.Output = map[string]interface{}{"summary": "Forecast result from the requested source"}
 					scheduled.Revision++
@@ -167,14 +176,10 @@ func TestScheduledTaskPersistsExecutesReportsAndRetiresAcrossStores(t *testing.T
 				if err != nil {
 					t.Fatal(err)
 				}
-				reports := 0
 				for _, m := range messages {
 					if m.Content == "Forecast result from the requested source" {
-						reports++
+						t.Fatalf("terminal reporting posted the raw summary: %#v", m)
 					}
-				}
-				if reports != occurrences {
-					t.Fatalf("reports=%d", reports)
 				}
 			})
 		}

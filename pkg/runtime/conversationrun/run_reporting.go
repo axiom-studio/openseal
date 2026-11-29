@@ -8,7 +8,6 @@ import (
 
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runbook"
-	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/conversation"
 )
 
@@ -175,11 +174,6 @@ func ProjectTerminalRunReporting(ctx context.Context, store models.ConversationS
 	if strings.TrimSpace(rootRunID) == "" || strings.TrimSpace(rootRunID) != run.ID {
 		return nil
 	}
-	if SilentRoutineOccurrence(run) {
-		// The occurrence found nothing for the person and changed nothing;
-		// the UI shows it as a quiet line from the Run itself.
-		return nil
-	}
 	conversationID, _ := run.Context[models.ConversationRunConversationIDContextKey].(string)
 	rootMessageID, _ := run.Context[models.ConversationRunTriggerIDContextKey].(string)
 	conversationID, rootMessageID = strings.TrimSpace(conversationID), strings.TrimSpace(rootMessageID)
@@ -195,11 +189,6 @@ func ProjectTerminalRunReporting(ctx context.Context, store models.ConversationS
 			content = conversation.TerminalRunFailureReply(ctx, store, store, run)
 		}
 	}
-	if task, _ := run.Context[models.ScheduledTaskContextKey].(bool); task && run.Status == models.AgentRunStatusCompleted {
-		if summary, _ := run.Output["summary"].(string); strings.TrimSpace(summary) != "" {
-			content = strings.TrimSpace(summary)
-		}
-	}
 	if !models.RunReportsMilestone(run, milestone) {
 		return nil
 	}
@@ -211,6 +200,11 @@ func ProjectTerminalRunReporting(ctx context.Context, store models.ConversationS
 	}
 	if task != nil && !sourceTaskReport {
 		return models.ErrInvalidConversationTask
+	}
+	if task == nil && run.Kind == models.RunKindConversation {
+		// A chat Run (a routine occurrence, say) answered through the chat
+		// delivery; its end only drives the external mirror of that answer.
+		return nil
 	}
 	intent := models.MessageIntentUpdate
 	audience := models.ConversationAudience{Kind: models.ConversationAudienceChannel}
@@ -240,11 +234,6 @@ func ProjectTerminalRunReporting(ctx context.Context, store models.ConversationS
 			models.ConversationReference{Kind: models.ConversationReferenceRun, ID: task.WorkRunID})
 	}
 	replyTo := rootMessageID
-	if task == nil && RoutineOccurrenceRun(run) {
-		// Each routine occurrence reports as a new top-level message in the
-		// chat the routine was created from, not inside the creating thread.
-		replyTo, broadcast = "", false
-	}
 	service := conversation.NewService(store)
 	channel, err := service.GetConversation(ctx, run.Scope, conversationID)
 	if err != nil {
@@ -278,19 +267,32 @@ func ProjectTerminalRunReporting(ctx context.Context, store models.ConversationS
 	return err
 }
 
-// RoutineOccurrenceRun reports whether run is an occurrence of a routine.
-func RoutineOccurrenceRun(run *models.AgentRun) bool {
-	return run != nil && run.Context[models.ScheduledTaskContextKey] == true
+// conversationReplyPlacement is where a chat Run's answer goes: a reply
+// that resolves its trigger, or, for a routine occurrence, a new top-level
+// message in the chat. An occurrence's trigger is the message that made the
+// routine, which it does not answer.
+func conversationReplyPlacement(run *models.AgentRun, triggerID string) (replyTo, resolves string) {
+	if models.RoutineOccurrenceRun(run) {
+		return "", ""
+	}
+	return triggerID, triggerID
 }
 
-// SilentRoutineOccurrence reports a completed routine occurrence that
-// finished silent: it posts nothing in the chat or any mirror of it.
-func SilentRoutineOccurrence(run *models.AgentRun) bool {
-	if !RoutineOccurrenceRun(run) || run.Kind == models.RunKindConversation || run.Status != models.AgentRunStatusCompleted {
-		return false
+// FindConversationRunAnswer is the answer a terminal chat Run posted: its
+// reply, or the failure reply it got. It is nil when the Run posted nothing,
+// as a silent routine occurrence does.
+func FindConversationRunAnswer(ctx context.Context, store models.ConversationStore, run *models.AgentRun) (*models.ChannelMessage, error) {
+	conversationID, _ := run.Context[models.ConversationRunConversationIDContextKey].(string)
+	for _, key := range []string{models.ConversationTaskFinalResponseKey(run), TerminalConversationFailureReplyKey(run)} {
+		message, err := store.FindChannelMessageByIdempotencyKey(ctx, run.Scope, conversationID, key)
+		if errors.Is(err, models.ErrChannelMessageNotFound) {
+			continue
+		}
+		if err != nil || message != nil {
+			return message, err
+		}
 	}
-	silent, _ := run.Output[agentrun.FinalOutputSilentKey].(bool)
-	return silent
+	return nil, nil
 }
 
 func terminalRunStatusLabel(status models.AgentRunStatus) string {

@@ -49,9 +49,9 @@ func TestProjectConversationRunbookStartAcknowledgesDurableChild(t *testing.T) {
 	}
 }
 
-// A routine occurrence that finished silent posts nothing in HelloSeal and
-// nothing in the external chat the routine was created from. A failed
-// occurrence still reports.
+// A routine occurrence that finished silent posted no answer, so nothing is
+// posted in HelloSeal and nothing is mirrored to the external chat the
+// routine was created from. A failed occurrence gets its failure reply.
 func TestRoutineOccurrenceSilentPostsNothing(t *testing.T) {
 	f := newRoutineReportFixture(t, "", true)
 	run := f.occurrence("quiet-occurrence", true)
@@ -73,13 +73,15 @@ func TestRoutineOccurrenceSilentPostsNothing(t *testing.T) {
 	}
 
 	failed := f.occurrence("failed-occurrence", true)
-	failed.Status = models.AgentRunStatusCanceled
-	failed.Output = map[string]interface{}{agentrun.FinalOutputSilentKey: true}
+	failed.Status = models.AgentRunStatusFailed
 	if err := f.worker.project(t.Context(), failed); err != nil {
 		t.Fatal(err)
 	}
-	report, err := f.store.FindChannelMessageByIdempotencyKey(t.Context(), failed.Scope, f.conversation.ID, "run-reporting-terminal:"+failed.ID+":"+string(failed.Status))
-	if err != nil || report == nil {
-		t.Fatalf("a stopped occurrence must still report: %#v, %v", report, err)
+	report, err := conversationrun.FindConversationRunAnswer(t.Context(), f.store, failed)
+	if err != nil || report == nil || report.ReplyToMessageID != "" {
+		t.Fatalf("a failed occurrence must get a top-level failure reply: %#v, %v", report, err)
+	}
+	if deliveries := f.deliveries(t); len(deliveries) != 1 || deliveries[0].ChannelMessageID != report.ID {
+		t.Fatalf("failure reply mirror = %#v", deliveries)
 	}
 }

@@ -112,6 +112,7 @@ func ProjectFailedConversationReply(ctx context.Context, store models.Conversati
 		}
 		return nil
 	}
+	replyTo, resolves := conversationReplyPlacement(run, triggerID)
 	key := TerminalConversationFailureReplyKey(run)
 	if saved, findErr := store.FindChannelMessageByIdempotencyKey(ctx, run.Scope, conversationID, key); findErr != nil && !errors.Is(findErr, models.ErrChannelMessageNotFound) {
 		return findErr
@@ -126,8 +127,8 @@ func ProjectFailedConversationReply(ctx context.Context, store models.Conversati
 		Scope: run.Scope, ConversationID: conversationID, ExpectedRevision: conversation.Revision,
 		Sender: models.ConversationParticipant{Type: models.ConversationParticipantAgent, ID: agentID}, Intent: models.MessageIntentAnswer,
 		Content:  runtimeconversation.TerminalRunFailureReply(ctx, store, store, run),
-		Audience: models.ConversationAudience{Kind: models.ConversationAudienceChannel}, ReplyToMessageID: triggerID, ResolvesMessageID: triggerID,
-		BroadcastToChannel: trigger.ThreadRootID == "" || trigger.BroadcastToChannel, ResponseMode: trigger.ResponseMode,
+		Audience: models.ConversationAudience{Kind: models.ConversationAudienceChannel}, ReplyToMessageID: replyTo, ResolvesMessageID: resolves,
+		BroadcastToChannel: replyTo != "" && (trigger.ThreadRootID == "" || trigger.BroadcastToChannel), ResponseMode: trigger.ResponseMode,
 		References: references, IdempotencyKey: key,
 	}
 	service := runtimeconversation.NewService(store)
@@ -209,7 +210,8 @@ func runFailedNoteRejected(err error) bool {
 
 func terminalConversationReplyMatches(message *models.ChannelMessage, run *models.AgentRun, triggerID, agentID string) bool {
 	conversationID, _ := run.Context[models.ConversationRunConversationIDContextKey].(string)
-	if message == nil || message.Scope != run.Scope || message.ConversationID != conversationID || message.ReplyToMessageID != triggerID || message.Sender.Type != models.ConversationParticipantAgent || message.Sender.ID != agentID || message.Intent != models.MessageIntentAnswer || message.Historical || strings.TrimSpace(message.Content) == "" {
+	replyTo, _ := conversationReplyPlacement(run, triggerID)
+	if message == nil || message.Scope != run.Scope || message.ConversationID != conversationID || message.ReplyToMessageID != replyTo || message.Sender.Type != models.ConversationParticipantAgent || message.Sender.ID != agentID || message.Intent != models.MessageIntentAnswer || message.Historical || strings.TrimSpace(message.Content) == "" {
 		return false
 	}
 	for _, reference := range message.References {

@@ -338,6 +338,11 @@ func RunContextRespondTo(in ContextInput) string {
 	}
 	attribution := conversationMessageAttribution(trigger, in.Session, in.Conversation.Owner.Type == models.OwnerTypeTeam)
 	lines := []string{fmt.Sprintf("Reply to message %s from %s (%s %s).", trigger.ID, name, attribution, trigger.Sender.ID)}
+	if models.RoutineOccurrenceRun(in.Run) {
+		// The answer is a new message in the chat, not a reply (the
+		// delivery places it), and the routine's brief says what to do.
+		lines = []string{fmt.Sprintf("This is a run of a routine that %s (%s %s) made with message %s. Do what its brief says; your answer is posted as a new message in this chat.", name, attribution, trigger.Sender.ID, trigger.ID)}
+	}
 	if trigger.ResponseMode == "spoken" {
 		lines = append(lines, "Spoken reply: answer in words to be spoken.")
 	}

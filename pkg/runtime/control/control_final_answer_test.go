@@ -289,13 +289,14 @@ func TestEmptyReplyStillRejectedForChatRuns(t *testing.T) {
 	f := newFinalFixture(t)
 	run := models.CloneAgentRun(f.run)
 	run.Kind = models.RunKindConversation
-	run.Context = map[string]interface{}{models.ScheduledTaskContextKey: true}
 	authority, err := ResolveControlAuthority(f.ctx, AuthorityInput{Run: run, DeploymentID: "agent-1", Deterministic: true})
 	if err != nil || authority.RoutineOccurrence {
 		t.Fatalf("authority = %#v, %v", authority, err)
 	}
 	requireRejectionNote(t, f.plain("step-2", 2, authority, ""), "step-2", finalEmptyReplyCode)
+	// A routine occurrence is a chat Run too, and may finish silent.
 	occurrence := models.CloneAgentRun(f.run)
+	occurrence.Kind = models.RunKindConversation
 	occurrence.Context = map[string]interface{}{models.ScheduledTaskContextKey: true}
 	authority, err = ResolveControlAuthority(f.ctx, AuthorityInput{Run: occurrence, DeploymentID: "agent-1", Deterministic: true})
 	if err != nil || !authority.RoutineOccurrence {

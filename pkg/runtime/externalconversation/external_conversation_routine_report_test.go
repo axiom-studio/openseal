@@ -79,8 +79,8 @@ func newRoutineReportFixture(t *testing.T, threadID string, mapSource bool) *rou
 	return &routineReportFixture{store: store, endpoint: endpoint, conversation: conversation, source: source.Message, worker: worker, catalog: catalog}
 }
 
-// occurrence is one finished routine occurrence Run reporting to the
-// fixture's Conversation, as prepareActivationReporting configures it.
+// occurrence is one finished routine occurrence Run of the fixture's
+// Conversation, as startActivationOccurrence configures it: a chat Run.
 func (f *routineReportFixture) occurrence(id string, routine bool) *models.AgentRun {
 	values := map[string]interface{}{
 		models.ConversationRunConversationIDContextKey: f.conversation.ID, models.ConversationRunTriggerIDContextKey: f.source.ID, models.RunReportingRootRunIDContextKey: id,
@@ -89,10 +89,34 @@ func (f *routineReportFixture) occurrence(id string, routine bool) *models.Agent
 	if routine {
 		values[models.ScheduledTaskContextKey] = true
 	}
+	if root := models.ExternalConversationThreadRoot(f.conversation, f.source); root != "" {
+		values["threadRootMessageId"] = root
+	}
 	now := time.Now().UTC()
-	return &models.AgentRun{ID: id, Kind: models.RunKindAgentWork, Scope: f.endpoint.Scope, RootRunID: id, Owner: f.endpoint.Owner, AssignedAgentID: f.endpoint.DeploymentID,
+	return &models.AgentRun{ID: id, Kind: models.RunKindConversation, Scope: f.endpoint.Scope, RootRunID: id, Owner: f.endpoint.Owner, AssignedAgentID: f.endpoint.DeploymentID,
 		Goal: "Send the morning news digest", Source: models.RunSourceSchedule, Status: models.AgentRunStatusCompleted, Context: values,
 		Output: map[string]interface{}{"summary": "Today's digest: three stories."}, Revision: 3, CreatedAt: now, UpdatedAt: now, CompletedAt: &now}
+}
+
+// answer posts run's answer as the chat delivery does: a new top-level
+// message from its Agent.
+func (f *routineReportFixture) answer(t *testing.T, run *models.AgentRun, content string) *models.ChannelMessage {
+	t.Helper()
+	service := runtimeconversation.NewService(f.store)
+	current, err := service.GetConversation(t.Context(), run.Scope, f.conversation.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	posted, err := service.PostChannelMessage(t.Context(), runtimeconversation.PostChannelMessageRequest{
+		Scope: run.Scope, ConversationID: current.ID, ExpectedRevision: current.Revision,
+		Sender: models.ConversationParticipant{Type: models.ConversationParticipantAgent, ID: run.AssignedAgentID},
+		Intent: models.MessageIntentAnswer, Content: content, Audience: models.ConversationAudience{Kind: models.ConversationAudienceChannel},
+		References: []models.ConversationReference{{Kind: models.ConversationReferenceRun, ID: run.ID}}, IdempotencyKey: models.ConversationTaskFinalResponseKey(run),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return posted.Message
 }
 
 func (f *routineReportFixture) deliveries(t *testing.T) []*models.ExternalConversationDelivery {
@@ -115,17 +139,11 @@ func TestRoutineReportReachesTheExternalConversationItWasCreatedFrom(t *testing.
 		t.Run(test.name, func(t *testing.T) {
 			f := newRoutineReportFixture(t, test.thread, true)
 			run := f.occurrence("routine-occurrence", true)
+			report := f.answer(t, run, "Today's digest: three stories.")
 			for range 2 {
 				if err := f.worker.project(t.Context(), run); err != nil {
 					t.Fatal(err)
 				}
-			}
-			report, err := f.store.FindChannelMessageByIdempotencyKey(t.Context(), run.Scope, f.conversation.ID, "run-reporting-terminal:"+run.ID+":"+string(run.Status))
-			if err != nil || report == nil || report.Content != "Today's digest: three stories." {
-				t.Fatalf("routine report was not posted: %#v %v", report, err)
-			}
-			if report.ReplyToMessageID != "" || report.ThreadRootID != "" {
-				t.Fatalf("report placement in the Conversation = reply %q thread %q", report.ReplyToMessageID, report.ThreadRootID)
 			}
 			deliveries := f.deliveries(t)
 			if len(deliveries) != 1 {
@@ -163,7 +181,9 @@ func TestRoutineReportDeliveryRequiresARoutineAndAnActiveProvenEndpoint(t *testi
 			if test.change != nil {
 				test.change(t, f)
 			}
-			if err := f.worker.project(t.Context(), f.occurrence("occurrence", test.routine)); err != nil {
+			run := f.occurrence("occurrence", test.routine)
+			f.answer(t, run, "Today's digest: three stories.")
+			if err := f.worker.project(t.Context(), run); err != nil {
 				t.Fatal(err)
 			}
 			if deliveries := f.deliveries(t); len(deliveries) != 0 {
@@ -200,12 +220,9 @@ func TestRoutineReportMirrorHeader(t *testing.T) {
 				run.Context[models.RoutineEventBatchContextKey] = "batch-1"
 				run.Context[models.RoutineEventHeaderContextKey] = test.header
 			}
+			f.answer(t, run, "Today's digest: three stories.")
 			if err := f.worker.project(t.Context(), run); err != nil {
 				t.Fatal(err)
-			}
-			report, err := f.store.FindChannelMessageByIdempotencyKey(t.Context(), run.Scope, f.conversation.ID, "run-reporting-terminal:"+run.ID+":"+string(run.Status))
-			if err != nil || report == nil || report.Content != "Today's digest: three stories." {
-				t.Fatalf("HelloSeal report = %#v, %v", report, err)
 			}
 			host := &recordingMessageHost{}
 			worker, err := NewDeliveryWorker(f.store, f.catalog, host, DeliveryWorkerConfig{WorkerID: "mirror"})

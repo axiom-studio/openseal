@@ -438,6 +438,7 @@ func (r *TurnRunner) postAgentResponseWithReferences(
 	guard *models.ReplyRunGuard,
 ) (*models.ChannelMessage, bool, error) {
 	key := models.ConversationRunResponseKey(run, trigger.ID)
+	replyTo, resolves := conversationReplyPlacement(run, trigger.ID)
 	for range 3 {
 		current, err := r.conversations.GetConversation(ctx, run.Scope, conversation.ID)
 		if err != nil {
@@ -469,7 +470,7 @@ func (r *TurnRunner) postAgentResponseWithReferences(
 			Scope: run.Scope, ConversationID: current.ID, ExpectedRevision: current.Revision,
 			Sender: models.ConversationParticipant{Type: models.ConversationParticipantAgent, ID: participantID},
 			Intent: models.MessageIntentAnswer, Content: content, Audience: models.ConversationAudience{Kind: models.ConversationAudienceChannel},
-			ReplyToMessageID: trigger.ID, ResolvesMessageID: trigger.ID,
+			ReplyToMessageID: replyTo, ResolvesMessageID: resolves,
 			ResponseMode:   trigger.ResponseMode,
 			Mentions:       mentions,
 			References:     responseReferences,

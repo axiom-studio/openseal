@@ -95,10 +95,23 @@ func TestEngineRoutineEventEndToEnd(t *testing.T) {
 		return loopReply{Text: "Invoice #4411 from Ana Ruiz is due Friday."}, nil
 	}}
 	var err error
-	engine, err = New(WithStore(store), WithAgentRunWorkers(AgentRunWorkerConfig{
-		Scope: scope, AssignedAgentID: "inbox-agent", PollInterval: 5 * time.Millisecond,
-		LeaseDuration: time.Second, TurnLeaseDuration: time.Second,
-	}, loopResolver(&engine, host)))
+	// A routine occurrence is a chat Run, so the chat workers run it.
+	resolver := loopResolver(&engine, host)
+	engine, err = New(WithStore(store), WithConversationCoordinator(
+		ConversationParticipantSourceFunc(func(context.Context, ConversationParticipantQuery) ([]ConversationParticipantBinding, error) {
+			return nil, errors.New("Agent channel cannot resolve a Team roster")
+		}),
+		ConversationRouterFunc(func(context.Context, ConversationRouteRequest) (ConversationRouteDecision, error) {
+			return ConversationRouteDecision{}, errors.New("Agent channel cannot route Team messages")
+		}), DefaultConversationCoordinatorConfig()),
+		WithDynamicConversationRuns(ConversationRunConfig{Runner: ConversationRunTurnRunnerConfig{AgentTurns: resolver}, Workers: DynamicAgentRunWorkerConfig{
+			Kind: RunKindConversation, AssignedAgentID: "inbox-agent", Concurrency: 1, PollInterval: 5 * time.Millisecond, ReconcileInterval: 5 * time.Millisecond,
+			LeaseDuration: time.Second, TurnLeaseDuration: time.Second,
+		}, Reconciler: ConversationRunReconcilerConfig{Interval: 100 * time.Millisecond}}, WorkerScopeSourceFunc(func(context.Context) ([]Scope, error) { return []Scope{scope}, nil })),
+		WithAgentRunWorkers(AgentRunWorkerConfig{
+			Scope: scope, Kind: RunKindAgentWork, AssignedAgentID: "inbox-agent", PollInterval: 5 * time.Millisecond,
+			LeaseDuration: time.Second, TurnLeaseDuration: time.Second,
+		}, resolver))
 	if err != nil {
 		t.Fatal(err)
 	}
