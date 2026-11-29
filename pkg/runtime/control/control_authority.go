@@ -49,7 +49,7 @@ func ResolveControlAuthority(ctx context.Context, in AuthorityInput) (agentrun.C
 		return agentrun.ControlAuthority{}, errors.New("control authority requires the speaking Agent deployment")
 	}
 	authority := agentrun.ControlAuthority{AgentID: agentID, FinalMode: controlFinalMode(run),
-		RoutineOccurrence: conversationrun.RoutineOccurrenceRun(run) && run.Kind != models.RunKindConversation}
+		RoutineOccurrence: models.RoutineOccurrenceRun(run)}
 	if in.Deterministic {
 		return authority, nil
 	}

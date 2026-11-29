@@ -285,6 +285,14 @@ func startActivationOccurrence(
 			return nil, fmt.Errorf("prepare Runbook activation %s reporting: %w", activation.ID, err)
 		}
 	}
+	if activation.Task != nil {
+		// A routine occurrence is a chat Run in the lane of the message that
+		// made the routine; it answers through the chat delivery.
+		root, _ := contextValues["threadRootMessageId"].(string)
+		request.Kind = models.RunKindConversation
+		request.ConcurrencyKey = models.ConversationRunLane(channel.ID, root, activation.AssignedAgentID)
+		request.SessionID = models.ConversationSessionID(activation.Scope, request.ConcurrencyKey)
+	}
 	created, err := agentrun.CreateAgentRunWithAcceptedExecution(ctx, agentrun.NewRunCommandService(store), request, preparer)
 	if err != nil {
 		return nil, err
@@ -552,7 +560,7 @@ func (s *RunbookActivationService) ensureReportingChannel(ctx context.Context, a
 		if !ok {
 			return errors.New("scheduled task reporting requires a conversation store")
 		}
-		_, err := scheduledTaskConversation(ctx, store, activation.Scope, activation.Owner, activation.Task)
+		_, _, err := scheduledTaskConversation(ctx, store, activation.Scope, activation.Owner, activation.Task)
 		return err
 	}
 	if activation == nil || activation.Status != models.RunbookActivationActive || activation.Trigger.Reporting == nil {

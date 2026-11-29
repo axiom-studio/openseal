@@ -12,7 +12,7 @@ import (
 )
 
 // routineReportDeliveryKey is the outbox identity of one routine occurrence
-// report. The report message itself is unique per Run and terminal status.
+// report. The report is the occurrence's answer, unique per Run attempt.
 func routineReportDeliveryKey(messageID string) string {
 	return "routine-report-delivery:" + messageID
 }
@@ -68,12 +68,14 @@ func withRoutineReportHeader(delivery *models.ExternalConversationDelivery, mess
 	return headed
 }
 
-// projectRoutineReportDelivery sends a routine occurrence's terminal report to
-// the external conversation the routine was created from. The reply worker
-// answers only inbound messages; an occurrence answers none, so its report
-// would otherwise stay in the mirrored Conversation. A routine occurrence's
-// report is a new top-level message in that conversation, as it is in the
-// mirrored Conversation, whatever the endpoint's reply mode.
+// projectRoutineReportDelivery sends the answer a routine occurrence posted
+// in its chat to the external conversation the routine was created from. The
+// reply worker answers only inbound messages; an occurrence answers none, so
+// its answer would otherwise stay in the mirrored Conversation. The answer is
+// a new top-level message in that conversation, as it is in the mirrored
+// Conversation, whatever the endpoint's reply mode. A silent occurrence
+// posted nothing, so nothing is sent. The terminal reporting outbox only
+// tells this the Run ended.
 //
 // The destination is proven only from kernel records: the Conversation's
 // endpoint origin, the creating message's provider mapping and the active
@@ -81,8 +83,7 @@ func withRoutineReportHeader(delivery *models.ExternalConversationDelivery, mess
 // worker; only store failures are returned for the reporting worker to retry.
 func projectRoutineReportDelivery(ctx context.Context, store models.ExternalConversationStore, transport *TransportService, run *models.AgentRun) (*models.ExternalConversationDelivery, error) {
 	if store == nil || transport == nil || run == nil || !models.IsTerminalAgentRunStatus(run.Status) ||
-		run.Context[models.ScheduledTaskContextKey] != true || run.Context[models.ConversationTaskContextKey] != nil || !models.RunNeedsTerminalReporting(run) ||
-		conversationrun.SilentRoutineOccurrence(run) {
+		!models.RoutineOccurrenceRun(run) || run.Kind != models.RunKindConversation {
 		return nil, nil
 	}
 	conversationID, _ := run.Context[models.ConversationRunConversationIDContextKey].(string)
@@ -94,7 +95,7 @@ func projectRoutineReportDelivery(ctx context.Context, store models.ExternalConv
 	if conversation.Owner != run.Owner || conversation.Origin == nil || conversation.Origin.Kind != models.ConversationReferenceExternalSource {
 		return nil, nil
 	}
-	report, err := store.FindChannelMessageByIdempotencyKey(ctx, run.Scope, conversation.ID, "run-reporting-terminal:"+run.ID+":"+string(run.Status))
+	report, err := conversationrun.FindConversationRunAnswer(ctx, store, run)
 	if err != nil || report == nil {
 		return nil, ignoreMissingConversation(err)
 	}
@@ -145,7 +146,7 @@ func projectRoutineReportDelivery(ctx context.Context, store models.ExternalConv
 	return result.Delivery, nil
 }
 
-// routineReportMessage is the Agent's top-level terminal report for this Run.
+// routineReportMessage is the Agent's top-level answer for this Run.
 func routineReportMessage(message *models.ChannelMessage, run *models.AgentRun) bool {
 	if message == nil || message.Historical || message.Sender.Type != models.ConversationParticipantAgent || message.Sender.ID != run.AssignedAgentID ||
 		message.ReplyToMessageID != "" || message.ThreadRootID != "" ||

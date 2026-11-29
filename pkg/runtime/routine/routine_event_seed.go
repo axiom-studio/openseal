@@ -442,3 +442,39 @@ func loopRunSessionSeed(run *models.AgentRun) (*models.SessionEntry, error) {
 	}
 	return models.ChildSessionSeed(run.Scope, run.ID, "routine", run.Goal)
 }
+
+// OccurrenceBriefPreparer hands a routine occurrence its brief, and an event
+// occurrence its events, at its first step. An occurrence is a chat Run in
+// its chat's lane session, which already exists, so the entries a fresh run
+// session starts with (SessionSeedEntries) go into that session instead.
+type OccurrenceBriefPreparer struct {
+	Store  EventSeedStore
+	Keeper EventFileKeeper
+	Logger *zap.SugaredLogger
+}
+
+var _ agentrun.StepPreparer = OccurrenceBriefPreparer{}
+
+func (p OccurrenceBriefPreparer) BeforeStep(ctx context.Context, in agentrun.StepInput, _ agentrun.SteeringPlan) (*agentrun.StepContextAppend, error) {
+	run, session := in.Run, in.Session
+	if run == nil || session == nil || in.Step == nil || !models.RoutineOccurrenceRun(run) || session.OwnerRunID == run.ID {
+		return nil, nil
+	}
+	goal := models.GoalSourceKey(run.ID)
+	if in.Path != nil {
+		for _, entry := range in.Path.Entries {
+			if entry != nil && entry.RunID == run.ID && entry.SourceKey == goal {
+				return nil, nil
+			}
+		}
+	}
+	entries, err := SessionSeedEntries(ctx, p.Store, p.Keeper, p.Logger, run)
+	if err != nil || len(entries) == 0 {
+		return nil, err
+	}
+	for _, entry := range entries {
+		entry.ID = models.SessionEntryID(session.ID, entry.SourceKey)
+		entry.Scope, entry.SessionID, entry.Step = session.Scope, session.ID, in.Step.Sequence
+	}
+	return &agentrun.StepContextAppend{Entries: entries}, nil
+}

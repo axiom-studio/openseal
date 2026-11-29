@@ -35,25 +35,25 @@ func activationGoal(a *models.RunbookActivation, o *models.Objective) string {
 // chat it was made in. Retrying does not help; the routine must be paused.
 var ErrRoutineReportingUnavailable = errors.New("routine reporting chat is unavailable")
 
-func scheduledTaskConversation(ctx context.Context, store models.ConversationStore, scope models.Scope, owner models.ObjectiveOwner, task *models.ScheduledAgentTask) (*models.Conversation, error) {
+func scheduledTaskConversation(ctx context.Context, store models.ConversationStore, scope models.Scope, owner models.ObjectiveOwner, task *models.ScheduledAgentTask) (*models.Conversation, *models.ChannelMessage, error) {
 	if err := task.Validate(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	c, err := store.GetConversation(ctx, scope, task.ConversationID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if c == nil || c.Scope != scope || c.Owner != owner || c.Status != models.ConversationStatusActive {
-		return nil, fmt.Errorf("%w: its chat is archived or gone", ErrRoutineReportingUnavailable)
+		return nil, nil, fmt.Errorf("%w: its chat is archived or gone", ErrRoutineReportingUnavailable)
 	}
 	m, err := store.GetChannelMessage(ctx, scope, c.ID, task.SourceMessageID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if m == nil || m.Scope != scope || m.ConversationID != c.ID || m.Sender.Type != models.ConversationParticipantUser || m.Audience.Kind != models.ConversationAudienceChannel {
-		return nil, fmt.Errorf("%w: its request message is gone or not visible in the chat", ErrRoutineReportingUnavailable)
+		return nil, nil, fmt.Errorf("%w: its request message is gone or not visible in the chat", ErrRoutineReportingUnavailable)
 	}
-	return c, nil
+	return c, m, nil
 }
 
 func validateScheduledTaskTarget(ctx context.Context, reader models.RunbookActivationReader, catalog models.RunbookDefinitionCatalog, a *models.RunbookActivation) error {
@@ -80,7 +80,7 @@ func validateScheduledTaskTarget(ctx context.Context, reader models.RunbookActiv
 	if !ok {
 		return fmt.Errorf("%w: reporting store unavailable", ErrRunbookActivationUnverified)
 	}
-	if _, err := scheduledTaskConversation(ctx, store, a.Scope, a.Owner, a.Task); err != nil {
+	if _, _, err := scheduledTaskConversation(ctx, store, a.Scope, a.Owner, a.Task); err != nil {
 		return fmt.Errorf("%w: %v", ErrRunbookActivationUnverified, err)
 	}
 	return nil
@@ -93,12 +93,15 @@ func prepareActivationReporting(ctx context.Context, store models.ConversationSt
 	if store == nil {
 		return nil, "", errors.New("scheduled task reporting store unavailable")
 	}
-	c, err := scheduledTaskConversation(ctx, store, a.Scope, a.Owner, a.Task)
+	c, source, err := scheduledTaskConversation(ctx, store, a.Scope, a.Owner, a.Task)
 	if err != nil {
 		return nil, "", err
 	}
 	values[models.ConversationRunConversationIDContextKey] = c.ID
 	values[models.ConversationRunTriggerIDContextKey] = a.Task.SourceMessageID
+	if root := models.ExternalConversationThreadRoot(c, source); root != "" {
+		values["threadRootMessageId"] = root
+	}
 	values[models.RunReportingRootRunIDContextKey] = runID
 	values[models.RunReportingMilestonesContextKey] = []interface{}{string(runbook.ReportingCompleted), string(runbook.ReportingFailed)}
 	values[models.ScheduledTaskContextKey] = true
@@ -364,7 +367,7 @@ func resolveScheduledTaskCreate(ctx context.Context, store RunbookActionStore, f
 		}
 		task.Script = models.CloneRoutineScript(a.Script)
 	}
-	conversation, err := scheduledTaskConversation(ctx, store, run.Scope, run.Owner, task)
+	conversation, _, err := scheduledTaskConversation(ctx, store, run.Scope, run.Owner, task)
 	if err != nil {
 		return nil, nil, nil, err
 	}

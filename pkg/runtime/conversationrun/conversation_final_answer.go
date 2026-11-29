@@ -141,9 +141,10 @@ func (h *conversationFinalHandler) Deliver(ctx context.Context, d agentrun.Final
 		return agentrun.FinalDeliveryResult{Kind: agentrun.FinalDeliveryComplete, Output: maps.Clone(answer.Output)}, nil
 	}
 
-	// 4. Silent.
+	// 4. Silent: a spoken reply, or a routine occurrence with nothing to
+	// report.
 	if answer.Silent() {
-		if trigger.ResponseMode != "spoken" {
+		if trigger.ResponseMode != "spoken" && !models.RoutineOccurrenceRun(run) {
 			return agentrun.FinalDeliveryResult{Kind: agentrun.FinalDeliveryRetryFinal, RejectionText: conversationSilentNotSpokenText}, nil
 		}
 		output := maps.Clone(base)

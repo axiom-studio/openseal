@@ -31,6 +31,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/conversationrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 	"github.com/axiom-studio/openseal/pkg/runtime/portfolio"
+	"github.com/axiom-studio/openseal/pkg/runtime/routine"
 	"github.com/axiom-studio/openseal/pkg/runtime/runloop"
 	"github.com/axiom-studio/openseal/pkg/skill"
 	kernelteam "github.com/axiom-studio/openseal/pkg/team"
@@ -277,24 +278,24 @@ func fixtureSkillDefinition() *skill.Definition {
 type Fixture struct {
 	// Freshness, when set, is every claim's BindingFreshness.
 	Freshness agentrun.BindingFreshness
-	T        *testing.T
-	Ctx      context.Context
-	Raw      models.KernelStore // the store under the crash wrapper
-	Store    models.KernelStore // the crash store, which every service writes through
-	Crashes  *CrashStore        // the store's crash wrapper (the spec's crash field; crash() is the method)
-	Scope    models.Scope       // {tenant, "loop"}
-	Clock    *fakeClock
-	Catalog  *skill.Catalog
-	Model    *ScriptedModel
-	Tools    *FakeHostTools
-	Dispatch *FakeDispatcher
-	policy   *fixturePolicy
-	Actions  *action.Coordinator
-	Approve  *action.ApprovalCoordinator
-	Executor *action.Worker
-	Loop     *runloop.Loop
-	Convs    *runtimeconversation.Service
-	WorkerID string // "loop-worker-1"; crash() switches to "loop-worker-2"
+	T         *testing.T
+	Ctx       context.Context
+	Raw       models.KernelStore // the store under the crash wrapper
+	Store     models.KernelStore // the crash store, which every service writes through
+	Crashes   *CrashStore        // the store's crash wrapper (the spec's crash field; crash() is the method)
+	Scope     models.Scope       // {tenant, "loop"}
+	Clock     *fakeClock
+	Catalog   *skill.Catalog
+	Model     *ScriptedModel
+	Tools     *FakeHostTools
+	Dispatch  *FakeDispatcher
+	policy    *fixturePolicy
+	Actions   *action.Coordinator
+	Approve   *action.ApprovalCoordinator
+	Executor  *action.Worker
+	Loop      *runloop.Loop
+	Convs     *runtimeconversation.Service
+	WorkerID  string // "loop-worker-1"; crash() switches to "loop-worker-2"
 
 	Config     FixtureConfig
 	Portfolio  *portfolio.Service
@@ -735,6 +736,13 @@ func (f *Fixture) AgentBinding(_ context.Context, run *models.AgentRun) (*agentr
 		Preparers: []agentrun.StepPreparer{runloop.NewRunStartPreparer(sessions, f.Store, f.Store)},
 		Tools:     f.Dispatcher.ForClaim(runloop.LoopToolClaim{Workspace: authority, CapabilityConfig: loopFixtureCapabilities}),
 		Freshness: f.Freshness,
+	}
+	if models.RoutineOccurrenceRun(run) && run.SessionID != "" {
+		// As the catalog resolver: an occurrence in its chat's lane session
+		// gets its brief there.
+		if seeds, ok := f.Store.(routine.EventSeedStore); ok {
+			binding.Preparers = append(binding.Preparers, routine.OccurrenceBriefPreparer{Store: seeds})
+		}
 	}
 	return binding, nil
 }

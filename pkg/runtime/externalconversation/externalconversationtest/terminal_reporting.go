@@ -34,7 +34,7 @@ func TerminalReportingStoreOf(t *testing.T, store interface{}) TerminalReporting
 }
 
 // TerminalReportingRun creates a conversation with a person's request and a
-// scheduled Run, created at at, that reports its completion or failure
+// background Run, created at at, that reports its completion or failure
 // there.
 func TerminalReportingRun(t *testing.T, store TerminalReportingStore, scope models.Scope, at time.Time) (*models.AgentRun, *models.Conversation, *models.ChannelMessage) {
 	t.Helper()
@@ -59,7 +59,7 @@ func TerminalReportingRun(t *testing.T, store TerminalReportingStore, scope mode
 		Scope: scope, Owner: owner, AssignedAgentID: owner.ID, Goal: "Report the completed background work", Source: models.RunSourceSchedule, IdempotencyKey: key,
 		Context: map[string]interface{}{
 			models.ConversationRunConversationIDContextKey: conversation.ID, models.ConversationRunTriggerIDContextKey: trigger.Message.ID,
-			models.RunReportingRootRunIDContextKey: agentrun.RunIDForIdempotencyKey(scope, key), models.RunReportingMilestonesContextKey: []string{"completed", "failed"}, models.ScheduledTaskContextKey: true,
+			models.RunReportingRootRunIDContextKey: agentrun.RunIDForIdempotencyKey(scope, key), models.RunReportingMilestonesContextKey: []string{"completed", "failed"},
 		},
 	})
 	if err != nil {

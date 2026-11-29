@@ -434,6 +434,10 @@ func (r *loopBindingResolution) model(ctx context.Context, binding *agentrun.Tur
 		Now:    r.config.Now,
 	}
 	binding.Preparers = []agentrun.StepPreparer{runloop.NewRunStartPreparer(r.config.Store, r.config.Store, r.config.Store)}
+	if models.RoutineOccurrenceRun(r.run) && r.run.SessionID != "" {
+		// An occurrence in its chat's lane session gets its brief there.
+		binding.Preparers = append(binding.Preparers, routine.OccurrenceBriefPreparer{Store: r.config.Store, Keeper: r.config.RoutineEventFiles, Logger: r.config.Logger})
+	}
 	binding.Tools = r.config.Tools.ForClaim(runloop.LoopToolClaim{
 		Workspace: chat, SkillPrompts: prompts, CapabilityConfig: r.config.Capabilities, CommandPins: script.CommandPins(),
 	})

@@ -102,3 +102,8 @@ func cloneRoutineEventTrigger(t *RoutineEventTrigger) *RoutineEventTrigger {
 const (
 	ScheduledTaskContextKey = "scheduledAgentTask"
 )
+
+// RoutineOccurrenceRun reports whether run is an occurrence of a routine.
+func RoutineOccurrenceRun(run *AgentRun) bool {
+	return run != nil && run.Context[ScheduledTaskContextKey] == true
+}
