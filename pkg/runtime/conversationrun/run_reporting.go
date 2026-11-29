@@ -268,12 +268,18 @@ func ProjectTerminalRunReporting(ctx context.Context, store models.ConversationS
 }
 
 // conversationReplyPlacement is where a chat Run's answer goes: a reply
-// that resolves its trigger, or, for a routine occurrence, a new top-level
+// that resolves its trigger; for a task's Run, a reply after the
+// acknowledgment that resolved it; for a routine occurrence, a new top-level
 // message in the chat. An occurrence's trigger is the message that made the
 // routine, which it does not answer.
 func conversationReplyPlacement(run *models.AgentRun, triggerID string) (replyTo, resolves string) {
 	if models.RoutineOccurrenceRun(run) {
 		return "", ""
+	}
+	// The chat Run that started a task already answered its request with
+	// the acknowledgment; the task's answer follows it in the thread.
+	if run != nil && run.Context[models.ConversationTaskContextKey] != nil {
+		return triggerID, ""
 	}
 	return triggerID, triggerID
 }
