@@ -620,8 +620,8 @@ func TestLoopConversationTaskAnswerAttachesLinkedImage(t *testing.T) {
 		if want := "Revenue grew 4%.\n\n![Revenue](" + presentation.ArtifactContentURL("revenue-png", 3) + ")"; answer.Content != want {
 			t.Fatalf("answer = %q, want %q", answer.Content, want)
 		}
-		if answer.ReplyToMessageID != task.SourceMessageID || answer.ResolvesMessageID != "" {
-			t.Fatalf("answer does not reply to the request after its acknowledgment: %#v", answer)
+		if answer.ReplyToMessageID != task.SourceMessageID || answer.ResolvesMessageID != task.SourceMessageID {
+			t.Fatalf("answer does not reply to and resolve the request: %#v", answer)
 		}
 		want := map[models.ConversationReference]bool{
 			{Kind: models.ConversationReferenceRun, ID: work.ID}:                        false,
