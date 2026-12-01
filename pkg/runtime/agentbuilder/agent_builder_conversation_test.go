@@ -157,6 +157,11 @@ func TestAgentBuilderDraftsStatusesAndFiltering(t *testing.T) {
 	fake.add("archived", at(9), agentBuilderDraftRequester)
 	fake.conversations[len(fake.conversations)-1].Status = models.ConversationStatusArchived
 
+	// Approved and still running: the create call has not finished yet.
+	fake.add("creating", at(10), agentBuilderDraftRequester)
+	fake.runs["creating"] = []*models.AgentRun{{ID: "run-creating", Status: models.AgentRunStatusRunning}}
+	fake.approvals["creating"] = []*models.ApprovalCheckpoint{agentBuilderCard("creating-card", models.AgentActionCreateAgent, models.ApprovalStatusApproved, agentBuilderDraftPrincipal)}
+
 	drafts, err := ListAgentBuilderDrafts(t.Context(), fake, DraftFilter{
 		Scope: agentBuilderDraftScope, Requester: agentBuilderDraftRequester, Principal: agentBuilderDraftPrincipal,
 	})
@@ -176,8 +181,9 @@ func TestAgentBuilderDraftsStatusesAndFiltering(t *testing.T) {
 		"answered":       {DraftIdle, "Renamed", "", "", ""},
 		"stopped":        {DraftStopped, "Press stopped", "run-stopped", "", ""},
 		"failed":         {DraftFailed, "Card failed-card", "run-failed", "", ""},
+		"creating":       {DraftCreating, "Card creating-card", "run-creating", "creating-card", ""},
 	}
-	order := []string{"drafting", "ready", "needs-approval", "needs-input", "answered", "stopped", "failed"}
+	order := []string{"drafting", "ready", "needs-approval", "needs-input", "answered", "stopped", "failed", "creating"}
 	if len(drafts) != len(order) {
 		t.Fatalf("drafts = %#v", drafts)
 	}
