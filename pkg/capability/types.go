@@ -523,6 +523,18 @@ type Definition struct {
 	Category         string   `json:"category,omitempty"`
 	Tags             []string `json:"tags,omitempty"`
 	ConfigurationKey string   `json:"configurationKey,omitempty"`
+	// Summary makes the Skill an app people connect from Connected apps:
+	// the one line they see. Description stays agent-facing. DocsURL,
+	// Replaces, Access and Account describe the app and need Summary.
+	Summary string `json:"summary,omitempty"`
+	// DocsURL is where to get the key or read about the app (https).
+	DocsURL string `json:"docsUrl,omitempty"`
+	// Replaces is the slug of the MCP catalog app this Skill stands in for.
+	Replaces string `json:"replaces,omitempty"`
+	// Access says, people-facing, what Agents can do once it is connected.
+	Access []string `json:"access,omitempty"`
+	// Account is the form a person fills to connect a key app.
+	Account *AppAccount `json:"account,omitempty"`
 	// BindingConfigSchema defines non-secret, host-owned configuration that is
 	// fixed when a Skill is bound. It is never part of model-visible action
 	// input and is delivered to tool hosts separately from action arguments.
