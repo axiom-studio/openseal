@@ -188,6 +188,9 @@ type AgentTurnCatalog interface {
 	ListAgentDeployments(context.Context, kernelagent.AgentDeploymentFilter) ([]*kernelagent.AgentDeployment, error)
 	GetAgentDefinition(context.Context, string, string) (*kernelagent.AgentDefinition, error)
 	ActivateSkills(context.Context, skill.ScopeReference, string, skill.HostCapabilityState) (*skill.ActivationSnapshot, error)
+	// ListSkillBindings reads an owner's stored bindings, so a claim can
+	// tell when a connection its tools were resolved from has changed.
+	ListSkillBindings(context.Context, skill.ScopeReference, string) ([]*skill.Binding, error)
 	// ActionCallReader lets deterministic producers (capability invocation)
 	// read the authoritative ActionCall behind their tool entry.
 	models.ActionCallReader

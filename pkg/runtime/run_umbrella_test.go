@@ -27,6 +27,10 @@ func (c *umbrellaCatalog) ActivateSkills(ctx context.Context, scope skill.ScopeR
 	return c.skills.Activate(ctx, scope, deploymentID, host)
 }
 
+func (c *umbrellaCatalog) ListSkillBindings(ctx context.Context, scope skill.ScopeReference, deploymentID string) ([]*skill.Binding, error) {
+	return c.skills.ListBindings(ctx, scope, deploymentID)
+}
+
 func umbrellaTestAction(name string, risk capability.RiskLevel, credentials ...capability.CredentialRequirement) skill.Action {
 	return skill.Action{Name: name, Description: name, Risk: risk, SideEffect: skill.SideEffectWrite, Idempotency: skill.IdempotencySupported,
 		InputSchema: map[string]interface{}{"type": "object"}, Credentials: credentials}

@@ -70,6 +70,10 @@ func (c *controlTeamCatalog) ActivateSkills(context.Context, skill.ScopeReferenc
 	return nil, nil
 }
 
+func (c *controlTeamCatalog) ListSkillBindings(context.Context, skill.ScopeReference, string) ([]*skill.Binding, error) {
+	return nil, nil
+}
+
 func (c *controlTeamCatalog) GetActionCall(context.Context, models.Scope, string) (*models.ActionCall, error) {
 	return nil, models.ErrActionNotFound
 }
