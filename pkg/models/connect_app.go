@@ -8,8 +8,9 @@ import (
 )
 
 // SkillSetupKindConnectApp is the setup request kind of a connect card. It
-// is stored with the other in-chat setup requests; its target is always the
-// openseal.mcp Skill and its resolution names the connection's host binding.
+// is stored with the other in-chat setup requests. An MCP app's target is the
+// openseal.mcp Skill and its resolution names the connection's host binding;
+// a Skill app's target is that Skill and its resolution names its binding.
 const SkillSetupKindConnectApp = "connect_app"
 
 const (
@@ -24,25 +25,47 @@ const (
 	AppSignInUnknown = "unknown"
 )
 
-// ConnectAppTarget is the app a connect_app request asks for: a catalog
-// entry (CatalogSlug) or an MCP server address the user gave (Address), with
-// what the card shows about it.
+// ConnectAppTarget is the app a connect_app request asks for: an MCP
+// catalog entry (CatalogSlug), an MCP server address the user gave
+// (Address), or a Skill app (Skill), with what the card shows about it.
 type ConnectAppTarget struct {
-	CatalogSlug    string `json:"catalogSlug,omitempty"`
-	Address        string `json:"address,omitempty"`
-	Name           string `json:"name"`
-	Official       bool   `json:"official,omitempty"`
-	SignIn         string `json:"signIn,omitempty"`
-	LogoSHA256     string `json:"logoSha256,omitempty"`
-	LogoMonochrome bool   `json:"logoMonochrome,omitempty"`
+	CatalogSlug    string           `json:"catalogSlug,omitempty"`
+	Address        string           `json:"address,omitempty"`
+	Skill          *ConnectAppSkill `json:"skill,omitempty"`
+	Name           string           `json:"name"`
+	Official       bool             `json:"official,omitempty"`
+	SignIn         string           `json:"signIn,omitempty"`
+	LogoSHA256     string           `json:"logoSha256,omitempty"`
+	LogoMonochrome bool             `json:"logoMonochrome,omitempty"`
+}
+
+// ConnectAppSkill is a Skill app: the Skill people connect from Connected
+// apps, at the catalog version the card was made for.
+type ConnectAppSkill struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
 }
 
 func (t *ConnectAppTarget) validate() error {
 	if t == nil {
 		return NewSkillSetupValidationError("app", "is required for connect_app")
 	}
-	if (t.CatalogSlug == "") == (t.Address == "") {
-		return NewSkillSetupValidationError("app", "must name exactly one catalog app or address")
+	named := 0
+	for _, set := range []bool{t.CatalogSlug != "", t.Address != "", t.Skill != nil} {
+		if set {
+			named++
+		}
+	}
+	if named != 1 {
+		return NewSkillSetupValidationError("app", "must name exactly one catalog app, address or Skill app")
+	}
+	if t.Skill != nil {
+		if !IsValidAppSlug(t.Skill.ID) || !IsValidOpaqueIdentifier(t.Skill.Version, 256) {
+			return NewSkillSetupValidationError("app", "has an invalid Skill app")
+		}
+		if t.SignIn != AppSignInOAuth && t.SignIn != AppSignInAPIKey {
+			return NewSkillSetupValidationError("app", "a Skill app signs in with oauth or api-key")
+		}
 	}
 	if t.CatalogSlug != "" && !IsValidAppSlug(t.CatalogSlug) {
 		return NewSkillSetupValidationError("app", "has an invalid catalog slug")

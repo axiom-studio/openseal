@@ -128,10 +128,27 @@ func (c AppCatalog) FindApps(_ context.Context, _ models.Scope, query string, li
 
 func (c AppCatalog) GetApp(_ context.Context, _ models.Scope, slug string) (*skillbinding.AppCatalogEntry, error) {
 	for _, entry := range c.Entries {
-		if entry.Slug == slug {
+		if entry.Skill == nil && entry.Slug == slug {
 			copy := entry
 			return &copy, nil
 		}
 	}
 	return nil, nil
+}
+
+func (c AppCatalog) GetSkillApp(_ context.Context, _ models.Scope, skillID string) (*skillbinding.AppCatalogEntry, error) {
+	for _, entry := range c.Entries {
+		if entry.Skill != nil && entry.Skill.ID == skillID {
+			copy := entry
+			return &copy, nil
+		}
+	}
+	return nil, nil
+}
+
+// Accounts is an AccountAvailability with a fixed answer.
+type Accounts struct{ Available bool }
+
+func (a Accounts) AccountsAvailable(context.Context, models.Scope, models.ObjectiveOwner, string, *skill.Binding, map[string]skill.CredentialRequirement) (bool, error) {
+	return a.Available, nil
 }

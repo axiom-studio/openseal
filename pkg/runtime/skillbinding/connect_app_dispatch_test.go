@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/axiom-studio/openseal/pkg/capability"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/skillbinding"
@@ -22,12 +23,12 @@ func TestFindAppsListsCatalogAppsAndWhetherTheyAreConnected(t *testing.T) {
 	}
 	apps := result["apps"].([]interface{})
 	first, second := apps[0].(map[string]interface{}), apps[1].(map[string]interface{})
-	if len(apps) != 2 || first["slug"] != "linear" || first["official"] != true || first["signIn"] != "oauth" || first["connected"] != false || second["signIn"] != "unknown" {
+	if len(apps) != 2 || first["app"] != "linear" || first["official"] != true || first["signIn"] != "oauth" || first["connected"] != false || second["signIn"] != "unknown" {
 		t.Fatalf("apps: %#v", apps)
 	}
 	// Every app says what it is and the one action that connects it.
 	for _, app := range apps {
-		if item := app.(map[string]interface{}); item["type"] != "mcp-server" || item["setup"] != agentrun.SkillActionRequestConnection {
+		if item := app.(map[string]interface{}); item["type"] != "app" || item["setup"] != agentrun.SkillActionRequestConnection {
 			t.Fatalf("app without its type and setup path: %#v", item)
 		}
 	}
@@ -214,5 +215,94 @@ func TestRequestConnectionPerPersonModeAndNoCrossRunReuse(t *testing.T) {
 	managed, _ := store.GetSkillSetupRequest(ctx, scope, shared["setupRequest"].(map[string]interface{})["id"].(string))
 	if managed == nil || managed.Mode != "" || managed.RequestedFor != "7" {
 		t.Fatalf("manager card = %#v", managed)
+	}
+}
+
+func skillAppFixture(t *testing.T) (context.Context, *skill.Catalog, *skillbinding.ActionDispatcher, models.Scope, func() *models.AgentRun) {
+	t.Helper()
+	ctx, store, catalog, dispatcher, scope, _ := skillbindingtest.ConnectAppFixture(t)
+	definition := &skill.Definition{ID: "skill-acme-crm", Version: "1.1.0", Name: "Acme CRM", Summary: "Deals in Acme CRM.",
+		Transport: skill.TransportReference{Kind: "local", Endpoint: "internal://acme-crm"},
+		Account:   &capability.AppAccount{Fields: []capability.AppAccountField{{Name: "api_token", Kind: "acme-crm-credential", Label: "API token"}}},
+		Actions: map[string]skill.Action{"list-deals": {Name: "list-deals", Description: "List deals", Risk: skill.RiskLevelRead, SideEffect: skill.SideEffectNone,
+			Idempotency: skill.IdempotencySupported, Credentials: []skill.CredentialRequirement{{Name: "acmecrm", Kind: "acme-crm-credential"}},
+			InputSchema: map[string]interface{}{"type": "object", "additionalProperties": false}}}}
+	if err := catalog.Register(ctx, definition); err != nil {
+		t.Fatal(err)
+	}
+	apps := &skillbinding.AppCatalogRef{}
+	apps.Set(skillbindingtest.AppCatalog{Entries: []skillbinding.AppCatalogEntry{
+		{Slug: "skill-acme-crm", Skill: &models.ConnectAppSkill{ID: "skill-acme-crm", Version: "1.1.0"}, Name: "Acme CRM", Official: true, SignIn: models.AppSignInAPIKey},
+	}})
+	dispatcher.UseAppCatalog(apps)
+	dispatcher.SetDiscovery(skill.DiscoveryProviderFunc(func(context.Context, skill.DiscoveryRequest) (*skill.DiscoveryPage, error) {
+		return &skill.DiscoveryPage{Items: []skill.DiscoveryCandidate{{ID: "skill-acme-crm", Version: "1.1.0", Name: "Acme CRM", Readiness: skill.DiscoveryReadinessNeedsInstallation}}}, nil
+	}))
+	newRun := func() *models.AgentRun {
+		run := skillbindingtest.ClaimedSkillActionRun(t, ctx, store, scope, "agent", "worker")
+		run.Context = map[string]interface{}{"conversationId": "chat", "triggerMessageId": "message"}
+		run.ActingUser = "7"
+		return run
+	}
+	return ctx, catalog, dispatcher, scope, newRun
+}
+
+func TestFindAppsListsSkillAppsOnceAsApps(t *testing.T) {
+	ctx, _, dispatcher, _, newRun := skillAppFixture(t)
+	run := newRun()
+	result, err := dispatcher.FindApps(ctx, agentrun.ActionDispatchInput{Arguments: map[string]interface{}{"query": "acme"}}, run, models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apps := result["apps"].([]interface{})
+	if len(apps) != 1 {
+		t.Fatalf("apps: %#v", apps)
+	}
+	app := apps[0].(map[string]interface{})
+	if app["type"] != "app" || app["setup"] != agentrun.SkillActionRequestConnection || app["signIn"] != "api-key" || app["connected"] != false ||
+		app["app"].(map[string]interface{})["skill"] != "skill-acme-crm" {
+		t.Fatalf("skill app: %#v", app)
+	}
+	if skills := result["skills"].([]interface{}); len(skills) != 0 {
+		t.Fatalf("a Skill app is listed again as a Skill: %#v", skills)
+	}
+}
+
+func TestRequestConnectionConnectsASkillApp(t *testing.T) {
+	ctx, catalog, dispatcher, scope, newRun := skillAppFixture(t)
+	run := newRun()
+	owner := models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "agent"}
+	arguments := map[string]interface{}{"app": map[string]interface{}{"skill": "skill-acme-crm"}}
+	result, err := dispatcher.RequestConnection(ctx, agentrun.ActionDispatchInput{Call: &models.ActionCall{ID: "acmecrm"}, Arguments: arguments}, run, "agent", owner, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := result["setupRequest"].(map[string]interface{})
+	app := created["app"].(map[string]interface{})
+	if created["skillId"] != "skill-acme-crm" || created["skillVersion"] != "1.1.0" || app["signIn"] != "api-key" || app["catalogSlug"] != nil ||
+		app["skill"].(map[string]interface{})["id"] != "skill-acme-crm" || created["mode"] != nil {
+		t.Fatalf("skill app card: %#v", created)
+	}
+	if _, err := dispatcher.RequestConnection(ctx, agentrun.ActionDispatchInput{Call: &models.ActionCall{ID: "unknown"}, Arguments: map[string]interface{}{"app": map[string]interface{}{"skill": "skill-unknown"}}}, run, "agent", owner, owner); !isInteractionRefusal(err) {
+		t.Fatalf("unknown Skill app: %v", err)
+	}
+	// Bound with each person's own account and available: connected.
+	if err := catalog.Bind(ctx, &skill.Binding{ID: "acmecrm", Revision: 1, Scope: skill.ScopeReference{Kind: scope.Kind, ID: scope.ID}, DeploymentID: "agent",
+		SkillID: "skill-acme-crm", SkillVersion: "1.1.0", AllowedActions: []string{"list-deals"}, MaximumRisk: skill.RiskLevelRead,
+		Credentials: map[string]skill.CredentialReference{"acmecrm": {Kind: "acme-crm-credential", ID: skill.PersonCredentialReferenceID}}}); err != nil {
+		t.Fatal(err)
+	}
+	dispatcher.UseAccountAvailability(skillbindingtest.Accounts{Available: false})
+	pending, err := dispatcher.RequestConnection(ctx, agentrun.ActionDispatchInput{Call: &models.ActionCall{ID: "acmecrm-personal"}, Arguments: arguments}, newRun(), "agent", owner, owner)
+	if err != nil || pending["setupRequest"].(map[string]interface{})["mode"] != models.SkillSetupModePerPerson {
+		t.Fatalf("per_person skill app card: %#v %v", pending, err)
+	}
+	dispatcher.UseAccountAvailability(skillbindingtest.Accounts{Available: true})
+	done, err := dispatcher.RequestConnection(ctx, agentrun.ActionDispatchInput{Call: &models.ActionCall{ID: "acmecrm-done"}, Arguments: arguments}, run, "agent", owner, owner)
+	if err != nil || done["connected"] == nil {
+		t.Fatalf("connected skill app: %#v %v", done, err)
+	}
+	if tools := done["connected"].(map[string]interface{})["tools"].([]interface{}); len(tools) != 1 || tools[0] != "skill-acme-crm.list-deals" {
+		t.Fatalf("tools: %#v", tools)
 	}
 }
