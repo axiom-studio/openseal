@@ -122,7 +122,11 @@ type DraftFilter struct {
 type DraftStatus string
 
 const (
-	DraftDrafting      DraftStatus = "drafting"
+	DraftDrafting DraftStatus = "drafting"
+	// DraftCreating: the person approved the card that creates the Agent or
+	// Team and the call is still running. The draft leaves the list once
+	// the call succeeds.
+	DraftCreating      DraftStatus = "creating"
 	DraftNeedsInput    DraftStatus = "needs_input"
 	DraftReady         DraftStatus = "ready"
 	DraftNeedsApproval DraftStatus = "needs_approval"
@@ -144,7 +148,7 @@ type Draft struct {
 	Status DraftStatus `json:"status"`
 	// RunID is the newest top-level builder Run of the conversation.
 	RunID string `json:"runId,omitempty"`
-	// Approval is the pending agent card, if any.
+	// Approval is the pending agent card, if any; while creating, the approved one.
 	Approval          *models.ApprovalCheckpoint `json:"approval,omitempty"`
 	QuestionMessageID string                     `json:"questionMessageId,omitempty"`
 	UpdatedAt         time.Time                  `json:"updatedAt"`
@@ -244,7 +248,12 @@ func agentBuilderDraft(ctx context.Context, reader models.AgentBuilderDraftReade
 	if pendingCard != nil {
 		draft.Approval = models.CloneApprovalCheckpoint(pendingCard)
 	}
+	creating := newestCard != nil && newestCard.Status == models.ApprovalStatusApproved && models.AgentBuilderCreatesResource(newestCard)
 	switch {
+	case run != nil && agentBuilderRunDrafting(run.Status) && creating:
+		draft.Status = DraftCreating
+		// The approved card: its call names the Agent or Team once made.
+		draft.Approval = models.CloneApprovalCheckpoint(newestCard)
 	case run != nil && agentBuilderRunDrafting(run.Status):
 		draft.Status = DraftDrafting
 	case pendingCard != nil:
