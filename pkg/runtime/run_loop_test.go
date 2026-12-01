@@ -975,3 +975,48 @@ func TestRunLoopYieldsWhenItsAgentChanged(t *testing.T) {
 		f.MustStatus(done, models.AgentRunStatusCompleted)
 	})
 }
+
+// The approved call itself changes the Agent (prod run 558ce7d9: an approved
+// amend_behavior). The step that settles it ends there instead of making a
+// model call on the old definition, whose grant is refused; the claim yields
+// and the next claim answers on the current Agent.
+func TestRunLoopApprovedCallThatChangesTheAgentYieldsBeforeTheModel(t *testing.T) {
+	looptest.EachStore(t, "rl_agent_changed_approval", func(t *testing.T, store models.KernelStore) {
+		f := looptest.NewFixture(t, store, looptest.WithApprovalForWrites(), looptest.WithRules(
+			&looptest.ModelRule{Name: "update", Times: 1, Reply: func(v looptest.StepView) models.ModelStepResult {
+				return looptest.Act("Closing it.", looptest.ReviewedCall(looptest.GovernedTool(v, "update_status"), map[string]any{"id": "8", "status": "closed"}, "Close issue 8"))
+			}},
+			&looptest.ModelRule{Name: "done", Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Say("Closed issue 8.")
+			}},
+		))
+		// Checks: before step 1 and before step 2 the Agent is unchanged; it
+		// changes once step 2 settles the approved call.
+		freshness := &staleAfter{from: 3}
+		f.Freshness = freshness
+		run := f.StartRun(models.RunKindAgentWork, "Close issue 8")
+		if exit, _ := f.RunClaim(run.ID); exit.Reason != runloop.ExitParked {
+			t.Fatalf("first claim = %s (%v), want parked", exit.Reason, exit.Err)
+		}
+		f.Decide(run.ID, models.ApprovalDecisionApprove, "go ahead")
+		exit, yielded := f.RunClaim(run.ID)
+		if exit.Reason != runloop.ExitYielded || exit.Err != nil {
+			t.Fatalf("second claim = %s (%v), want yielded", exit.Reason, exit.Err)
+		}
+		f.MustStatus(yielded, models.AgentRunStatusQueued)
+		if f.Dispatch.Count("update_status") != 1 {
+			t.Fatalf("update_status dispatched %d times, want 1", f.Dispatch.Count("update_status"))
+		}
+		for _, step := range f.SortedSteps(run.ID) {
+			if step.Status != models.AgentTurnStatusCompleted {
+				t.Fatalf("step %d = %s, want completed", step.Sequence, step.Status)
+			}
+		}
+		freshness.fresh = true
+		exit, done := f.RunClaim(run.ID)
+		if exit.Reason != runloop.ExitFinal {
+			t.Fatalf("third claim = %s (%v)", exit.Reason, exit.Err)
+		}
+		f.MustStatus(done, models.AgentRunStatusCompleted)
+	})
+}
