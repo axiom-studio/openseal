@@ -47,8 +47,9 @@ func BindingUsesPersonCredentials(b *Binding) bool {
 }
 
 // PersonCredentialAllowed reports whether slot of b may hold the person ref:
-// every requirement of definition that uses slot is an action credential with
-// OAuth2 != nil, and b enables no conversation or callback adapter.
+// every requirement of definition that uses slot is an action credential
+// that a person connects (OAuth2 != nil, or a kind the Skill's app account
+// fills), and b enables no conversation or callback adapter.
 func PersonCredentialAllowed(definition *Definition, b *Binding, slot string) bool {
 	if definition == nil || b == nil || slot == "" || len(b.EnabledConversationAdapters) > 0 || len(b.EnabledCallbackAdapters) > 0 {
 		return false
@@ -72,7 +73,7 @@ func PersonCredentialAllowed(definition *Definition, b *Binding, slot string) bo
 			if requirement.Name != slot {
 				continue
 			}
-			if requirement.OAuth2 == nil {
+			if requirement.OAuth2 == nil && !AppAccountKind(definition, requirement.Kind) {
 				return false
 			}
 			used = true

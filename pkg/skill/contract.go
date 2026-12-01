@@ -1124,6 +1124,9 @@ func validateDefinition(definition *Definition) error {
 	if err := validateSkillConfig(definition); err != nil {
 		return fmt.Errorf("skill config is invalid: %w", err)
 	}
+	if err := validateApp(definition); err != nil {
+		return fmt.Errorf("skill app is invalid: %w", err)
+	}
 	if err := validateBindingToolsSpec(definition); err != nil {
 		return fmt.Errorf("skill binding tools are invalid: %w", err)
 	}
