@@ -30,6 +30,8 @@ import (
 )
 
 type resolverCatalog struct {
+	// storedBindings are the stored Skill bindings per owner deployment.
+	storedBindings map[string][]*skill.Binding
 	deployment            *kernelagent.AgentDeployment
 	deployments           []*kernelagent.AgentDeployment
 	definition            *kernelagent.AgentDefinition
@@ -108,6 +110,10 @@ func (c *resolverCatalog) ActivateSkills(ctx context.Context, _ skill.ScopeRefer
 		return c.activations[deploymentID], nil
 	}
 	return c.activation, nil
+}
+
+func (c *resolverCatalog) ListSkillBindings(_ context.Context, _ skill.ScopeReference, deploymentID string) ([]*skill.Binding, error) {
+	return c.storedBindings[deploymentID], nil
 }
 
 func (c *resolverCatalog) GetActionCall(context.Context, models.Scope, string) (*models.ActionCall, error) {
@@ -1009,4 +1015,53 @@ func TestResolveLoopBindingAgentTrial(t *testing.T) {
 	if _, err := ResolveLoopBinding(t.Context(), catalog, stray, config); err == nil {
 		t.Fatal("stray trial context accepted")
 	}
+}
+
+// A connection the claim's tools came from changes revision mid-claim (prod
+// run b38371f2: the Agent added an operation to its API connection, and its
+// next call was refused as stale). The binding reports stale so the loop
+// yields and the next claim resolves the new revision. Host-supplied
+// connections are not stored and never make the binding stale.
+func TestLoopBindingGoesStaleWhenAStoredConnectionChanges(t *testing.T) {
+	scope := models.Scope{Kind: "local", ID: "research"}
+	skillScope := skill.ScopeReference{Kind: scope.Kind, ID: scope.ID}
+	stored := capability.ModelAction{
+		Name: "forum.reply", BindingID: "forum-account", BindingRevision: 3,
+		SkillID: "forum", Version: "1", Action: "reply", SideEffect: capability.SideEffectExternal,
+	}
+	hosted := capability.ModelAction{
+		Name: "mail.send", BindingID: "host-mail", BindingRevision: 1,
+		SkillID: "mail", Version: "1", Action: "send", SideEffect: capability.SideEffectExternal,
+	}
+	catalog := &resolverCatalog{
+		deployment: &kernelagent.AgentDeployment{ID: "researcher", Scope: skillScope, DefinitionID: "researcher", ActiveVersion: "1", RolloutStatus: kernelagent.RolloutActive, Revision: 2},
+		definition: &kernelagent.AgentDefinition{ID: "researcher", Version: "1", Purpose: "Research communities", SystemPrompt: "Be truthful."},
+		activation: &skill.ActivationSnapshot{SnapshotID: "snapshot-1", Scope: skillScope, DeploymentID: "researcher", Skills: []skill.ActivatedSkill{
+			{BindingID: "forum-account", BindingRevision: 3, SkillID: "forum", SkillVersion: "1", Name: "Forum", Actions: []capability.ModelAction{stored}},
+			{BindingID: "host-mail", BindingRevision: 1, SkillID: "mail", SkillVersion: "1", Name: "Mail", Actions: []capability.ModelAction{hosted}},
+		}},
+		storedBindings: map[string][]*skill.Binding{"researcher": {{ID: "forum-account", Revision: 3}}},
+	}
+	run := &models.AgentRun{ID: "run", Scope: scope, Kind: models.RunKindAgentWork, Owner: models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "researcher"}, AssignedAgentID: "researcher", Goal: "Reply on the forum", Context: map[string]interface{}{}}
+	binding, err := ResolveLoopBinding(t.Context(), catalog, run, loopBindingTestConfig(t, kerneltest.NewStore(t), &modelsteptest.RecordingStepHost{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding.Freshness == nil || len(binding.ModelActions) != 2 {
+		t.Fatalf("binding freshness=%v actions=%d", binding.Freshness, len(binding.ModelActions))
+	}
+	check := func(want bool, why string) {
+		t.Helper()
+		stale, err := binding.Freshness.BindingStale(t.Context())
+		if err != nil || stale != want {
+			t.Fatalf("%s: stale = %v (%v), want %v", why, stale, err, want)
+		}
+	}
+	check(false, "unchanged connections (the host connection is not stored)")
+	catalog.storedBindings["researcher"][0].Revision = 4
+	check(true, "the stored connection moved to a new revision")
+	catalog.storedBindings["researcher"][0].Revision = 3
+	check(false, "back at the claimed revision")
+	catalog.storedBindings["researcher"] = nil
+	check(true, "the stored connection was removed")
 }

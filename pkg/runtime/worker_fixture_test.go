@@ -30,6 +30,8 @@ import (
 )
 
 type bindingCatalog struct {
+	// storedBindings are the stored Skill bindings per owner deployment.
+	storedBindings map[string][]*skill.Binding
 	deployment            *kernelagent.AgentDeployment
 	deployments           []*kernelagent.AgentDeployment
 	definition            *kernelagent.AgentDefinition
@@ -81,6 +83,10 @@ func (c *bindingCatalog) ActivateSkills(ctx context.Context, _ skill.ScopeRefere
 		return c.activations[deploymentID], nil
 	}
 	return c.activation, nil
+}
+
+func (c *bindingCatalog) ListSkillBindings(_ context.Context, _ skill.ScopeReference, deploymentID string) ([]*skill.Binding, error) {
+	return c.storedBindings[deploymentID], nil
 }
 
 func (c *bindingCatalog) GetActionCall(context.Context, models.Scope, string) (*models.ActionCall, error) {

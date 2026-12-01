@@ -257,6 +257,13 @@ func ResolveLoopBinding(ctx context.Context, catalog conversationrun.AgentTurnCa
 	}
 	actions = skillbinding.WithoutUnusableTargetAgent(activation, actions)
 	base := r.identity(actionDeploymentID)
+	if freshness, ok := base.Freshness.(deploymentFreshness); ok {
+		freshness.bindings, err = storedBindingRevisions(ctx, catalog, scope, actionDeploymentID, actions)
+		if err != nil {
+			return nil, err
+		}
+		base.Freshness = freshness
+	}
 	base.ModelActions, base.PreparedRuntimes, base.InputContextRefs = actions, prepared, contextRefs
 	base.RunbookOperations = runbookOperations
 	if delegatedFromCurrentRunbook(run, definition.Runbook) {
@@ -350,12 +357,18 @@ func (r *loopBindingResolution) identity(actionDeploymentID string) *agentrun.Tu
 // deploymentFreshness is stale once the deployment's revision moved past the
 // one the binding was resolved from (prod run 8c2b7ed4: the Agent's approved
 // amend_behavior activated a new version, and every later step of the claim
-// was refused its model grant).
+// was refused its model grant), or once a stored connection its tools came
+// from changed revision (prod run b38371f2: the Agent added an operation to
+// its API connection and its next call was refused as stale).
 type deploymentFreshness struct {
 	catalog  conversationrun.AgentTurnCatalog
 	scope    skill.ScopeReference
 	id       string
 	revision int64
+	// bindings maps an owner deployment to its stored bindings' revisions
+	// that this claim's tools were resolved from. Host-supplied bindings are
+	// not stored and are not tracked here.
+	bindings map[string]map[string]int64
 }
 
 func (f deploymentFreshness) BindingStale(ctx context.Context) (bool, error) {
@@ -363,7 +376,71 @@ func (f deploymentFreshness) BindingStale(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("check Agent deployment %s: %w", f.id, err)
 	}
-	return deployment == nil || deployment.Revision != f.revision, nil
+	if deployment == nil || deployment.Revision != f.revision {
+		return true, nil
+	}
+	for owner, revisions := range f.bindings {
+		current, err := f.catalog.ListSkillBindings(ctx, f.scope, owner)
+		if err != nil {
+			return false, fmt.Errorf("check Skill bindings of %s: %w", owner, err)
+		}
+		seen := 0
+		for _, binding := range current {
+			if binding == nil {
+				continue
+			}
+			if revision, tracked := revisions[binding.ID]; tracked {
+				if binding.Revision != revision {
+					return true, nil
+				}
+				seen++
+			}
+		}
+		if seen != len(revisions) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// storedBindingRevisions records the stored bindings behind actions at the
+// revision the actions carry. A binding already past that revision is left
+// out: the activation read it a moment ago, and the loop's next check sees
+// any later change.
+func storedBindingRevisions(ctx context.Context, catalog conversationrun.AgentTurnCatalog, scope skill.ScopeReference, defaultOwner string, actions []capability.ModelAction) (map[string]map[string]int64, error) {
+	wanted := map[string]map[string]int64{}
+	for _, action := range actions {
+		if strings.TrimSpace(action.BindingID) == "" {
+			continue
+		}
+		owner := strings.TrimSpace(action.DeploymentID)
+		if owner == "" {
+			owner = defaultOwner
+		}
+		if wanted[owner] == nil {
+			wanted[owner] = map[string]int64{}
+		}
+		wanted[owner][action.BindingID] = action.BindingRevision
+	}
+	tracked := map[string]map[string]int64{}
+	for owner, revisions := range wanted {
+		stored, err := catalog.ListSkillBindings(ctx, scope, owner)
+		if err != nil {
+			return nil, fmt.Errorf("read Skill bindings of %s: %w", owner, err)
+		}
+		for _, binding := range stored {
+			if binding == nil {
+				continue
+			}
+			if revision, ok := revisions[binding.ID]; ok && binding.Revision == revision {
+				if tracked[owner] == nil {
+					tracked[owner] = map[string]int64{}
+				}
+				tracked[owner][binding.ID] = revision
+			}
+		}
+	}
+	return tracked, nil
 }
 
 // model completes binding for a model-driven Run: the claim's session, chat
