@@ -321,6 +321,19 @@ func (d *drive) resumeOpenTools(ctx context.Context, st *stepState) (stepResult,
 		return res, true
 	}
 	if !st.settle {
+		// An approved call that changed the Agent (amend_behavior) leaves this
+		// binding on the old definition, whose model grant is refused. End
+		// the step at its settled tools; the loop then yields to rebind (prod
+		// run 558ce7d9).
+		if d.binding.Freshness != nil {
+			stale, err := d.binding.Freshness.BindingStale(ctx)
+			if err != nil {
+				return d.storeError(ctx, st, err, StepFailurePreparationFailed), true
+			}
+			if stale {
+				return d.finishAndSettle(ctx, st), true
+			}
+		}
 		// Everything settled; the step goes on to its model call. A
 		// resumed approval may have moved the Run.
 		if _, err := d.reloadRun(ctx); err != nil {
