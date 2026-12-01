@@ -7,15 +7,6 @@ import (
 	"github.com/axiom-studio/openseal/pkg/models"
 )
 
-// agentBuilderCreatesResource reports a card whose approval and success
-// produce the conversation's Agent or Team.
-func agentBuilderCreatesResource(approval *models.ApprovalCheckpoint) bool {
-	resourceType, _ := approval.ProposedAction["resourceType"].(string)
-	operation, _ := approval.ProposedAction["operation"].(string)
-	return resourceType == models.AgentProfileResourceType && operation == models.AgentActionCreateAgent ||
-		resourceType == "team" && operation == models.AgentBuilderTeamOperation
-}
-
 // createdAgentBuilderConversation is the conversation whose approved card
 // call, now succeeded, creates an Agent or Team; "" for any other call.
 func createdAgentBuilderConversation(ctx context.Context, store models.KernelStore, call *models.ActionCall, run *models.AgentRun) (string, error) {
@@ -26,7 +17,7 @@ func createdAgentBuilderConversation(ctx context.Context, store models.KernelSto
 	if err != nil && !errors.Is(err, models.ErrApprovalNotFound) {
 		return "", err
 	}
-	if approval == nil || approval.Status != models.ApprovalStatusApproved || !agentBuilderCreatesResource(approval) {
+	if approval == nil || approval.Status != models.ApprovalStatusApproved || !models.AgentBuilderCreatesResource(approval) {
 		return "", nil
 	}
 	// The same conversation ListApprovals reports for the card: the Run's

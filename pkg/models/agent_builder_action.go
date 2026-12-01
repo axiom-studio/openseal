@@ -342,3 +342,12 @@ func IsAgentBuilderApproval(approval *ApprovalCheckpoint) bool {
 	operation, _ := approval.ProposedAction["operation"].(string)
 	return resourceType == AgentProfileResourceType || resourceType == "team" && operation == AgentBuilderTeamOperation
 }
+
+// AgentBuilderCreatesResource reports a card whose approval and success
+// produce the conversation's Agent or Team.
+func AgentBuilderCreatesResource(approval *ApprovalCheckpoint) bool {
+	resourceType, _ := approval.ProposedAction["resourceType"].(string)
+	operation, _ := approval.ProposedAction["operation"].(string)
+	return resourceType == AgentProfileResourceType && operation == AgentActionCreateAgent ||
+		resourceType == "team" && operation == AgentBuilderTeamOperation
+}
