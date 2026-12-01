@@ -20,8 +20,8 @@ import (
 )
 
 // SkillActionFindApps searches the host's shared catalog of connectable apps
-// (remote MCP servers). It is read-only and available to every Agent, with
-// or without connections.
+// (remote MCP servers and Skill apps). It is read-only and available to every
+// Agent, with or without connections.
 const SkillActionFindApps = "find_apps"
 
 // ConnectAppWakeType parks the requesting Run until the requested app is
@@ -35,33 +35,54 @@ const (
 )
 
 // Result types of find_apps. Each result names its type and the one action
-// that sets it up: an app (a remote MCP server) is connected with
-// request_connection, a Skill is installed or configured with request_setup.
-// Neither action accepts the other type.
+// that sets it up: an app (a remote MCP server or a Skill app) is connected
+// with request_connection, a Skill is installed or configured with
+// request_setup. Neither action accepts the other type.
 const (
-	FindAppsTypeApp    = "mcp-server"
+	FindAppsTypeApp    = "app"
 	FindAppsTypeSkill  = "skill"
 	FindAppsSetupApp   = agentrun.SkillActionRequestConnection
 	FindAppsSetupSkill = agentrun.SkillActionRequestSetup
 )
 
-// AppCatalogEntry is one connectable app as the host's catalog lists it.
+// AppCatalogEntry is one connectable app as the host's catalog lists it:
+// an MCP server (Slug is its catalog slug) or a Skill app (Skill is set and
+// Slug is the Skill ID).
 type AppCatalogEntry struct {
-	Slug           string `json:"slug"`
-	Name           string `json:"name"`
-	Summary        string `json:"summary,omitempty"`
-	Official       bool   `json:"official"`
-	SignIn         string `json:"signIn"`
-	LogoSHA256     string `json:"logoSha256,omitempty"`
-	LogoMonochrome bool   `json:"logoMonochrome,omitempty"`
+	Slug           string                  `json:"slug"`
+	Skill          *models.ConnectAppSkill `json:"skill,omitempty"`
+	Name           string                  `json:"name"`
+	Summary        string                  `json:"summary,omitempty"`
+	Official       bool                    `json:"official"`
+	SignIn         string                  `json:"signIn"`
+	LogoSHA256     string                  `json:"logoSha256,omitempty"`
+	LogoMonochrome bool                    `json:"logoMonochrome,omitempty"`
 }
 
 // AppCatalog is the host's shared catalog of connectable apps. Entries with
 // no connectable endpoint are left out.
 type AppCatalog interface {
 	FindApps(ctx context.Context, scope models.Scope, query string, limit int) ([]AppCatalogEntry, error)
-	// GetApp returns nil, nil when no entry has the slug.
+	// GetApp returns the MCP app with the slug, or nil, nil when none has it.
 	GetApp(ctx context.Context, scope models.Scope, slug string) (*AppCatalogEntry, error)
+	// GetSkillApp returns the Skill app of the Skill ID, or nil, nil.
+	GetSkillApp(ctx context.Context, scope models.Scope, skillID string) (*AppCatalogEntry, error)
+}
+
+// AccountAvailability is the host's check, without reading a secret, that
+// every given credential slot of an umbrella's binding resolves for a
+// person.
+type AccountAvailability interface {
+	AccountsAvailable(ctx context.Context, scope models.Scope, owner models.ObjectiveOwner, actingUser string, binding *skill.Binding,
+		requirements map[string]skill.CredentialRequirement) (bool, error)
+}
+
+// UseAccountAvailability gives the dispatcher the check that tells whether a
+// Skill app is connected for a run.
+func (d *ActionDispatcher) UseAccountAvailability(accounts AccountAvailability) {
+	if d != nil {
+		d.accounts = accounts
+	}
 }
 
 // isCatalogApp reports whether id is the slug of an app in the host's
@@ -108,11 +129,11 @@ func (d *ActionDispatcher) UseAppCatalog(ref *AppCatalogRef) {
 	}
 }
 
-const connectAppGuidance = "Use this when the user wants to connect or use a service and no connected-app tools (mcp.<app>.*) cover it."
+const connectAppGuidance = "Use this when the user wants to connect or use a service and no connected-app tools (mcp.<app>.*) or Skill tools cover it."
 
 func findAppsAction() skill.Action {
 	return skill.Action{Name: SkillActionFindApps,
-		Description: "Search what can be connected for every Agent: catalog apps (remote MCP servers) and Skills. " + connectAppGuidance + " Query with the service name, for example Linear. Every result has a type and the one action that sets it up (setup). Apps (type mcp-server, setup request_connection) are connected, never installed: a remote server the user signs in to. They list slug, name, whether the vendor maintains it (official), how it signs in, and whether it is already connected for the person asking (then its tools are listed); call request_connection with the slug. Skills (type skill, setup request_setup) are installed and configured for this Agent: call request_setup with its skillId, skillVersion and sourceIdentity, and its setupKind as kind. Never pass an app to request_setup or a Skill to request_connection. Prefer an app that covers the service; when no app does, use a matching Skill.",
+		Description: "Search what can be connected for every Agent: catalog apps and Skills. " + connectAppGuidance + " Query with the service name, for example Linear. Every result has a type and the one action that sets it up (setup). Apps (type app, setup request_connection) are connected, never installed: an account the user signs in to or adds a key for. They list app (the exact value to pass to request_connection), name, whether the vendor or HelloSeal maintains it (official), how it signs in, and whether it is already connected for the person asking (then its tools are listed); call request_connection with app copied as is. Skills (type skill, setup request_setup) are installed and configured for this Agent: call request_setup with its skillId, skillVersion and sourceIdentity, and its setupKind as kind. Never pass an app to request_setup or a Skill to request_connection. Prefer an app that covers the service; when no app does, use a matching Skill.",
 		Risk:        skill.RiskLevelRead, SideEffect: skill.SideEffectNone, Idempotency: skill.IdempotencySupported, Retry: skill.ActionRetryPolicy{MaxAttempts: 2},
 		InputSchema: map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{
 			"query": map[string]interface{}{"type": "string", "minLength": 1, "maxLength": maximumAppQueryBytes},
@@ -126,7 +147,7 @@ func findAppsAction() skill.Action {
 
 func requestConnectionAction() skill.Action {
 	return skill.Action{Name: agentrun.SkillActionRequestConnection,
-		Description: "Ask the person who sent the message to connect the app through a Connect card in this chat. If the app is shared with the agent or team, ask someone who manages it. " + connectAppGuidance + " Pass app as the exact slug from find_apps, or as {\"address\": \"https://...\"} when the user gave an MCP server address. The user signs in on the card; never ask for keys or passwords in chat. A pending result pauses this work until the app is connected (you then continue with its new tools) or the card is dismissed. If the app is already connected, the result lists its tools instead: use them. If the result is refused, explain the reason and do not repeat the request in this reply. With targetAgentId, the card still appears in this chat and the app is connected for that Agent.",
+		Description: "Ask the person who sent the message to connect the app through a Connect card in this chat. If the app is shared with the agent or team, ask someone who manages it. " + connectAppGuidance + " Pass app exactly as find_apps gave it (a slug, or {\"skill\": \"...\"}), or as {\"address\": \"https://...\"} when the user gave an MCP server address. The user signs in or adds the key on the card; never ask for keys or passwords in chat. A pending result pauses this work until the app is connected (you then continue with its new tools) or the card is dismissed. If the app is already connected, the result lists its tools instead: use them. If the result is refused, explain the reason and do not repeat the request in this reply. With targetAgentId, the card still appears in this chat and the app is connected for that Agent.",
 		Risk:        skill.RiskLevelRead, SideEffect: skill.SideEffectNone, Idempotency: skill.IdempotencySupported, Retry: skill.ActionRetryPolicy{MaxAttempts: 1},
 		InputSchema: map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{
 			"app": map[string]interface{}{"anyOf": []interface{}{
@@ -134,6 +155,9 @@ func requestConnectionAction() skill.Action {
 				map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{
 					"address": map[string]interface{}{"type": "string", "minLength": 9, "maxLength": models.MaximumAppAddress, "description": "The MCP server's https address."},
 				}, "required": []interface{}{"address"}},
+				map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{
+					"skill": map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 128, "description": "Skill app ID copied from find_apps."},
+				}, "required": []interface{}{"skill"}},
 			}},
 			"reason":                       map[string]interface{}{"type": "string", "maxLength": 1000, "description": "Optional; shown on the card, for example \"Connect Linear so I can list your open issues\"."},
 			SkillActionTargetAgentArgument: skillActionTargetAgentProperty(),
@@ -181,23 +205,37 @@ func (d *ActionDispatcher) findApps(ctx context.Context, input agentrun.ActionDi
 		return nil, err
 	}
 	apps := make([]interface{}, 0, len(entries))
+	skillApps := map[string]bool{}
 	for _, entry := range entries {
-		item := map[string]interface{}{"type": FindAppsTypeApp, "setup": FindAppsSetupApp, "slug": entry.Slug, "name": entry.Name,
+		var app interface{} = entry.Slug
+		target := models.ConnectAppTarget{CatalogSlug: entry.Slug}
+		if entry.Skill != nil {
+			app, target = map[string]interface{}{"skill": entry.Skill.ID}, models.ConnectAppTarget{Skill: entry.Skill}
+			skillApps[entry.Skill.ID] = true
+		}
+		item := map[string]interface{}{"type": FindAppsTypeApp, "setup": FindAppsSetupApp, "app": app, "name": entry.Name,
 			"official": entry.Official, "signIn": appSignIn(entry.SignIn), "connected": false}
 		if summary := strings.TrimSpace(entry.Summary); summary != "" {
 			item["summary"] = models.TruncateRunes(summary, 240)
 		}
-		if binding := ConnectedAppBinding(set, models.ConnectAppTarget{CatalogSlug: entry.Slug}); binding != nil {
-			tools, toolErr := ConnectedAppToolNames(ctx, d.catalog, binding)
-			if toolErr != nil {
-				return nil, toolErr
-			}
+		tools, connected, err := d.connectedAppTools(ctx, run, umbrella, set, target)
+		if err != nil {
+			return nil, err
+		}
+		if connected {
 			item["connected"] = true
 			item["tools"] = listedToolNames(tools)
 		}
 		apps = append(apps, item)
 	}
-	return map[string]interface{}{"apps": apps, "skills": skills}, nil
+	// A Skill app is connected, not set up: it is listed once, as an app.
+	listed := make([]interface{}, 0, len(skills))
+	for _, item := range skills {
+		if candidate, _ := item.(map[string]interface{}); candidate == nil || !skillApps[fmt.Sprint(candidate["skillId"])] {
+			listed = append(listed, item)
+		}
+	}
+	return map[string]interface{}{"apps": apps, "skills": listed}, nil
 }
 
 // findSetupSkills lists the Skills that discovery offers for the query and
@@ -277,13 +315,20 @@ func decodeRequestConnectionArguments(arguments map[string]interface{}) (models.
 		}
 		return models.ConnectAppTarget{CatalogSlug: slug}, reason, nil
 	case map[string]interface{}:
-		address, _ := value["address"].(string)
-		if len(value) != 1 || address == "" {
-			return models.ConnectAppTarget{}, "", refuseInteraction("app must be a catalog slug or {\"address\": \"https://...\"}")
+		if len(value) != 1 {
+			break
 		}
-		return decodeAppAddress(address, reason)
+		if id, _ := value["skill"].(string); id != "" {
+			if !models.IsValidAppSlug(strings.TrimSpace(id)) {
+				return models.ConnectAppTarget{}, "", refuseInteraction("app.skill must be a Skill app ID copied from find_apps")
+			}
+			return models.ConnectAppTarget{Skill: &models.ConnectAppSkill{ID: strings.TrimSpace(id)}}, reason, nil
+		}
+		if address, _ := value["address"].(string); address != "" {
+			return decodeAppAddress(address, reason)
+		}
 	}
-	return models.ConnectAppTarget{}, "", refuseInteraction("app must be a catalog slug or {\"address\": \"https://...\"}")
+	return models.ConnectAppTarget{}, "", refuseInteraction("app must be a catalog slug, {\"skill\": \"...\"} or {\"address\": \"https://...\"}")
 }
 
 func decodeAppAddress(value, reason string) (models.ConnectAppTarget, string, error) {
@@ -303,19 +348,24 @@ func (d *ActionDispatcher) requestConnection(ctx context.Context, input agentrun
 	if err != nil {
 		return nil, err
 	}
-	if target.CatalogSlug != "" {
+	if target.CatalogSlug != "" || target.Skill != nil {
 		catalog := d.apps.get()
 		if catalog == nil {
 			return nil, refuseInteraction("connecting apps from chat is unavailable on this host")
 		}
-		entry, getErr := catalog.GetApp(ctx, run.Scope, target.CatalogSlug)
+		entry, getErr := catalogEntry(ctx, catalog, run.Scope, target)
 		if getErr != nil {
 			return nil, getErr
 		}
 		if entry == nil {
-			return nil, refuseInteraction("no catalog app has the slug " + target.CatalogSlug + "; call find_apps and copy the slug of a result with type mcp-server. A Skill (type skill) is not connected: set it up with request_setup")
+			return nil, refuseInteraction("no catalog app is " + ConnectAppKey(target) + "; call find_apps and copy the app of a result with type app. A Skill (type skill) is not connected: set it up with request_setup")
 		}
-		target = models.ConnectAppTarget{CatalogSlug: entry.Slug, Name: strings.TrimSpace(entry.Name), Official: entry.Official, SignIn: appSignIn(entry.SignIn), LogoSHA256: entry.LogoSHA256, LogoMonochrome: entry.LogoMonochrome}
+		target = models.ConnectAppTarget{Name: strings.TrimSpace(entry.Name), Official: entry.Official, SignIn: appSignIn(entry.SignIn), LogoSHA256: entry.LogoSHA256, LogoMonochrome: entry.LogoMonochrome}
+		if entry.Skill != nil {
+			target.Skill = &models.ConnectAppSkill{ID: entry.Skill.ID, Version: entry.Skill.Version}
+		} else {
+			target.CatalogSlug = entry.Slug
+		}
 		if target.Name == "" {
 			target.Name = entry.Slug
 		}
@@ -331,11 +381,11 @@ func (d *ActionDispatcher) requestConnection(ctx context.Context, input agentrun
 	if err != nil {
 		return nil, err
 	}
-	if binding := ConnectedAppBinding(set, target); binding != nil {
-		tools, toolErr := ConnectedAppToolNames(ctx, d.catalog, binding)
-		if toolErr != nil {
-			return nil, toolErr
-		}
+	tools, connected, err := d.connectedAppTools(ctx, run, owner, set, target)
+	if err != nil {
+		return nil, err
+	}
+	if connected {
 		return map[string]interface{}{"connected": map[string]interface{}{
 			"app": target.Name, "tools": listedToolNames(tools),
 			"instruction": target.Name + " is already connected. Use its tools for this request; do not ask the user to connect it again.",
@@ -344,7 +394,11 @@ func (d *ActionDispatcher) requestConnection(ctx context.Context, input agentrun
 	// An app the umbrella uses per person is connected by the person asking;
 	// a run with no person cannot ask anyone to.
 	mode := ""
-	if _, personal := set.PersonalApps[ConnectAppKey(target)]; personal {
+	personal, err := d.appUsedPerPerson(ctx, run, owner, set, target)
+	if err != nil {
+		return nil, err
+	}
+	if personal {
 		mode = models.SkillSetupModePerPerson
 		if run.ActingUser == "" {
 			return nil, refuseInteraction(target.Name + " uses each person's own account, and no person asked for this run. Ask someone who manages " + umbrellaLabel(owner) + " to share an account with it")
@@ -381,8 +435,12 @@ func (d *ActionDispatcher) requestConnection(ctx context.Context, input agentrun
 		reason = "Connect " + target.Name + " to continue in this chat."
 	}
 	now := time.Now().UTC()
+	skillID, skillVersion := mcp.SkillID, mcp.SkillVersion
+	if target.Skill != nil {
+		skillID, skillVersion = target.Skill.ID, target.Skill.Version
+	}
 	r := &models.SkillSetupRequest{ID: id, Scope: run.Scope, Owner: owner, DeploymentID: owner.ID, AgentID: member, ConversationID: conversationID, TriggerMessageID: messageID,
-		RunID: run.ID, ActionCallID: input.Call.ID, Kind: models.SkillSetupKindConnectApp, SkillID: mcp.SkillID, SkillVersion: mcp.SkillVersion,
+		RunID: run.ID, ActionCallID: input.Call.ID, Kind: models.SkillSetupKindConnectApp, SkillID: skillID, SkillVersion: skillVersion,
 		SkillName: target.Name, App: &target, RequestedFor: run.ActingUser, Mode: mode, Reason: reason, Status: "pending", Revision: 1, CreatedAt: now, UpdatedAt: now}
 	if err := d.store.SaveSkillSetupRequest(ctx, r, 0); err != nil {
 		if errors.Is(err, models.ErrSkillSetupConflict) {
@@ -421,9 +479,13 @@ func appSignIn(value string) string {
 	return models.AppSignInUnknown
 }
 
-// ConnectAppKey is the host's key of an app: its catalog slug, or for an
-// address "custom:" and the first 24 hex digits of the address's SHA-256.
+// ConnectAppKey is the host's key of an app: its catalog slug, "skill:" and
+// a Skill app's ID, or for an address "custom:" and the first 24 hex digits
+// of the address's SHA-256.
 func ConnectAppKey(target models.ConnectAppTarget) string {
+	if target.Skill != nil {
+		return "skill:" + target.Skill.ID
+	}
 	if target.CatalogSlug != "" {
 		return target.CatalogSlug
 	}
@@ -432,6 +494,9 @@ func ConnectAppKey(target models.ConnectAppTarget) string {
 }
 
 func sameConnectAppTarget(left, right models.ConnectAppTarget) bool {
+	if left.Skill != nil || right.Skill != nil {
+		return left.Skill != nil && right.Skill != nil && left.Skill.ID == right.Skill.ID
+	}
 	if left.CatalogSlug != "" || right.CatalogSlug != "" {
 		return strings.EqualFold(left.CatalogSlug, right.CatalogSlug)
 	}
@@ -439,10 +504,10 @@ func sameConnectAppTarget(left, right models.ConnectAppTarget) bool {
 }
 
 // ConnectedAppBinding returns the host binding (a connected app) in set that
-// connects target: the connection made from that catalog entry, or to that
-// address. Nil when none does.
+// connects an MCP target: the connection made from that catalog entry, or to
+// that address. Nil when none does, and for a Skill app.
 func ConnectedAppBinding(set *skill.HostBindingSet, target models.ConnectAppTarget) *skill.Binding {
-	if set == nil {
+	if set == nil || target.Skill != nil {
 		return nil
 	}
 	for _, binding := range set.Bindings {
@@ -534,4 +599,113 @@ func ConnectAppResolutionInstruction(r *models.SkillSetupRequest, tools []string
 		message += " Its tools are now available: " + strings.Join(named, ", ") + "."
 	}
 	return message + " Continue the user's original request with them."
+}
+
+// catalogEntry reads target's catalog entry: a Skill app or an MCP app.
+func catalogEntry(ctx context.Context, catalog AppCatalog, scope models.Scope, target models.ConnectAppTarget) (*AppCatalogEntry, error) {
+	if target.Skill != nil {
+		entry, err := catalog.GetSkillApp(ctx, scope, target.Skill.ID)
+		if err != nil || entry == nil || entry.Skill == nil || entry.Skill.ID != target.Skill.ID {
+			return nil, err
+		}
+		return entry, nil
+	}
+	entry, err := catalog.GetApp(ctx, scope, target.CatalogSlug)
+	if err != nil || entry == nil || entry.Skill != nil {
+		return nil, err
+	}
+	return entry, nil
+}
+
+// connectedAppTools reports whether target is connected for the run under
+// owner, with its model tool names: an MCP app's host binding in set, or a
+// Skill app whose binding has every account available for the run's person.
+func (d *ActionDispatcher) connectedAppTools(ctx context.Context, run *models.AgentRun, owner models.ObjectiveOwner, set *skill.HostBindingSet, target models.ConnectAppTarget) ([]string, bool, error) {
+	if target.Skill == nil {
+		binding := ConnectedAppBinding(set, target)
+		if binding == nil {
+			return nil, false, nil
+		}
+		tools, err := ConnectedAppToolNames(ctx, d.catalog, binding)
+		return tools, err == nil, err
+	}
+	if d.accounts == nil {
+		return nil, false, nil
+	}
+	binding, tools, err := SkillAppBinding(ctx, d.catalog, d.accounts, run.Scope, owner, run.ActingUser, target.Skill.ID)
+	return tools, binding != nil, err
+}
+
+// appUsedPerPerson reports whether owner uses target with each person's own
+// account: an MCP app enabled per person, or a Skill app binding with a
+// per_person slot.
+func (d *ActionDispatcher) appUsedPerPerson(ctx context.Context, run *models.AgentRun, owner models.ObjectiveOwner, set *skill.HostBindingSet, target models.ConnectAppTarget) (bool, error) {
+	if target.Skill == nil {
+		_, personal := set.PersonalApps[ConnectAppKey(target)]
+		return personal, nil
+	}
+	binding, err := skillAppBindingOf(ctx, d.catalog, run.Scope, owner, target.Skill.ID)
+	if err != nil || binding == nil {
+		return false, err
+	}
+	return skill.BindingUsesPersonCredentials(binding), nil
+}
+
+// skillAppBindingOf returns owner's enabled binding of the Skill, or nil.
+func skillAppBindingOf(ctx context.Context, catalog *skill.Catalog, scope models.Scope, owner models.ObjectiveOwner, skillID string) (*skill.Binding, error) {
+	bindings, err := catalog.ListBindings(ctx, skill.ScopeReference{Kind: scope.Kind, ID: scope.ID}, owner.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, binding := range bindings {
+		if binding != nil && !binding.Disabled && binding.SkillID == skillID {
+			return binding, nil
+		}
+	}
+	return nil, nil
+}
+
+// SkillAppBinding returns owner's enabled binding of the Skill app when
+// every account its allowed actions need is available for actingUser, with
+// the binding's model action names. Nil when the app is not connected.
+func SkillAppBinding(ctx context.Context, catalog *skill.Catalog, accounts AccountAvailability, scope models.Scope, owner models.ObjectiveOwner, actingUser, skillID string) (*skill.Binding, []string, error) {
+	binding, err := skillAppBindingOf(ctx, catalog, scope, owner, skillID)
+	if err != nil || binding == nil {
+		return nil, nil, err
+	}
+	var definition *skill.Definition
+	if strings.TrimSpace(binding.SourceIdentity) == "" {
+		definition, err = catalog.GetDefinition(ctx, binding.SkillID, binding.SkillVersion)
+	} else {
+		definition, err = catalog.GetDefinitionVariant(ctx, binding.SkillID, binding.SkillVersion, binding.SourceIdentity)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	requirements := map[string]skill.CredentialRequirement{}
+	tools := make([]string, 0, len(binding.AllowedActions))
+	for _, name := range binding.AllowedActions {
+		action, ok := definition.Actions[name]
+		if !ok || action.HostOnly {
+			continue
+		}
+		tools = append(tools, definition.ID+"."+name)
+		for _, requirement := range action.Credentials {
+			if _, held := binding.Credentials[requirement.Name]; !held {
+				if !requirement.Optional {
+					return nil, nil, nil
+				}
+				continue
+			}
+			requirements[requirement.Name] = requirement
+		}
+	}
+	if len(requirements) > 0 {
+		available, err := accounts.AccountsAvailable(ctx, scope, owner, actingUser, binding, requirements)
+		if err != nil || !available {
+			return nil, nil, err
+		}
+	}
+	sort.Strings(tools)
+	return binding, tools, nil
 }

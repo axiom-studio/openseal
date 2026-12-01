@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	SkillManagementSkillVersion = "1.9.0"
+	SkillManagementSkillVersion = "1.10.0"
 	SkillActionDiscoverBinding  = "discover"
 	SkillActionUpsertBinding    = "upsert_binding"
 	SkillActionDisableBinding   = "disable_binding"
@@ -161,6 +161,7 @@ type ActionDispatcher struct {
 	discovery skill.DiscoveryProvider
 	fallback  agentrun.ActionDispatcher
 	apps      *AppCatalogRef
+	accounts  AccountAvailability
 	agents    *kernelagent.Registry
 	// credentialTypes are the host's types request_credential may ask for.
 	credentialTypes *CredentialTypesRef

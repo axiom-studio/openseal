@@ -2980,6 +2980,7 @@ func (e *Engine) configureSkillManagementActions() error {
 			return dispatchErr
 		}
 		dispatcher.UseAppCatalog(e.appCatalog)
+		dispatcher.UseAccountAvailability(engineAccountAvailability{e})
 		dispatcher.UseCredentialTypes(e.credentialTypes)
 		dispatcher.UseAgentRegistry(e.agents)
 		e.actionPoolSpecs[index].dispatcher = dispatcher
@@ -2990,6 +2991,7 @@ func (e *Engine) configureSkillManagementActions() error {
 			return dispatchErr
 		}
 		dispatcher.UseAppCatalog(e.appCatalog)
+		dispatcher.UseAccountAvailability(engineAccountAvailability{e})
 		dispatcher.UseCredentialTypes(e.credentialTypes)
 		dispatcher.UseAgentRegistry(e.agents)
 		e.actionSupervisorSpecs[index].dispatcher = dispatcher

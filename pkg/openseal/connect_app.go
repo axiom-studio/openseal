@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/axiom-studio/openseal/pkg/models"
+	"github.com/axiom-studio/openseal/pkg/runtime/action"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/skillbinding"
 	"github.com/axiom-studio/openseal/pkg/skill"
@@ -131,12 +132,26 @@ func (e *Engine) ResolveConnectAppRequest(ctx context.Context, scope models.Scop
 
 // connectedAppFor returns the connection of the request's umbrella for its
 // app, as the person the request is for uses it, with the connection's model
-// tool names.
+// tool names. A Skill app's connection is the umbrella's binding of it with
+// every account available for the request's person (or its run's).
 func (e *Engine) connectedAppFor(ctx context.Context, r *SkillSetupRequest) (*skill.Binding, []string, error) {
 	// A builder's request for another Agent reads that Agent's connections.
 	agentID := r.AgentID
 	if r.Targeted() {
 		agentID = r.Owner.ID
+	}
+	if r.App.Skill != nil {
+		actingUser := r.RequestedFor
+		if actingUser == "" {
+			run, err := e.store.GetAgentRun(ctx, r.Scope, r.RunID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if run != nil {
+				actingUser = run.ActingUser
+			}
+		}
+		return skillbinding.SkillAppBinding(ctx, e.skills, engineAccountAvailability{e}, r.Scope, r.Owner, actingUser, r.App.Skill.ID)
 	}
 	actor := skill.RunActor{RunID: r.RunID, AgentID: agentID, Umbrella: models.SkillUmbrella(r.Owner), ActingUser: r.RequestedFor}
 	set, err := e.skills.HostBindings(ctx, skill.ScopeReference{Kind: r.Scope.Kind, ID: r.Scope.ID}, r.Owner.ID, actor)
@@ -178,3 +193,30 @@ func (e *Engine) ReconcileConnectAppRequests(ctx context.Context, scope models.S
 }
 
 const connectAppReconciliationActor = "system:connection-reconciliation"
+
+// engineAccountAvailability answers skillbinding.AccountAvailability with
+// the host's credential availability check, the evidence connect_account
+// cards use too.
+type engineAccountAvailability struct{ e *Engine }
+
+func (a engineAccountAvailability) AccountsAvailable(ctx context.Context, scope models.Scope, owner models.ObjectiveOwner, actingUser string, binding *skill.Binding, requirements map[string]skill.CredentialRequirement) (bool, error) {
+	if a.e == nil || a.e.credentialAvailability == nil {
+		return false, errors.New("account connections cannot be checked on this host")
+	}
+	references := make(map[string]skill.CredentialReference, len(requirements))
+	for slot := range requirements {
+		reference, ok := binding.Credentials[slot]
+		if !ok {
+			return false, nil
+		}
+		references[slot] = reference
+	}
+	availability, err := a.e.credentialAvailability.CheckCredentialAvailability(ctx, action.CredentialAvailabilityRequest{
+		Scope: scope, Umbrella: owner, ActingUser: actingUser, DeploymentID: owner.ID, BindingID: binding.ID,
+		References: references, Requirements: requirements,
+	})
+	if err != nil {
+		return false, err
+	}
+	return len(availability.Gaps) == 0, nil
+}

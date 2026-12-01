@@ -18,7 +18,7 @@ func TestFindAppsRunsThroughTheActionWorker(t *testing.T) {
 	f, call := proposeInteractionCall(t, ctx, store, catalog, scope, skillbinding.SkillActionFindApps, map[string]interface{}{"query": "neon", "limit": 3})
 	executed := f.Execute(action.NewWorker(store, catalog, nil, dispatcher), call.ID)
 	apps, _ := executed.Call.Output["apps"].([]interface{})
-	if executed.Call.Status != models.ActionCallStatusSucceeded || len(apps) != 1 || apps[0].(map[string]interface{})["slug"] != "neondatabase/mcp-server-neon" {
+	if executed.Call.Status != models.ActionCallStatusSucceeded || len(apps) != 1 || apps[0].(map[string]interface{})["app"] != "neondatabase/mcp-server-neon" {
 		t.Fatalf("find_apps: %#v", executed.Call)
 	}
 	if _, card := executed.Call.Output["setupRequest"]; card {
