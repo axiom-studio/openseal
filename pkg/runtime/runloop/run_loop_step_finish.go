@@ -34,7 +34,9 @@ func (d *drive) finishAndSettle(ctx context.Context, st *stepState) stepResult {
 	}
 	if st.settle {
 		st.settle = false
-		out, err := d.binding.Tools.SettleStep(ctx, d.toolsInput(st, st.entries))
+		// The step has finished, so the settle call's progress (an ask_user
+		// waiting for the answer) is fenced by the Run, not the step lease.
+		out, err := d.binding.Tools.SettleStep(d.observeSettleProgress(ctx, st), d.toolsInput(st, st.entries))
 		if res, done := d.toolOutcome(ctx, st, out, err); done {
 			return res
 		}
@@ -303,6 +305,18 @@ func (d *drive) stepFenced(ctx context.Context, scope models.Scope, runID, stepI
 		return err
 	}
 	if active == nil || active.Status != models.AgentRunStatusRunning || active.LeaseOwner != "" && active.LeaseOwner != d.workerID {
+		return models.ErrLeaseLost
+	}
+	return nil
+}
+
+// runNotTaken checks that no other worker holds the Run.
+func (d *drive) runNotTaken(ctx context.Context, scope models.Scope, runID string) error {
+	active, err := d.l.store.GetAgentRun(ctx, scope, runID)
+	if err != nil {
+		return err
+	}
+	if active == nil || active.LeaseOwner != "" && active.LeaseOwner != d.workerID {
 		return models.ErrLeaseLost
 	}
 	return nil

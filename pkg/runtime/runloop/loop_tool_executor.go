@@ -433,16 +433,20 @@ func (r *stepToolRun) transition(ctx context.Context, i int, to models.ToolEntry
 	if err != nil {
 		return fmt.Errorf("transition tool entry %s %s -> %s: %w", entry.ToolCallID, entry.State, to, err)
 	}
-	r.setEntry(i, transitioned.Entry)
-	return r.afterTool(ctx, transitioned.Entry)
+	return r.adopted(ctx, i, transitioned.Entry)
 }
 
-// adopted records an entry another executor (control, guard) transitioned.
+// adopted records an entry this or another executor (control, guard)
+// transitioned.
 func (r *stepToolRun) adopted(ctx context.Context, i int, entry *models.SessionEntry) error {
 	if entry == nil {
 		return nil
 	}
+	prev := r.entry(i)
 	r.setEntry(i, entry)
+	if err := r.reportToolStep(ctx, i, prev, entry); err != nil {
+		return err
+	}
 	return r.afterTool(ctx, entry)
 }
 

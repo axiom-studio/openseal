@@ -229,6 +229,7 @@ type scriptedHost struct {
 	maxActive int
 	gate      chan struct{}
 	gateOp    string // when set, only this operation waits at gate
+	failOp    string // when set, this operation reports a failure
 }
 
 func newScriptedHost() *scriptedHost { return &scriptedHost{files: map[string]string{}} }
@@ -266,7 +267,7 @@ func (h *scriptedHost) ExecuteHostTool(ctx context.Context, request models.HostT
 	}
 	encoded, _ := json.Marshal(value)
 	return models.HostToolResult{APIVersion: models.HostToolAPIVersion, InvocationID: request.InvocationID,
-		Content: []models.ContentPart{{Type: models.ContentPartJSON, Value: encoded}}}, nil
+		Content: []models.ContentPart{{Type: models.ContentPartJSON, Value: encoded}}, IsError: h.failOp == request.Operation}, nil
 }
 
 func (h *scriptedHost) activeNow() int {

@@ -9,12 +9,31 @@ import (
 )
 
 // observeStepProgress records host and tool progress as turn.progress /
-// turn.commentary activity of the step, deduplicating repeats.
+// turn.commentary activity of the running step, deduplicating repeats.
 func (d *drive) observeStepProgress(ctx context.Context, st *stepState) context.Context {
-	var mu sync.Mutex
-	lastSummary, lastKind, lastOrigin := "", "", ""
 	run := models.CloneAgentRun(d.run)
 	stepID := st.step.ID
+	return d.observeProgress(ctx, run, stepID, func(fenceCtx context.Context) error {
+		return d.stepFenced(fenceCtx, run.Scope, run.ID, stepID)
+	})
+}
+
+// observeSettleProgress is observeStepProgress for the settle phase, which
+// runs after the step finished, so its progress still belongs to the step
+// but cannot be fenced by the step lease. A settle call may itself park or
+// end the Run in its own transaction (delegate, task start, waiting for
+// subagents) and report its step after that, so the fence only refuses a
+// Run another worker holds.
+func (d *drive) observeSettleProgress(ctx context.Context, st *stepState) context.Context {
+	run := models.CloneAgentRun(d.run)
+	return d.observeProgress(ctx, run, st.step.ID, func(fenceCtx context.Context) error {
+		return d.runNotTaken(fenceCtx, run.Scope, run.ID)
+	})
+}
+
+func (d *drive) observeProgress(ctx context.Context, run *models.AgentRun, stepID string, fenced func(context.Context) error) context.Context {
+	var mu sync.Mutex
+	lastSummary, lastKind, lastOrigin := "", "", ""
 	return models.WithTurnProgress(ctx, func(progressCtx context.Context, summary string) error {
 		kind := "turn.progress"
 		if models.IsTurnCommentary(progressCtx) {
@@ -26,7 +45,7 @@ func (d *drive) observeStepProgress(ctx context.Context, st *stepState) context.
 		if summary == lastSummary && kind == lastKind && origin == lastOrigin {
 			return nil
 		}
-		if err := d.stepFenced(progressCtx, run.Scope, run.ID, stepID); err != nil {
+		if err := fenced(progressCtx); err != nil {
 			return err
 		}
 		event := &models.ActivityEvent{

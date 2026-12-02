@@ -1,5 +1,11 @@
 package workspace
 
+import (
+	"path"
+	"strings"
+	"unicode/utf8"
+)
+
 // A chat's host tools: the machine operations (machine.go) with the
 // "workspace." prefix, and the chat-only ones.
 const (
@@ -33,6 +39,9 @@ type Operation struct {
 	Name        string                 `json:"name"`
 	Description string                 `json:"description"`
 	InputSchema map[string]interface{} `json:"inputSchema"`
+	// Step names one call in the person's activity trail ("Saving
+	// report.html"); see OperationStep.
+	Step func(arguments map[string]interface{}) string `json:"-"`
 }
 
 // Operations are the tools on a chat's files.
@@ -47,7 +56,7 @@ func Operations(authority *Authority) []Operation {
 	tool := func(op string) Operation {
 		return Operation{Name: OperationPrefix + op, Description: machine[op].Description, InputSchema: machine[op].InputSchema}
 	}
-	return []Operation{
+	operations := []Operation{
 		tool(OpListDirectory),
 		tool(OpReadFile),
 		tool(OpSearchFiles),
@@ -60,6 +69,70 @@ func Operations(authority *Authority) []Operation {
 		{Name: OperationListChats, Description: "List your other chats, most recently active first, with their titles and files, to find work from an earlier chat. query matches chat titles and file paths. Read a chat's files by passing its id as chat to list_directory, read_file or search_files, and bring one into this chat with copy_from_chat.", InputSchema: listChatsInput()},
 		{Name: OperationCopyFromChat, Description: "Copy a file, or a directory and everything in it, from another of your chats into this chat's files, so you can present, edit or build on it here.", InputSchema: copyInput()},
 	}
+	for i := range operations {
+		name := operations[i].Name
+		operations[i].Step = func(arguments map[string]interface{}) string { return OperationStep(name, arguments) }
+	}
+	return operations
+}
+
+// OperationStep is how the person's activity trail names one call of a
+// chat's host tool while it runs and once it ended ("Saving report.html").
+// It shows a file's name at most, never a command, query or file content,
+// which may hold anything the model wrote.
+func OperationStep(operation string, arguments map[string]interface{}) string {
+	name := stepFileName(arguments["path"])
+	earlier := stepText(arguments[ChatArgument]) != ""
+	switch operation {
+	case OperationRunCommand:
+		return "Running a command in the secure VM"
+	case OperationReadFile:
+		if earlier {
+			return "Reading " + name + " from an earlier chat"
+		}
+		return "Reading " + name
+	case OperationListDirectory:
+		if earlier {
+			return "Looking through an earlier chat's files"
+		}
+		return "Looking through the files"
+	case OperationSearchFiles:
+		return "Searching the files"
+	case OperationBatchRead:
+		return "Reading the files"
+	case OperationWriteFile:
+		return "Saving " + name
+	case OperationEditFile:
+		return "Updating " + name
+	case OperationDeleteFile:
+		return "Removing " + name
+	case OperationMoveFile:
+		return "Moving " + name
+	case OperationListChats:
+		return "Looking through earlier chats"
+	case OperationCopyFromChat:
+		return "Bringing " + name + " over from an earlier chat"
+	}
+	return "Working on the files"
+}
+
+// stepFileName is a file's name without its folders, or "the files".
+func stepFileName(value interface{}) string {
+	name := path.Base(stepText(value))
+	if name == "" || name == "." || name == "/" {
+		return "the files"
+	}
+	return name
+}
+
+// stepText is the first line of a string argument, short enough for the trail.
+func stepText(value interface{}) string {
+	text, _ := value.(string)
+	text, _, _ = strings.Cut(strings.TrimSpace(text), "\n")
+	if utf8.RuneCountInString(text) > 60 {
+		text = string([]rune(text)[:59]) + "…"
+	}
+	return text
 }
 
 func batchReadInput() map[string]interface{} {

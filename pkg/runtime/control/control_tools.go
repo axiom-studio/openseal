@@ -51,30 +51,46 @@ const (
 // controlToolRule is the static, authority-independent part of a control
 // tool: its phase and whether it must be the only call of its assistant entry.
 // A Surfaced tool is never in a step's tool list: an entry makes it callable
-// (the subagent follow-ups surface with start_subagents' result).
+// (the subagent follow-ups surface with start_subagents' result). Step names
+// a call in the person's activity trail; Quiet tools have no line there
+// because they are public on their own (a progress note, the final answer)
+// or are a runbook's own nodes rather than the model's work.
 type controlToolRule struct {
 	Phase    Phase
 	Alone    bool
 	Surfaced bool
+	Step     string
+	Quiet    bool
 }
 
 var controlToolRules = map[models.ControlToolName]controlToolRule{
-	models.ControlToolRequestDecision: {Phase: PhaseSettle, Alone: true},
-	models.ControlToolReportProgress:  {Phase: PhaseInline},
-	models.ControlToolWait:            {Phase: PhaseSettle},
-	models.ControlToolAskUser:         {Phase: PhaseSettle},
-	models.ControlToolReact:           {Phase: PhaseInline},
-	models.ControlToolStartTask:       {Phase: PhaseSettle, Alone: true}, // A4
-	models.ControlToolStartSubagents:  {Phase: PhaseSettle},
-	models.ControlToolWaitSubagents:   {Phase: PhaseSettle, Surfaced: true},
-	models.ControlToolReadSubagent:    {Phase: PhaseInline, Surfaced: true},
-	models.ControlToolMessageSubagent: {Phase: PhaseSettle, Surfaced: true},
-	models.ControlToolStopSubagents:   {Phase: PhaseInline, Surfaced: true},
-	models.ControlToolRunOperation:    {Phase: PhaseSettle},
-	models.ControlToolDelegate:        {Phase: PhaseSettle},
-	models.ControlToolDelegateReply:   {Phase: PhaseSettle},
-	models.ControlToolRunbookFork:     {Phase: PhaseSettle, Alone: true},
-	models.ControlToolRunbookDelegate: {Phase: PhaseSettle, Alone: true},
+	models.ControlToolRequestDecision: {Phase: PhaseSettle, Alone: true, Quiet: true},
+	models.ControlToolReportProgress:  {Phase: PhaseInline, Quiet: true},
+	models.ControlToolWait:            {Phase: PhaseSettle, Step: "Waiting"},
+	models.ControlToolAskUser:         {Phase: PhaseSettle, Step: "Asking you a question"},
+	models.ControlToolReact:           {Phase: PhaseInline, Step: "Reacting to your message"},
+	models.ControlToolStartTask:       {Phase: PhaseSettle, Alone: true, Step: "Starting a background task"}, // A4
+	models.ControlToolStartSubagents:  {Phase: PhaseSettle, Step: "Starting helpers"},
+	models.ControlToolWaitSubagents:   {Phase: PhaseSettle, Surfaced: true, Step: "Waiting for helpers"},
+	models.ControlToolReadSubagent:    {Phase: PhaseInline, Surfaced: true, Step: "Checking on a helper"},
+	models.ControlToolMessageSubagent: {Phase: PhaseSettle, Surfaced: true, Step: "Messaging a helper"},
+	models.ControlToolStopSubagents:   {Phase: PhaseInline, Surfaced: true, Step: "Stopping helpers"},
+	models.ControlToolRunOperation:    {Phase: PhaseSettle, Step: "Running an operation"},
+	models.ControlToolDelegate:        {Phase: PhaseSettle, Step: "Handing work to another agent"},
+	models.ControlToolDelegateReply:   {Phase: PhaseSettle, Step: "Replying to the agent that asked"},
+	models.ControlToolRunbookFork:     {Phase: PhaseSettle, Alone: true, Quiet: true},
+	models.ControlToolRunbookDelegate: {Phase: PhaseSettle, Alone: true, Quiet: true},
+}
+
+// ToolStep names a call of control tool name in the person's activity
+// trail. shown is false for a quiet tool and for any other tool; step is ""
+// for a shown tool without its own line.
+func ToolStep(name models.ControlToolName) (step string, shown bool) {
+	rule, ok := controlToolRules[name]
+	if !ok || rule.Quiet {
+		return "", false
+	}
+	return rule.Step, true
 }
 
 // IsControlTool reports whether name is a kernel control tool.
