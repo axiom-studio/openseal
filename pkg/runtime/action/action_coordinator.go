@@ -251,6 +251,11 @@ func (c *Coordinator) Propose(ctx context.Context, req ProposeActionRequest) (*m
 		// Only its host proposes a host-only action; the model never sees it.
 		return nil, RejectProposal(ProposalRejectionCapabilityUnavailable, fmt.Errorf("%s %s is performed only by its host", req.SkillID, req.Action))
 	}
+	if requirement, missing := skill.MissingActionCredential(bound); missing {
+		return nil, RejectProposal(ProposalRejectionCapabilityUnavailable, fmt.Errorf(
+			"%s %s needs a saved %s credential (%s) that is not set up yet; ask the person for it with request_setup on binding %s",
+			req.SkillID, req.Action, requirement.Kind, requirement.Name, bound.Binding.ID))
+	}
 	if canonical := models.CanonicalActionReview(bound.Definition, bound.Action); canonical.Review != bound.Action.Review {
 		reviewed := *bound
 		reviewed.Action = canonical
