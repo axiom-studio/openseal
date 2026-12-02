@@ -306,3 +306,19 @@ func TestRequestConnectionConnectsASkillApp(t *testing.T) {
 		t.Fatalf("tools: %#v", tools)
 	}
 }
+
+func TestFindAppsWithNoMatchPointsToAServiceConnection(t *testing.T) {
+	ctx, store, _, dispatcher, scope, _ := skillbindingtest.ConnectAppFixture(t)
+	run := skillbindingtest.ClaimedSkillActionRun(t, ctx, store, scope, "agent", "worker")
+	owner := models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "agent"}
+	result, err := dispatcher.FindApps(ctx, agentrun.ActionDispatchInput{Arguments: map[string]interface{}{"query": "acme orders"}}, run, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if instruction, _ := result["instruction"].(string); len(result["apps"].([]interface{})) != 0 || !strings.Contains(instruction, agentrun.SkillActionRequestConnection) {
+		t.Fatalf("no-match result = %#v", result)
+	}
+	if matched, _ := dispatcher.FindApps(ctx, agentrun.ActionDispatchInput{Arguments: map[string]interface{}{"query": "linear"}}, run, owner); matched["instruction"] != nil {
+		t.Fatalf("a match carries the no-match instruction: %#v", matched)
+	}
+}
