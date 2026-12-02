@@ -95,14 +95,20 @@ type MachineTarget struct {
 	// paths relative to the chat's files.
 	Computer bool
 	// ReadArguments are added to the inputs of the reads (list_directory,
-	// read_file, search_files); Arguments to every input.
-	ReadArguments map[string]map[string]interface{}
-	Arguments     map[string]map[string]interface{}
+	// read_file, search_files); CommandArguments to run_command's;
+	// Arguments to every input.
+	ReadArguments    map[string]map[string]interface{}
+	CommandArguments map[string]map[string]interface{}
+	Arguments        map[string]map[string]interface{}
 }
 
-// ChatTarget is a chat's secure VM, whose reads can look at another chat.
+// ChatTarget is a chat's secure VM, whose reads can look at another chat and
+// whose commands can mount service connections.
 func ChatTarget() MachineTarget {
-	return MachineTarget{ReadArguments: map[string]map[string]interface{}{ChatArgument: chatProperty()}}
+	return MachineTarget{
+		ReadArguments:    map[string]map[string]interface{}{ChatArgument: chatProperty()},
+		CommandArguments: map[string]map[string]interface{}{ConnectionsArgument: connectionsProperty()},
+	}
 }
 
 // ComputerTarget is a person's computer; computer is the property that names
@@ -255,6 +261,11 @@ func (t MachineTarget) input(op string) map[string]interface{} {
 			properties[name] = property
 		}
 	}
+	if op == OpRunCommand {
+		for name, property := range t.CommandArguments {
+			properties[name] = property
+		}
+	}
 	for name, property := range t.Arguments {
 		properties[name] = property
 	}
@@ -267,6 +278,12 @@ func (t MachineTarget) input(op string) map[string]interface{} {
 
 func relativePathProperty() map[string]interface{} {
 	return map[string]interface{}{"type": "string", "maxLength": MaximumPathBytes, "pattern": `^(?:\.|[^/][^\x00]*)?$`, "default": "."}
+}
+
+func connectionsProperty() map[string]interface{} {
+	return map[string]interface{}{"type": "array", "maxItems": 8, "uniqueItems": true,
+		"items":       map[string]interface{}{"type": "string", "pattern": `^[a-z][a-z0-9-]{0,39}$`},
+		"description": "Names of your service connections (from the run context) to mount for this command only: each field is the file /run/secrets/<name>/<field>. Read values from those files; never print them or write them into the chat's files."}
 }
 
 func chatProperty() map[string]interface{} {

@@ -62,7 +62,7 @@ func loopRunCommandEntry(t *testing.T, routine *PreparedRoutineScript, sequence 
 		}
 	}
 	dispatcher := modelstep.NewHostToolDispatcher(&modelsteptest.FakeHostToolHost{Replies: []func(context.Context, models.HostToolRequest) (models.HostToolResult, error){answer}},
-		runtimeaction.NewCoordinator(nil, nil, nil, nil, nil), nil)
+		runtimeaction.NewCoordinator(nil, nil, nil, nil, nil), nil, nil)
 	call := modelsteptest.HostToolCallFixture(t, workspace.OperationRunCommand, arguments)
 	call.ToolEntryID = fmt.Sprintf("ent_%d", sequence)
 	call.CommandPins = routine.CommandPins()

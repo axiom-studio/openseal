@@ -123,7 +123,7 @@ func newToolExecFixture(t *testing.T, authority agentrun.ControlAuthority, real 
 	f.control.UseTools(registry)
 	dispatcher, err := NewStepToolDispatcher(StepToolDispatcherConfig{
 		Sessions: store, Turns: store, Actions: store, Control: f.control,
-		Host: modelstep.NewHostToolDispatcher(f.host, nil, nil), Now: func() time.Time { return now },
+		Host: modelstep.NewHostToolDispatcher(f.host, nil, nil, nil), Now: func() time.Time { return now },
 	})
 	if err != nil {
 		t.Fatal(err)

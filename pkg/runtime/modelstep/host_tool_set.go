@@ -58,7 +58,8 @@ var hostToolReads = map[string]bool{
 }
 
 // HostToolSpecs are the host tools of a chat Workspace in workspace.Operations
-// order, without batch_read. nil or invalid authority gives nil.
+// order, without batch_read, then verify_connection. nil or invalid authority
+// gives nil.
 func HostToolSpecs(authority *workspace.Authority) []HostToolSpec {
 	operations := workspace.Operations(authority)
 	if len(operations) == 0 {
@@ -82,7 +83,22 @@ func HostToolSpecs(authority *workspace.Authority) []HostToolSpec {
 		}
 		specs = append(specs, spec)
 	}
-	return specs
+	return append(specs, verifyConnectionSpec())
+}
+
+// verifyConnectionSpec is verify_connection: the host runs the connection's
+// stored verify command in the chat's VM with the connection mounted, like
+// run_command, and the kernel records the outcome as its status.
+func verifyConnectionSpec() HostToolSpec {
+	return HostToolSpec{
+		Operation:   models.HostToolOperationVerifyConnection,
+		ToolName:    HostToolName(models.HostToolOperationVerifyConnection),
+		Description: "Check one of your service connections: run its saved verify command in this chat's sandbox with the connection mounted. Exit status 0 marks it ready, anything else failing; the result has the exit status and the command's output. Run it after the person saves the connection and after update_connection, before relying on it.",
+		InputSchema: map[string]interface{}{"type": "object", "additionalProperties": false, "required": []interface{}{"connection"}, "properties": map[string]interface{}{
+			"connection": map[string]interface{}{"type": "string", "pattern": `^[a-z][a-z0-9-]{0,39}$`, "description": "The connection's name."},
+		}},
+		SideEffect: capability.SideEffectWrite,
+	}
 }
 
 // LookupHostTool finds a spec by provider tool name or canonical op.

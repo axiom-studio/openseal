@@ -27,7 +27,7 @@ type hostToolDispatchFixture struct {
 
 func newHostToolDispatchFixture(replies ...func(context.Context, models.HostToolRequest) (models.HostToolResult, error)) *hostToolDispatchFixture {
 	f := &hostToolDispatchFixture{host: &modelsteptest.FakeHostToolHost{Replies: replies}, actions: action.NewCoordinator(nil, nil, nil, nil, nil)}
-	f.dispatcher = modelstep.NewHostToolDispatcher(f.host, f.actions, nil)
+	f.dispatcher = modelstep.NewHostToolDispatcher(f.host, f.actions, nil, nil)
 	f.dispatcher.SetSleep(func(ctx context.Context, wait time.Duration) error {
 		f.slept = append(f.slept, wait)
 		return ctx.Err()

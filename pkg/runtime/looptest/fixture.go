@@ -458,7 +458,7 @@ func (f *Fixture) Build() {
 	}
 	f.Dispatcher, err = runloop.NewStepToolDispatcher(runloop.StepToolDispatcherConfig{
 		Sessions: f.Store.(models.AgentSessionStore), Turns: f.Store, Actions: f.Store, Coordinator: f.Actions,
-		Governed: governed, Control: f.Control, Host: modelstep.NewHostToolDispatcher(f.Tools, f.Actions, nil), Now: f.Clock.Now,
+		Governed: governed, Control: f.Control, Host: modelstep.NewHostToolDispatcher(f.Tools, f.Actions, f.Store, nil), Now: f.Clock.Now,
 	})
 	if err != nil {
 		f.T.Fatal(err)
