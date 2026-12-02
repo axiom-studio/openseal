@@ -160,6 +160,41 @@ func TestRunContextNamesTheWorkMachine(t *testing.T) {
 	})
 }
 
+func TestRunContextListsTheServiceConnections(t *testing.T) {
+	conversationtest.ForCatchUpStores(t, models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "agent"}, func(t *testing.T, f *conversationtest.CatchUpFixture) {
+		runner := catchUpNoteRunner(f)
+		connections := f.Store.(models.ServiceConnectionStore)
+		connection := &models.ServiceConnection{Scope: f.Conversation.Scope, Owner: f.Conversation.Owner, ID: models.NewServiceConnectionID(), Name: "acme-orders",
+			Title: "Acme Orders API", Kind: models.ServiceKindAPI, SignIn: models.ServiceSignInSecrets,
+			Fields: []models.ServiceConnectionField{{Name: "api_key", Label: "API key", Secret: true}, {Name: "account", Label: "Account"}},
+			Notes:  "Send X-Api-Key to\nhttps://api.acme.test", Verify: "true", Status: models.ServiceConnectionUnverified, Revision: 1, CreatedAt: f.Now, UpdatedAt: f.Now}
+		if err := connections.SaveServiceConnection(t.Context(), connection, 0); err != nil {
+			t.Fatal(err)
+		}
+		trigger := f.Say("q1", "list my orders")
+		run, session := f.Open("")
+		first := catchUpNote(f, runner, catchUpNoteInput(f, run, session, trigger))
+		want := `- acme-orders "Acme Orders API" (api, unverified): files /run/secrets/acme-orders/api_key, /run/secrets/acme-orders/account. Notes: Send X-Api-Key to https://api.acme.test`
+		if names := runContextSectionNames(t, first); !names[conversation.ContextSectionConnections] || !strings.Contains(first.Note.Text, want) ||
+			!strings.Contains(first.Note.Text, "pass connections: [name] to run_command") {
+			t.Fatalf("first = %v %q", names, first.Note.Text)
+		}
+		unchanged := catchUpNote(f, runner, catchUpNoteInput(f, catchUpNextRun(f, session), session, trigger))
+		if runContextSectionNames(t, unchanged)[conversation.ContextSectionConnections] {
+			t.Fatalf("unchanged connections re-sent: %q", unchanged.Note.Text)
+		}
+		connection.Status, connection.Revision = models.ServiceConnectionFailing, 2
+		connection.LastCheck = &models.ServiceConnectionCheck{At: f.Now, RunID: run.ID, ExitCode: 22, Output: "401"}
+		if err := connections.SaveServiceConnection(t.Context(), connection, 1); err != nil {
+			t.Fatal(err)
+		}
+		failing := catchUpNote(f, runner, catchUpNoteInput(f, catchUpNextRun(f, session), session, trigger))
+		if !strings.Contains(failing.Note.Text, "(api, failing, last check exit 22)") {
+			t.Fatalf("failing = %q", failing.Note.Text)
+		}
+	})
+}
+
 func TestRunContextReEmittedAfterCompaction(t *testing.T) {
 	conversationtest.ForCatchUpStores(t, models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "agent"}, func(t *testing.T, f *conversationtest.CatchUpFixture) {
 		runner := catchUpNoteRunner(f)
