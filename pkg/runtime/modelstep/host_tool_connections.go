@@ -24,7 +24,8 @@ type hostToolConnections struct {
 
 // connectionsOf resolves the connections call names against the run's
 // umbrella. A name the umbrella has no connection for refuses the call with
-// a message for the model; nothing reaches the host.
+// a message for the model, as does one only the live browser uses; nothing
+// reaches the host.
 func (d *HostToolDispatcher) connectionsOf(ctx context.Context, call HostToolCall) (hostToolConnections, string, error) {
 	var names []string
 	switch call.Spec.Operation {
@@ -58,6 +59,9 @@ func (d *HostToolDispatcher) connectionsOf(ctx context.Context, call HostToolCal
 		if connection == nil {
 			unknown = append(unknown, name)
 			continue
+		}
+		if !connection.Mountable() {
+			return hostToolConnections{}, fmt.Sprintf("%s is a %s connection: only the live browser uses it, never a command in the sandbox.", name, connection.SignIn), nil
 		}
 		result.mounted = append(result.mounted, models.HostToolConnection{ID: connection.ID, Name: connection.Name, Fields: connection.FieldNames()})
 		result.verify = connection

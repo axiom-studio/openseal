@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	SkillManagementSkillVersion = "1.11.0"
+	SkillManagementSkillVersion = "1.12.0"
 	SkillActionDiscoverBinding  = "discover"
 	SkillActionUpsertBinding    = "upsert_binding"
 	SkillActionDisableBinding   = "disable_binding"

@@ -195,9 +195,9 @@ func TestTargetAgentHiddenFromNonBuilders(t *testing.T) {
 	}
 }
 
-func TestSkillManagementSkillVersionIs1110(t *testing.T) {
-	if skillbinding.SkillManagementSkillVersion != "1.11.0" {
-		t.Fatalf("openseal.skills = %s, want 1.11.0", skillbinding.SkillManagementSkillVersion)
+func TestSkillManagementSkillVersionIs1120(t *testing.T) {
+	if skillbinding.SkillManagementSkillVersion != "1.12.0" {
+		t.Fatalf("openseal.skills = %s, want 1.12.0", skillbinding.SkillManagementSkillVersion)
 	}
 	definition := skillbinding.SkillManagementSkill()
 	for _, name := range []string{skillbinding.SkillActionDiscoverBinding, skillbinding.SkillActionUpsertBinding, skillbinding.SkillActionDisableBinding, agentrun.SkillActionRequestSetup, agentrun.SkillActionRequestConnection} {

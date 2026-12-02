@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -45,10 +46,84 @@ const (
 
 // How a person signs in to a service connection. OAuth comes later.
 const (
-	ServiceSignInAPIKey   = AppSignInAPIKey
-	ServiceSignInSecrets  = "secrets"
-	ServiceSignInDatabase = "database"
+	ServiceSignInAPIKey       = AppSignInAPIKey
+	ServiceSignInSecrets      = "secrets"
+	ServiceSignInDatabase     = "database"
+	ServiceSignInWebsiteLogin = "website-login"
+	ServiceSignInPaymentCard  = "payment-card"
 )
+
+// Whether a sign-in kind has a verify command.
+const (
+	serviceVerifyRequired = "required"
+	serviceVerifyOptional = "optional"
+	serviceVerifyNone     = "none"
+)
+
+// serviceSignInRule is all that differs between sign-in kinds. A kind with
+// fixed fields gets them from the kernel, never from the agent; a kind that
+// is not mountable is used only by the live browser, which never shows the
+// values to the model.
+type serviceSignInRule struct {
+	fixedFields []ServiceConnectionField
+	verify      string
+	mountable   bool
+	website     bool
+}
+
+// serviceSignInRules are the sign-in kinds. The payment-card fields are the
+// host vault's payment card fields in snake_case.
+var serviceSignInRules = map[string]serviceSignInRule{
+	ServiceSignInAPIKey:   {verify: serviceVerifyRequired, mountable: true},
+	ServiceSignInSecrets:  {verify: serviceVerifyRequired, mountable: true},
+	ServiceSignInDatabase: {verify: serviceVerifyRequired, mountable: true},
+	ServiceSignInWebsiteLogin: {verify: serviceVerifyOptional, website: true, fixedFields: []ServiceConnectionField{
+		{Name: "username", Label: "Username or email"},
+		{Name: "password", Label: "Password", Secret: true},
+		{Name: "totp_secret", Label: "Authenticator secret", Hint: "The setup key from the site's two-factor settings, if it uses an authenticator app.", Secret: true, Optional: true},
+	}},
+	ServiceSignInPaymentCard: {verify: serviceVerifyNone, fixedFields: []ServiceConnectionField{
+		{Name: "cardholder_name", Label: "Name on card"},
+		{Name: "number", Label: "Card number", Secret: true},
+		{Name: "expiry_month", Label: "Expiry month", Hint: "MM"},
+		{Name: "expiry_year", Label: "Expiry year", Hint: "YYYY"},
+		{Name: "cvc", Label: "Security code (CVC)", Secret: true},
+		{Name: "billing_postal_code", Label: "Billing postal code", Optional: true},
+		{Name: "spend_cap", Label: "Spend cap", Hint: "The most the agent may spend with this card, for example 5000.", Optional: true},
+		{Name: "spend_cap_currency", Label: "Spend cap currency", Hint: "ISO code, for example INR.", Optional: true},
+	}},
+}
+
+// ServiceSignIns are the sign-in kinds, in the order the agent sees them.
+var ServiceSignIns = []string{ServiceSignInAPIKey, ServiceSignInSecrets, ServiceSignInDatabase, ServiceSignInWebsiteLogin, ServiceSignInPaymentCard}
+
+// IsValidServiceSignIn reports a sign-in kind of a service connection.
+func IsValidServiceSignIn(signIn string) bool {
+	_, ok := serviceSignInRules[signIn]
+	return ok
+}
+
+// ServiceSignInFixedFields are the fields a sign-in kind fixes, or nil when
+// the agent defines them.
+func ServiceSignInFixedFields(signIn string) []ServiceConnectionField {
+	fixed := serviceSignInRules[signIn].fixedFields
+	if fixed == nil {
+		return nil
+	}
+	return append([]ServiceConnectionField(nil), fixed...)
+}
+
+// ServiceSignInMountable reports whether a command in the VM may mount a
+// connection of the sign-in kind. The others are used only by the live
+// browser.
+func ServiceSignInMountable(signIn string) bool { return serviceSignInRules[signIn].mountable }
+
+// Mountable reports whether a command in the VM may mount the connection.
+func (c *ServiceConnection) Mountable() bool { return ServiceSignInMountable(c.SignIn) }
+
+// Verifiable reports whether the connection's values are checked by its
+// verify command. When not, saving the values makes it ready.
+func (c *ServiceConnection) Verifiable() bool { return c.Mountable() }
 
 // Connection statuses. Only verify_connection sets ready or failing; every
 // change to the definition or the saved values makes it unverified again.
@@ -93,10 +168,11 @@ func IsValidServiceConnectionID(id string) bool { return serviceConnectionIDPatt
 // ServiceConnectionField is one value a person enters for a connection. Its
 // name is also the file name under /run/secrets/<connection>/.
 type ServiceConnectionField struct {
-	Name   string `json:"name"`
-	Label  string `json:"label"`
-	Hint   string `json:"hint,omitempty"` // where to find it, in the agent's words
-	Secret bool   `json:"secret"`
+	Name     string `json:"name"`
+	Label    string `json:"label"`
+	Hint     string `json:"hint,omitempty"` // where to find it, in the agent's words
+	Secret   bool   `json:"secret"`
+	Optional bool   `json:"optional,omitempty"` // the person may leave it empty
 }
 
 // ServiceConnectionCheck is the outcome of the last verify_connection.
@@ -116,6 +192,7 @@ type ServiceConnection struct {
 	Title     string                   `json:"title"`
 	Kind      string                   `json:"kind"`
 	SignIn    string                   `json:"signIn"`
+	Website   string                   `json:"website,omitempty"` // https origin; website-login only
 	Fields    []ServiceConnectionField `json:"fields"`
 	Notes     string                   `json:"notes"`
 	Verify    string                   `json:"verify"`
@@ -141,8 +218,8 @@ func invalidServiceConnection(field, problem string) error {
 	return &ServiceConnectionValidationError{Field: field, Problem: problem}
 }
 
-// ValidateDefinition checks what the agent writes: title, kind, sign-in,
-// fields, notes and verify command.
+// ValidateDefinition checks a definition: title, kind, sign-in, website,
+// fields, notes and verify command, as its sign-in kind requires.
 func (c *ServiceConnection) ValidateDefinition() error {
 	if c == nil {
 		return invalidServiceConnection("connection", "is required")
@@ -158,21 +235,62 @@ func (c *ServiceConnection) ValidateDefinition() error {
 	default:
 		return invalidServiceConnection("kind", "must be api, database or other")
 	}
-	switch c.SignIn {
-	case ServiceSignInAPIKey, ServiceSignInSecrets, ServiceSignInDatabase:
-	default:
-		return invalidServiceConnection("signIn", "must be api-key, secrets or database")
+	rule, ok := serviceSignInRules[c.SignIn]
+	if !ok {
+		return invalidServiceConnection("signIn", "must be one of "+strings.Join(ServiceSignIns, ", "))
+	}
+	if rule.website && !IsValidServiceWebsite(c.Website) {
+		return invalidServiceConnection("website", "must be the site's https origin, such as https://shop.example.com")
+	}
+	if !rule.website && c.Website != "" {
+		return invalidServiceConnection("website", "is only for "+ServiceSignInWebsiteLogin)
 	}
 	if err := validateServiceConnectionFields(c.Fields); err != nil {
 		return err
 	}
+	if rule.fixedFields != nil && !sameFieldDefinitions(c.Fields, rule.fixedFields) {
+		return invalidServiceConnection("fields", "of "+c.SignIn+" are fixed; leave them out")
+	}
 	if len(c.Notes) > MaximumServiceConnectionNotes || !utf8.ValidString(c.Notes) {
 		return invalidServiceConnection("notes", "must be at most 4096 bytes of text")
 	}
-	if strings.TrimSpace(c.Verify) == "" || len(c.Verify) > MaximumServiceConnectionVerify || !utf8.ValidString(c.Verify) {
+	return validateServiceVerify(c.Verify, rule.verify, c.SignIn)
+}
+
+func validateServiceVerify(verify, rule, signIn string) error {
+	switch {
+	case rule == serviceVerifyNone && verify != "":
+		return invalidServiceConnection("verify", "is not used for "+signIn+"; leave it out")
+	case rule == serviceVerifyOptional && verify == "", rule == serviceVerifyNone:
+		return nil
+	case strings.TrimSpace(verify) == "" || len(verify) > MaximumServiceConnectionVerify || !utf8.ValidString(verify):
 		return invalidServiceConnection("verify", "must be a command of 1 to 2048 bytes")
 	}
 	return nil
+}
+
+// IsValidServiceWebsite reports an https origin: scheme and host, with no
+// credentials, path, query or fragment.
+func IsValidServiceWebsite(website string) bool {
+	parsed, err := url.Parse(website)
+	if err != nil || len(website) > MaximumAppAddress || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil {
+		return false
+	}
+	return parsed.Path == "" && parsed.RawQuery == "" && parsed.Fragment == "" && !parsed.ForceQuery && parsed.Opaque == ""
+}
+
+// sameFieldDefinitions compares what a field holds (name, secret, optional),
+// in order; labels and hints may be reworded.
+func sameFieldDefinitions(left, right []ServiceConnectionField) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i].Name != right[i].Name || left[i].Secret != right[i].Secret || left[i].Optional != right[i].Optional {
+			return false
+		}
+	}
+	return true
 }
 
 func validateServiceConnectionFields(fields []ServiceConnectionField) error {

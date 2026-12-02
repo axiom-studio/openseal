@@ -137,7 +137,88 @@ func TestUpdateConnectionChangesTheDefinition(t *testing.T) {
 func TestServiceConnectionResolutionInstructionNamesVerify(t *testing.T) {
 	r := &models.SkillSetupRequest{SkillName: "Acme Orders API", Status: "resolved",
 		App: &models.ConnectAppTarget{Service: &models.ConnectAppService{ConnectionID: models.NewServiceConnectionID(), Name: "acme-orders"}, Name: "Acme Orders API"}}
-	if got := skillbinding.ConnectAppResolutionInstruction(r, nil); got != "The user saved Acme Orders API. Run verify_connection with connection acme-orders, then continue the user's request." {
+	r.App.SignIn = models.ServiceSignInAPIKey
+	if got := skillbinding.ConnectAppResolutionInstruction(r, nil); !strings.Contains(got, "verify_connection") || !strings.Contains(got, "acme-orders") {
 		t.Fatalf("instruction = %q", got)
+	}
+	r.App.SignIn = models.ServiceSignInWebsiteLogin
+	if got := skillbinding.ConnectAppResolutionInstruction(r, nil); strings.Contains(got, "verify_connection") {
+		t.Fatalf("website login instruction = %q", got)
+	}
+}
+
+func TestRequestConnectionFillsTheFixedFieldsOfALiveBrowserKind(t *testing.T) {
+	ctx, store, _, dispatcher, scope, _ := skillbindingtest.ConnectAppFixture(t)
+	run := skillbindingtest.ClaimedSkillActionRun(t, ctx, store, scope, "agent", "worker")
+	run.Context = map[string]interface{}{"conversationId": "chat", "triggerMessageId": "message"}
+	run.ActingUser = "7"
+	agent := models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "agent"}
+	request := func(callID string, service map[string]interface{}) (map[string]interface{}, error) {
+		return dispatcher.RequestConnection(ctx, agentrun.ActionDispatchInput{Call: &models.ActionCall{ID: callID}, Arguments: map[string]interface{}{"app": map[string]interface{}{"service": service}}}, run, "agent", agent, agent)
+	}
+	login := func() map[string]interface{} {
+		return map[string]interface{}{"name": "shop", "title": "Example Shop", "kind": "other", "signIn": "website-login", "website": "https://shop.example.com"}
+	}
+	card := func() map[string]interface{} {
+		return map[string]interface{}{"name": "card", "title": "Visa", "kind": "other", "signIn": "payment-card"}
+	}
+	for name, service := range map[string]map[string]interface{}{
+		"login with fields": func() map[string]interface{} {
+			s := login()
+			s["fields"] = []interface{}{map[string]interface{}{"name": "user", "label": "User", "secret": false}}
+			return s
+		}(),
+		"login, no website": func() map[string]interface{} { s := login(); delete(s, "website"); return s }(),
+		"login over http":   func() map[string]interface{} { s := login(); s["website"] = "http://shop.example.com"; return s }(),
+		"card with verify":  func() map[string]interface{} { s := card(); s["verify"] = "true"; return s }(),
+		"card with website": func() map[string]interface{} { s := card(); s["website"] = "https://shop.example.com"; return s }(),
+		"api key no verify": func() map[string]interface{} { s := acmeService(); delete(s, "verify"); return s }(),
+		"api key no fields": func() map[string]interface{} { s := acmeService(); delete(s, "fields"); return s }(),
+	} {
+		if _, err := request("refused-"+name, service); !isInteractionRefusal(err) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, service := range []map[string]interface{}{login(), card()} {
+		result, err := request("ok-"+service["name"].(string), service)
+		if err != nil || result["setupRequest"] == nil {
+			t.Fatalf("%s = %#v, %v", service["signIn"], result, err)
+		}
+		if signIn := result["setupRequest"].(map[string]interface{})["app"].(map[string]interface{})["signIn"]; signIn != service["signIn"] {
+			t.Fatalf("card signIn = %v", signIn)
+		}
+	}
+	connections, err := store.ListServiceConnections(ctx, scope, agent)
+	if err != nil || len(connections) != 2 {
+		t.Fatalf("connections = %v, %v", connections, err)
+	}
+	for _, connection := range connections {
+		if !models.SameServiceConnectionFields(connection.Fields, models.ServiceSignInFixedFields(connection.SignIn)) || connection.Mountable() {
+			t.Fatalf("connection = %+v", connection)
+		}
+	}
+
+	// update_connection keeps the fixed fields and the status of a kind
+	// nothing verifies.
+	shop := connections[1]
+	if shop.SignIn != models.ServiceSignInWebsiteLogin {
+		shop = connections[0]
+	}
+	shop.Status, shop.Revision = models.ServiceConnectionReady, shop.Revision+1
+	if err := store.SaveServiceConnection(ctx, shop, shop.Revision-1); err != nil {
+		t.Fatal(err)
+	}
+	update := func(callID string, arguments map[string]interface{}) (map[string]interface{}, error) {
+		return dispatcher.UpdateConnection(ctx, agentrun.ActionDispatchInput{Call: &models.ActionCall{ID: callID}, Arguments: arguments}, run, "agent", agent, agent)
+	}
+	if _, err := update("fields", map[string]interface{}{"connection": "shop", "fields": []interface{}{map[string]interface{}{"name": "user", "label": "User", "secret": false}}}); !isInteractionRefusal(err) {
+		t.Fatalf("fields of a website login changed: %v", err)
+	}
+	if result, err := update("website", map[string]interface{}{"connection": "shop", "website": "https://www.example.com"}); err != nil || result["connection"] == nil {
+		t.Fatalf("website update = %#v, %v", result, err)
+	}
+	current, _ := store.GetServiceConnection(ctx, scope, agent, shop.ID)
+	if current.Website != "https://www.example.com" || current.Status != models.ServiceConnectionReady {
+		t.Fatalf("after website update = %+v", current)
 	}
 }

@@ -16,8 +16,14 @@ import (
 )
 
 // waitingServiceCardFixture is person 7's run parked on the connect card of
-// the Agent's acme-orders connection, which last failed its check.
+// the Agent's acme-orders api-key connection, which last failed its check.
 func waitingServiceCardFixture(t *testing.T) (context.Context, *sqlite.Store, *Engine, *models.AgentRun, *SkillSetupRequest, *ServiceConnection) {
+	return waitingServiceCardFixtureFor(t, func(*ServiceConnection) {})
+}
+
+// waitingServiceCardFixtureFor is waitingServiceCardFixture with the
+// connection changed first.
+func waitingServiceCardFixtureFor(t *testing.T, change func(*ServiceConnection)) (context.Context, *sqlite.Store, *Engine, *models.AgentRun, *SkillSetupRequest, *ServiceConnection) {
 	t.Helper()
 	ctx := context.Background()
 	store := kerneltest.NewStore(t)
@@ -33,6 +39,7 @@ func waitingServiceCardFixture(t *testing.T) (context.Context, *sqlite.Store, *E
 		Kind: models.ServiceKindAPI, SignIn: models.ServiceSignInAPIKey, Fields: []ServiceConnectionField{{Name: "api_key", Label: "API key", Secret: true}},
 		Verify: "true", Status: ServiceConnectionFailing, LastCheck: &ServiceConnectionCheck{At: now, RunID: "earlier", ExitCode: 22, Output: "401"},
 		Revision: 1, CreatedAt: now, UpdatedAt: now}
+	change(connection)
 	if err := store.SaveServiceConnection(ctx, connection, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +51,7 @@ func waitingServiceCardFixture(t *testing.T) (context.Context, *sqlite.Store, *E
 	}
 	request := &SkillSetupRequest{ID: "connect-app:call", Scope: scope, Owner: agent, DeploymentID: "agent", AgentID: "agent", ConversationID: "chat", TriggerMessageID: "message",
 		RunID: run.ID, ActionCallID: "call", Kind: SkillSetupKindConnectApp, SkillID: mcp.SkillID, SkillVersion: mcp.SkillVersion, SkillName: "Acme Orders API",
-		App:          &ConnectAppTarget{Service: &ConnectAppService{ConnectionID: connection.ID, Name: "acme-orders"}, Name: "Acme Orders API", SignIn: models.ServiceSignInAPIKey},
+		App:          &ConnectAppTarget{Service: &ConnectAppService{ConnectionID: connection.ID, Name: "acme-orders"}, Name: "Acme Orders API", SignIn: connection.SignIn},
 		RequestedFor: "7", Mode: models.SkillSetupModePerPerson, Reason: "Connect Acme", Status: "pending", Revision: 1, CreatedAt: now, UpdatedAt: now}
 	if err := store.SaveSkillSetupRequest(ctx, request, 0); err != nil {
 		t.Fatal(err)
@@ -123,5 +130,28 @@ func TestServiceCardIsDismissedLikeAnyConnectCard(t *testing.T) {
 	resumed, _ := store.GetAgentRun(ctx, run.Scope, run.ID)
 	if len(resumed.PendingInterventions) != 1 || !strings.Contains(resumed.PendingInterventions[0].Instruction, "chose not to connect Acme Orders API") {
 		t.Fatalf("run = %#v", resumed)
+	}
+}
+
+func TestServiceCardOfAnUnverifiedKindIsReadyOnSave(t *testing.T) {
+	for _, signIn := range []string{models.ServiceSignInWebsiteLogin, models.ServiceSignInPaymentCard} {
+		ctx, store, e, run, request, connection := waitingServiceCardFixtureFor(t, func(c *ServiceConnection) {
+			c.SignIn, c.Fields, c.Verify, c.LastCheck, c.Status = signIn, models.ServiceSignInFixedFields(signIn), "", nil, ServiceConnectionUnverified
+			if signIn == models.ServiceSignInWebsiteLogin {
+				c.Website = "https://shop.example.com"
+			}
+		})
+		agent := agentOwner("agent")
+		if _, err := e.ResolveServiceConnectionRequest(ctx, run.Scope, agent, request.ID, 1, InteractionResolver{UserID: "7"}, ServiceAccountEvidence{AccountID: "account-1", AccountRevision: 1}); err != nil {
+			t.Fatalf("%s: %v", signIn, err)
+		}
+		current, err := e.GetServiceConnection(ctx, run.Scope, agent, connection.ID)
+		if err != nil || current.Status != ServiceConnectionReady {
+			t.Fatalf("%s connection = %+v, %v", signIn, current, err)
+		}
+		resumed, _ := store.GetAgentRun(ctx, run.Scope, run.ID)
+		if len(resumed.PendingInterventions) != 1 || strings.Contains(resumed.PendingInterventions[0].Instruction, "verify_connection") {
+			t.Fatalf("%s run = %#v", signIn, resumed.PendingInterventions)
+		}
 	}
 }

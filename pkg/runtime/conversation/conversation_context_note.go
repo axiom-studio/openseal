@@ -584,9 +584,10 @@ func RunContextPlaces(places []Place) string {
 
 // RunContextConnections lists the umbrella's service connections, one line
 // each in name order: what the agent needs to mount and use one without
-// researching it again. Values never appear, only their file paths.
+// researching it again. Values never appear, only the file paths of the
+// connections a command can mount; a live-browser one shows its website.
 func RunContextConnections(connections []*models.ServiceConnection) string {
-	lines := []string{"Your service connections (pass connections: [name] to run_command to mount them for that command; check one with verify_connection):"}
+	lines := []string{"Your service connections (pass connections: [name] to run_command to mount them for that command; check one with verify_connection; website logins and payment cards are used only by the live browser):"}
 	for _, connection := range connections {
 		if connection == nil {
 			continue
@@ -594,24 +595,34 @@ func RunContextConnections(connections []*models.ServiceConnection) string {
 		if len(lines) > RunContextMaximumConnections {
 			break
 		}
-		state := connection.Status
-		if check := connection.LastCheck; check != nil && connection.Status == models.ServiceConnectionFailing {
-			state += fmt.Sprintf(", last check exit %d", check.ExitCode)
-		}
-		files := make([]string, 0, len(connection.Fields))
-		for _, field := range connection.Fields {
-			files = append(files, "/run/secrets/"+connection.Name+"/"+field.Name)
-		}
-		line := fmt.Sprintf("- %s %q (%s, %s): files %s", connection.Name, BoundedRunContextValue(connection.Title, 120), connection.Kind, state, strings.Join(files, ", "))
-		if notes := BoundedRunContextValue(connection.Notes, runContextConnectionNotesRunes); notes != "" {
-			line += ". Notes: " + notes
-		}
-		lines = append(lines, line)
+		lines = append(lines, runContextConnection(connection))
 	}
 	if len(lines) == 1 {
 		return ""
 	}
 	return strings.Join(lines, "\n")
+}
+
+func runContextConnection(connection *models.ServiceConnection) string {
+	state := connection.Status
+	if check := connection.LastCheck; check != nil && connection.Status == models.ServiceConnectionFailing {
+		state += fmt.Sprintf(", last check exit %d", check.ExitCode)
+	}
+	line := fmt.Sprintf("- %s %q (%s, %s, %s)", connection.Name, BoundedRunContextValue(connection.Title, 120), connection.Kind, connection.SignIn, state)
+	if connection.Website != "" {
+		line += " for " + connection.Website
+	}
+	if connection.Mountable() {
+		files := make([]string, 0, len(connection.Fields))
+		for _, field := range connection.Fields {
+			files = append(files, "/run/secrets/"+connection.Name+"/"+field.Name)
+		}
+		line += ": files " + strings.Join(files, ", ")
+	}
+	if notes := BoundedRunContextValue(connection.Notes, runContextConnectionNotesRunes); notes != "" {
+		line += ". Notes: " + notes
+	}
+	return line
 }
 
 func RunContextBackdrop(in ContextInput, backdrop []*models.ChannelMessage) string {

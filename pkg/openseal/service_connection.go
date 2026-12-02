@@ -64,7 +64,8 @@ type ServiceAccountEvidence struct {
 // card with the account the person saved. Who may resolve it is the same as
 // for any connect card; the waiting Run (and every sibling card's run)
 // resumes and is told to verify the connection. The connection becomes
-// unverified: its values changed. Dismissing a service card is
+// unverified (its values changed), or ready when no verify command checks
+// its kind (a website login or payment card). Dismissing a service card is
 // ResolveConnectAppRequest with dismiss.
 func (e *Engine) ResolveServiceConnectionRequest(ctx context.Context, scope models.Scope, owner ObjectiveOwner, requestID string, expected int64,
 	resolver InteractionResolver, evidence ServiceAccountEvidence) (*ConnectAppResolution, error) {
@@ -74,17 +75,22 @@ func (e *Engine) ResolveServiceConnectionRequest(ctx context.Context, scope mode
 	return e.settleConnectAppRequest(ctx, scope, owner, requestID, expected, resolver, false, &evidence)
 }
 
-// markServiceConnectionUnverified makes a card's connection unverified
-// before its new values are recorded.
-func (e *Engine) markServiceConnectionUnverified(ctx context.Context, r *models.SkillSetupRequest) error {
+// markServiceConnectionSaved sets a card's connection's status for its new
+// values before they are recorded: unverified until verify_connection checks
+// them, or ready for a kind nothing verifies.
+func (e *Engine) markServiceConnectionSaved(ctx context.Context, r *models.SkillSetupRequest) error {
 	current, err := e.store.GetServiceConnection(ctx, r.Scope, r.Owner, r.App.Service.ConnectionID)
 	if err != nil {
 		return err
 	}
-	if current.Status == models.ServiceConnectionUnverified {
+	status := models.ServiceConnectionUnverified
+	if !current.Verifiable() {
+		status = models.ServiceConnectionReady
+	}
+	if current.Status == status {
 		return nil
 	}
 	next := models.CloneServiceConnection(current)
-	next.Status, next.Revision, next.UpdatedAt = models.ServiceConnectionUnverified, current.Revision+1, time.Now().UTC()
+	next.Status, next.Revision, next.UpdatedAt = status, current.Revision+1, time.Now().UTC()
 	return e.store.SaveServiceConnection(ctx, next, current.Revision)
 }
