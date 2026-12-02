@@ -602,6 +602,9 @@ func ConnectAppResolutionInstruction(r *models.SkillSetupRequest, tools []string
 	if r.Status == "dismissed" {
 		return "The user chose not to connect " + name + " now. Do not ask again in this reply; explain what remains blocked and offer an alternative."
 	}
+	if r.App != nil && r.App.Service != nil && !models.ServiceSignInMountable(r.App.SignIn) {
+		return "The user saved " + name + ". The live browser can use it now; you never see its values. Continue the user's request."
+	}
 	if r.App != nil && r.App.Service != nil {
 		return "The user saved " + name + ". Run verify_connection with connection " + r.App.Service.Name + ", then continue the user's request."
 	}

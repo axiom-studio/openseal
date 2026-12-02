@@ -39,16 +39,26 @@ func serviceVerifySchema() map[string]interface{} {
 		"description": "A bash command that exits 0 only when the values work, reading them from /run/secrets/<name>/, such as curl -fsS -H \"Authorization: Bearer $(cat /run/secrets/acme/api_key)\" https://api.acme.com/v1/me."}
 }
 
+func serviceWebsiteSchema() map[string]interface{} {
+	return map[string]interface{}{"type": "string", "minLength": 9, "maxLength": models.MaximumAppAddress,
+		"description": "website-login only: the site's https origin, such as https://shop.example.com."}
+}
+
 func serviceDefinitionSchema() map[string]interface{} {
+	signIns := make([]interface{}, 0, len(models.ServiceSignIns))
+	for _, signIn := range models.ServiceSignIns {
+		signIns = append(signIns, signIn)
+	}
 	return map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{
-		"name":   map[string]interface{}{"type": "string", "pattern": `^[a-z][a-z0-9-]{0,39}$`, "description": "Your handle for it, such as acme-orders: lowercase letters, digits and dashes."},
-		"title":  map[string]interface{}{"type": "string", "minLength": 1, "maxLength": models.MaximumServiceConnectionTitle, "description": "What the card calls it, such as Acme Orders API."},
-		"kind":   map[string]interface{}{"type": "string", "enum": []interface{}{models.ServiceKindAPI, models.ServiceKindDatabase, models.ServiceKindOther}},
-		"signIn": map[string]interface{}{"type": "string", "enum": []interface{}{models.ServiceSignInAPIKey, models.ServiceSignInSecrets, models.ServiceSignInDatabase}, "description": "api-key for one key, database for database credentials, secrets for any other set of values."},
-		"fields": serviceFieldsSchema(),
-		"notes":  serviceNotesSchema(),
-		"verify": serviceVerifySchema(),
-	}, "required": []interface{}{"name", "title", "kind", "signIn", "fields", "verify"}}
+		"name":    map[string]interface{}{"type": "string", "pattern": `^[a-z][a-z0-9-]{0,39}$`, "description": "Your handle for it, such as acme-orders: lowercase letters, digits and dashes."},
+		"title":   map[string]interface{}{"type": "string", "minLength": 1, "maxLength": models.MaximumServiceConnectionTitle, "description": "What the card calls it, such as Acme Orders API."},
+		"kind":    map[string]interface{}{"type": "string", "enum": []interface{}{models.ServiceKindAPI, models.ServiceKindDatabase, models.ServiceKindOther}},
+		"signIn":  map[string]interface{}{"type": "string", "enum": signIns, "description": "api-key for one key, database for database credentials, secrets for any other values a command uses. website-login (a username and password for a website) and payment-card are for the live browser: their fields are fixed, so leave fields and verify out."},
+		"website": serviceWebsiteSchema(),
+		"fields":  serviceFieldsSchema(),
+		"notes":   serviceNotesSchema(),
+		"verify":  serviceVerifySchema(),
+	}, "required": []interface{}{"name", "title", "kind", "signIn"}}
 }
 
 func updateConnectionAction() skill.Action {
@@ -58,6 +68,7 @@ func updateConnectionAction() skill.Action {
 		InputSchema: map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{
 			"connection":                   map[string]interface{}{"type": "string", "pattern": `^[a-z][a-z0-9-]{0,39}$`, "description": "The connection's name."},
 			"title":                        map[string]interface{}{"type": "string", "minLength": 1, "maxLength": models.MaximumServiceConnectionTitle},
+			"website":                      serviceWebsiteSchema(),
 			"notes":                        serviceNotesSchema(),
 			"verify":                       serviceVerifySchema(),
 			"fields":                       serviceFieldsSchema(),
@@ -72,13 +83,14 @@ func updateConnectionAction() skill.Action {
 }
 
 type serviceDefinitionArguments struct {
-	Name   string                          `json:"name"`
-	Title  string                          `json:"title"`
-	Kind   string                          `json:"kind"`
-	SignIn string                          `json:"signIn"`
-	Fields []models.ServiceConnectionField `json:"fields"`
-	Notes  string                          `json:"notes,omitempty"`
-	Verify string                          `json:"verify"`
+	Name    string                          `json:"name"`
+	Title   string                          `json:"title"`
+	Kind    string                          `json:"kind"`
+	SignIn  string                          `json:"signIn"`
+	Website string                          `json:"website,omitempty"`
+	Fields  []models.ServiceConnectionField `json:"fields,omitempty"`
+	Notes   string                          `json:"notes,omitempty"`
+	Verify  string                          `json:"verify"`
 }
 
 type requestServiceArguments struct {
@@ -92,11 +104,26 @@ type requestServiceArguments struct {
 type updateConnectionArguments struct {
 	Connection    string                          `json:"connection"`
 	Title         *string                         `json:"title,omitempty"`
+	Website       *string                         `json:"website,omitempty"`
 	Notes         *string                         `json:"notes,omitempty"`
 	Verify        *string                         `json:"verify,omitempty"`
 	Fields        []models.ServiceConnectionField `json:"fields,omitempty"`
 	Reason        string                          `json:"reason,omitempty"`
 	TargetAgentID string                          `json:"targetAgentId,omitempty"`
+}
+
+// fillFixedServiceFields gives a connection whose sign-in kind fixes its
+// fields those fields. The agent may not write them.
+func fillFixedServiceFields(c *models.ServiceConnection, written []models.ServiceConnectionField) error {
+	fixed := models.ServiceSignInFixedFields(c.SignIn)
+	if fixed == nil {
+		return nil
+	}
+	if len(written) > 0 {
+		return refuseInteraction("the fields of a " + c.SignIn + " connection are fixed; leave fields out")
+	}
+	c.Fields = fixed
+	return nil
 }
 
 func boundedCardReason(reason string) (string, error) {
@@ -131,7 +158,10 @@ func (d *ActionDispatcher) requestServiceConnection(ctx context.Context, input a
 	}
 	definition := a.App.Service
 	candidate := &models.ServiceConnection{Name: definition.Name, Title: strings.TrimSpace(definition.Title), Kind: definition.Kind, SignIn: definition.SignIn,
-		Fields: definition.Fields, Notes: strings.TrimSpace(definition.Notes), Verify: strings.TrimSpace(definition.Verify)}
+		Website: strings.TrimSpace(definition.Website), Fields: definition.Fields, Notes: strings.TrimSpace(definition.Notes), Verify: strings.TrimSpace(definition.Verify)}
+	if err := fillFixedServiceFields(candidate, definition.Fields); err != nil {
+		return nil, err
+	}
 	if err := candidate.ValidateDefinition(); err != nil {
 		return nil, serviceConnectionRefusal(err)
 	}
@@ -170,12 +200,15 @@ func (d *ActionDispatcher) saveServiceDefinition(ctx context.Context, scope mode
 		return connection, nil
 	}
 	next := models.CloneServiceConnection(current)
-	next.Title, next.Kind, next.SignIn, next.Fields, next.Notes, next.Verify = candidate.Title, candidate.Kind, candidate.SignIn, candidate.Fields, candidate.Notes, candidate.Verify
+	next.Title, next.Kind, next.SignIn, next.Website, next.Fields, next.Notes, next.Verify = candidate.Title, candidate.Kind, candidate.SignIn, candidate.Website, candidate.Fields, candidate.Notes, candidate.Verify
+	next.Status = models.ServiceConnectionUnverified
 	return d.replaceServiceConnection(ctx, current, next, now)
 }
 
+// replaceServiceConnection saves next, with the status the caller set, over
+// current.
 func (d *ActionDispatcher) replaceServiceConnection(ctx context.Context, current, next *models.ServiceConnection, now time.Time) (*models.ServiceConnection, error) {
-	next.Status, next.Revision, next.UpdatedAt = models.ServiceConnectionUnverified, current.Revision+1, now
+	next.Revision, next.UpdatedAt = current.Revision+1, now
 	if err := d.store.SaveServiceConnection(ctx, next, current.Revision); err != nil {
 		if errors.Is(err, models.ErrServiceConnectionConflict) {
 			return nil, refuseInteraction("the connection " + current.Name + " changed at the same time; read it again from the run context and retry")
@@ -272,14 +305,25 @@ func (d *ActionDispatcher) updateConnection(ctx context.Context, input agentrun.
 	if a.Title != nil {
 		next.Title = strings.TrimSpace(*a.Title)
 	}
+	if a.Website != nil {
+		next.Website = strings.TrimSpace(*a.Website)
+	}
 	if a.Notes != nil {
 		next.Notes = strings.TrimSpace(*a.Notes)
 	}
 	if a.Verify != nil {
 		next.Verify = strings.TrimSpace(*a.Verify)
 	}
+	if models.ServiceSignInFixedFields(next.SignIn) != nil && a.Fields != nil {
+		return nil, refuseInteraction("the fields of a " + next.SignIn + " connection are fixed; leave fields out")
+	}
 	if a.Fields != nil {
 		next.Fields = a.Fields
+	}
+	// A connection nothing verifies keeps its status: its saved values did
+	// not change. Any other needs verify_connection again.
+	if next.Verifiable() {
+		next.Status = models.ServiceConnectionUnverified
 	}
 	if err := next.ValidateDefinition(); err != nil {
 		return nil, serviceConnectionRefusal(err)
@@ -298,8 +342,9 @@ func (d *ActionDispatcher) updateConnection(ctx context.Context, input agentrun.
 	if newValues {
 		return d.openServiceConnectionCard(ctx, input, run, member, owner, saved, reason, conversationID, messageID)
 	}
-	return map[string]interface{}{"connection": map[string]interface{}{
-		"name": saved.Name, "status": saved.Status,
-		"instruction": "Saved. Run verify_connection with connection " + saved.Name + " to check it before you use it.",
-	}}, nil
+	instruction := "Saved."
+	if saved.Verifiable() {
+		instruction = "Saved. Run verify_connection with connection " + saved.Name + " to check it before you use it."
+	}
+	return map[string]interface{}{"connection": map[string]interface{}{"name": saved.Name, "status": saved.Status, "instruction": instruction}}, nil
 }

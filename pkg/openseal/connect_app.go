@@ -142,7 +142,7 @@ func (e *Engine) settleConnectAppRequest(ctx context.Context, scope models.Scope
 // requesting Run, with its model tool names.
 func (e *Engine) connectAppResolution(ctx context.Context, r *SkillSetupRequest, evidence *ServiceAccountEvidence) (string, int64, []string, error) {
 	if r.App.Service != nil {
-		if err := e.markServiceConnectionUnverified(ctx, r); err != nil {
+		if err := e.markServiceConnectionSaved(ctx, r); err != nil {
 			return "", 0, nil, err
 		}
 		return evidence.AccountID, evidence.AccountRevision, nil, nil

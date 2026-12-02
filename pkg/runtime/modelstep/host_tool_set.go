@@ -97,7 +97,7 @@ func verifyConnectionSpec() HostToolSpec {
 	return HostToolSpec{
 		Operation:   models.HostToolOperationVerifyConnection,
 		ToolName:    HostToolName(models.HostToolOperationVerifyConnection),
-		Description: "Check one of your service connections: run its saved verify command in this chat's sandbox with the connection mounted. Exit status 0 marks it ready, anything else failing; the result has the exit status and the command's output. Run it after the person saves the connection and after update_connection, before relying on it.",
+		Description: "Check one of your service connections: run its saved verify command in this chat's sandbox with the connection mounted. Exit status 0 marks it ready, anything else failing; the result has the exit status and the command's output. Run it after the person saves the connection and after update_connection, before relying on it. If it fails, fix a wrong address, header or path with update_connection; if the service refused the values themselves, call request_connection again with the same name so the person enters them again. Website logins and payment cards are not checked here.",
 		InputSchema: map[string]interface{}{"type": "object", "additionalProperties": false, "required": []interface{}{"connection"}, "properties": map[string]interface{}{
 			"connection": map[string]interface{}{"type": "string", "pattern": `^[a-z][a-z0-9-]{0,39}$`, "description": "The connection's name."},
 		}},

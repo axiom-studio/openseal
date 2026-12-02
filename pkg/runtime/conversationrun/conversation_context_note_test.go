@@ -171,10 +171,19 @@ func TestRunContextListsTheServiceConnections(t *testing.T) {
 		if err := connections.SaveServiceConnection(t.Context(), connection, 0); err != nil {
 			t.Fatal(err)
 		}
+		login := &models.ServiceConnection{Scope: f.Conversation.Scope, Owner: f.Conversation.Owner, ID: models.NewServiceConnectionID(), Name: "shop",
+			Title: "Example Shop", Kind: models.ServiceKindOther, SignIn: models.ServiceSignInWebsiteLogin, Website: "https://shop.example.com",
+			Fields: models.ServiceSignInFixedFields(models.ServiceSignInWebsiteLogin), Status: models.ServiceConnectionReady, Revision: 1, CreatedAt: f.Now, UpdatedAt: f.Now}
+		if err := connections.SaveServiceConnection(t.Context(), login, 0); err != nil {
+			t.Fatal(err)
+		}
 		trigger := f.Say("q1", "list my orders")
 		run, session := f.Open("")
 		first := catchUpNote(f, runner, catchUpNoteInput(f, run, session, trigger))
-		want := `- acme-orders "Acme Orders API" (api, unverified): files /run/secrets/acme-orders/api_key, /run/secrets/acme-orders/account. Notes: Send X-Api-Key to https://api.acme.test`
+		if !strings.Contains(first.Note.Text, "https://shop.example.com") || !strings.Contains(first.Note.Text, "Example Shop") || strings.Contains(first.Note.Text, "/run/secrets/shop") {
+			t.Fatalf("website login line = %q", first.Note.Text)
+		}
+		want := `- acme-orders "Acme Orders API" (api, secrets, unverified): files /run/secrets/acme-orders/api_key, /run/secrets/acme-orders/account. Notes: Send X-Api-Key to https://api.acme.test`
 		if names := runContextSectionNames(t, first); !names[conversation.ContextSectionConnections] || !strings.Contains(first.Note.Text, want) ||
 			!strings.Contains(first.Note.Text, "pass connections: [name] to run_command") {
 			t.Fatalf("first = %v %q", names, first.Note.Text)
@@ -189,7 +198,7 @@ func TestRunContextListsTheServiceConnections(t *testing.T) {
 			t.Fatal(err)
 		}
 		failing := catchUpNote(f, runner, catchUpNoteInput(f, catchUpNextRun(f, session), session, trigger))
-		if !strings.Contains(failing.Note.Text, "(api, failing, last check exit 22)") {
+		if !strings.Contains(failing.Note.Text, "(api, secrets, failing, last check exit 22)") {
 			t.Fatalf("failing = %q", failing.Note.Text)
 		}
 	})

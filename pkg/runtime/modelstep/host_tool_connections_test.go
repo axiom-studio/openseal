@@ -133,3 +133,30 @@ func TestVerifyConnectionIsAChatHostTool(t *testing.T) {
 		t.Fatalf("run_command has no connections argument: %#v", properties)
 	}
 }
+
+func TestLiveBrowserConnectionsNeverReachTheSandbox(t *testing.T) {
+	host, dispatcher, store, _ := connectionsFixture(t)
+	now := time.Now().UTC()
+	for _, signIn := range []string{models.ServiceSignInWebsiteLogin, models.ServiceSignInPaymentCard} {
+		connection := &models.ServiceConnection{Scope: models.Scope{Kind: "tenant", ID: "42"}, Owner: models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "agent_1"},
+			ID: models.NewServiceConnectionID(), Name: signIn, Title: signIn, Kind: models.ServiceKindOther, SignIn: signIn,
+			Fields: models.ServiceSignInFixedFields(signIn), Status: models.ServiceConnectionReady, Revision: 1, CreatedAt: now, UpdatedAt: now}
+		if signIn == models.ServiceSignInWebsiteLogin {
+			connection.Website = "https://shop.example.com"
+		}
+		if err := store.SaveServiceConnection(context.Background(), connection, 0); err != nil {
+			t.Fatal(err)
+		}
+		command := connectionsCall(t, workspace.OperationRunCommand, map[string]interface{}{"command": "true", "connections": []interface{}{"acme-orders", signIn}})
+		verify := connectionsCall(t, models.HostToolOperationVerifyConnection, map[string]interface{}{"connection": signIn})
+		verify.Spec, _ = modelstep.LookupHostTool(modelstep.HostToolSpecs(workspace.ChatAuthority("conv_1")), "verify_connection")
+		for _, call := range []modelstep.HostToolCall{command, verify} {
+			if outcome, _ := dispatcher.Run(context.Background(), call); outcome.State != models.ToolEntryError {
+				t.Fatalf("%s %s = %#v", signIn, call.Spec.Operation, outcome)
+			}
+		}
+	}
+	if len(host.Requests) != 0 {
+		t.Fatalf("the host was called: %#v", host.Requests)
+	}
+}

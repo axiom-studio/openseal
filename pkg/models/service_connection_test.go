@@ -79,3 +79,55 @@ func TestServiceConnectionSameFields(t *testing.T) {
 		t.Fatal("changed fields count as the same")
 	}
 }
+
+func TestServiceConnectionFixedSignIns(t *testing.T) {
+	login := testServiceConnection()
+	login.SignIn, login.Website, login.Verify, login.Fields = ServiceSignInWebsiteLogin, "https://shop.example.com", "", ServiceSignInFixedFields(ServiceSignInWebsiteLogin)
+	card := testServiceConnection()
+	card.SignIn, card.Verify, card.Fields = ServiceSignInPaymentCard, "", ServiceSignInFixedFields(ServiceSignInPaymentCard)
+	for name, c := range map[string]*ServiceConnection{"website login": login, "payment card": card} {
+		if err := c.Validate(); err != nil {
+			t.Fatalf("%s refused: %v", name, err)
+		}
+		if c.Mountable() || c.Verifiable() {
+			t.Fatalf("%s is mountable in the VM", name)
+		}
+	}
+	if !testServiceConnection().Mountable() || !testServiceConnection().Verifiable() {
+		t.Fatal("an api-key connection is not mountable")
+	}
+	withVerify := *login
+	withVerify.Verify = "true"
+	if err := withVerify.Validate(); err != nil {
+		t.Fatalf("a website login with a verify command refused: %v", err)
+	}
+	optional := 0
+	for _, field := range card.Fields {
+		if field.Optional {
+			optional++
+		}
+	}
+	if optional == 0 || len(card.Fields) == optional {
+		t.Fatal("payment card fields need required and optional ones")
+	}
+	for name, change := range map[string]func(){
+		"login without website":      func() { login.Website = "" },
+		"login over http":            func() { login.Website = "http://shop.example.com" },
+		"login website with path":    func() { login.Website = "https://shop.example.com/login" },
+		"login website with user":    func() { login.Website = "https://me@shop.example.com" },
+		"login with agent fields":    func() { login.Fields = []ServiceConnectionField{{Name: "username", Label: "User"}} },
+		"login with a field dropped": func() { login.Fields = login.Fields[:2] },
+		"card with website":          func() { card.Website = "https://shop.example.com" },
+		"card with verify":           func() { card.Verify = "true" },
+		"api key with website": func() {
+			card.SignIn, card.Fields, card.Verify, card.Website = ServiceSignInAPIKey, []ServiceConnectionField{{Name: "k", Label: "K"}}, "true", "https://a.example"
+		},
+	} {
+		savedLogin, savedCard := *login, *card
+		change()
+		if login.Validate() == nil && card.Validate() == nil {
+			t.Errorf("%s accepted", name)
+		}
+		*login, *card = savedLogin, savedCard
+	}
+}

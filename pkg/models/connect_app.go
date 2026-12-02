@@ -111,10 +111,8 @@ func (t *ConnectAppTarget) validateService() error {
 	if strings.TrimSpace(t.Name) == "" || len(t.Name) > 256 {
 		return NewSkillSetupValidationError("app", "needs a display name of at most 256 bytes")
 	}
-	switch t.SignIn {
-	case ServiceSignInAPIKey, ServiceSignInSecrets, ServiceSignInDatabase:
-	default:
-		return NewSkillSetupValidationError("app", "a service connection signs in with api-key, secrets or database")
+	if !IsValidServiceSignIn(t.SignIn) {
+		return NewSkillSetupValidationError("app", "a service connection signs in with "+strings.Join(ServiceSignIns, ", "))
 	}
 	if t.Official || t.LogoSHA256 != "" {
 		return NewSkillSetupValidationError("app", "a service connection has no catalog logo or official mark")
