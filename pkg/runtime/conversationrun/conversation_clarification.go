@@ -149,7 +149,7 @@ func (s *Scheduler) resumeConversationAnswer(ctx context.Context, conversation *
 					return nil, false, err
 				}
 				if accepted {
-					return s.acknowledgeConversationAnswer(ctx, conversation, answer, run)
+					return &agentrun.CommandResult{Run: run}, true, nil
 				}
 				if !isConversationQuestionWait(run) || clarificationQuestionKey(run) != question.IdempotencyKey {
 					continue
@@ -231,12 +231,7 @@ func (s *Scheduler) resumeConversationAnswer(ctx context.Context, conversation *
 	if err != nil {
 		return nil, false, err
 	}
-	result, _, err := s.acknowledgeConversationAnswer(ctx, conversation, answer, q.run)
-	if result != nil {
-		result.Run = run
-		result.Event = event
-	}
-	return result, true, err
+	return &agentrun.CommandResult{Run: run, Event: event}, true, nil
 }
 
 func (s *Scheduler) conversationAnswerAccepted(ctx context.Context, run *models.AgentRun, answerID string) (bool, error) {
@@ -256,18 +251,4 @@ func (s *Scheduler) conversationAnswerAccepted(ctx context.Context, run *models.
 		}
 		after = events[len(events)-1].Sequence
 	}
-}
-func (s *Scheduler) acknowledgeConversationAnswer(ctx context.Context, conversation *models.Conversation, answer *models.ChannelMessage, run *models.AgentRun) (*agentrun.CommandResult, bool, error) {
-	current, err := s.conversations.GetConversation(ctx, conversation.Scope, conversation.ID)
-	if err != nil {
-		return nil, false, err
-	}
-	_, err = s.conversations.PostChannelMessage(ctx, runtimeconversation.PostChannelMessageRequest{
-		Scope: conversation.Scope, ConversationID: conversation.ID, ExpectedRevision: current.Revision,
-		Sender: models.ConversationParticipant{Type: models.ConversationParticipantAgent, ID: runtimeconversation.RunAgentID(conversation, run)}, Intent: models.MessageIntentAcknowledgment,
-		Content: "Your answer has been passed to the task.", Audience: models.ConversationAudience{Kind: models.ConversationAudienceChannel},
-		ReplyToMessageID: answer.ID, ResolvesMessageID: answer.ID, References: runtimeconversation.ClarificationReferences(run),
-		IdempotencyKey: "conversation-answer-received:" + answer.ID,
-	})
-	return &agentrun.CommandResult{Run: run}, true, err
 }

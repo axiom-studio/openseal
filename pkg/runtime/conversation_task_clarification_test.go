@@ -213,21 +213,18 @@ func (f *conversationTaskClarificationFixture) assertAnswerReceipt(t *testing.T,
 	if err != nil {
 		t.Fatal(err)
 	}
-	questionCount, acknowledgmentCount := 0, 0
+	questionCount := 0
 	for _, message := range messages {
 		if message.IdempotencyKey == question.IdempotencyKey {
 			questionCount++
 		}
-		if message.IdempotencyKey != "conversation-answer-received:"+answer.ID {
-			continue
-		}
-		acknowledgmentCount++
-		if message.Intent != models.MessageIntentAcknowledgment || message.ReplyToMessageID != answer.ID || message.ResolvesMessageID != answer.ID {
-			t.Fatalf("answer acknowledgment lost its target: %#v", message)
+		// The task's next reply is the answer's only response.
+		if message.Intent == models.MessageIntentAcknowledgment {
+			t.Fatalf("answer was acknowledged with a channel message: %#v", message)
 		}
 	}
-	if questionCount != 1 || acknowledgmentCount != count {
-		t.Fatalf("question/acknowledgment count = %d/%d, want 1/%d", questionCount, acknowledgmentCount, count)
+	if questionCount != 1 {
+		t.Fatalf("question count = %d, want 1", questionCount)
 	}
 	f.assertSingleForeground(t)
 }
@@ -461,12 +458,6 @@ func TestConversationTaskClarificationReplayDoesNotAnswerLaterQuestion(t *testin
 		}
 		if !reflect.DeepEqual(current.PendingInterventions[1].ConversationAnswer, want) {
 			t.Fatalf("later answer not bound to its own question: got %#v, want %#v", current.PendingInterventions[1].ConversationAnswer, want)
-		}
-		for _, answer := range []*models.ChannelMessage{firstAnswer, secondAnswer} {
-			ack, err := f.store.FindChannelMessageByIdempotencyKey(t.Context(), f.task.Scope, f.conversation.ID, "conversation-answer-received:"+answer.ID)
-			if err != nil || ack == nil || ack.ResolvesMessageID != answer.ID {
-				t.Fatalf("missing answer acknowledgment: %#v, %v", ack, err)
-			}
 		}
 		f.assertSingleForeground(t)
 	})

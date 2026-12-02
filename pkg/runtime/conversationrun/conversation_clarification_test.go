@@ -1,8 +1,6 @@
 package conversationrun_test
 
 import (
-	"context"
-	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -146,32 +144,6 @@ func TestConversationClarificationRoundTrip(t *testing.T) {
 	}
 }
 
-type failingAnswerProjectionStore struct {
-	models.ConversationStore
-	fail bool
-}
-
-func (s *failingAnswerProjectionStore) CommitChannelMessage(ctx context.Context, record models.ChannelMessageCommitRecord) (*models.ChannelMessageCommitResult, error) {
-	if s.fail && strings.HasPrefix(record.Message.IdempotencyKey, "conversation-answer-received:") {
-		return nil, errors.New("simulated process failure after wake")
-	}
-	return s.ConversationStore.CommitChannelMessage(ctx, record)
-}
-func TestConversationClarificationRecoversAfterWakeBeforeAcknowledgment(t *testing.T) {
-	f := newClarificationFixture(t, kerneltest.NewStore(t), "crash")
-	q := f.question(t)
-	answer := f.answer(t, q.ID)
-	failing := &failingAnswerProjectionStore{ConversationStore: f.store, fail: true}
-	f.scheduler, _ = conversationrun.NewScheduler(failing, f.store, conversationrun.SchedulerConfig{})
-	if _, _, err := f.scheduler.ScheduleMessage(t.Context(), f.root.Scope, f.conversation.ID, answer.ID); err == nil {
-		t.Fatal("expected simulated failure")
-	}
-	f.scheduler, _ = conversationrun.NewScheduler(f.store, f.store, conversationrun.SchedulerConfig{})
-	result, replayed, err := f.scheduler.ScheduleMessage(t.Context(), f.root.Scope, f.conversation.ID, answer.ID)
-	if err != nil || !replayed || result == nil || result.Run.ID != f.child.ID || len(result.Run.PendingInterventions) != 1 {
-		t.Fatalf("recovered=%#v %v %v", result, replayed, err)
-	}
-}
 func TestConversationWorkOriginKeepsOwnerBoundary(t *testing.T) {
 	f := newClarificationFixture(t, kerneltest.NewStore(t), "context")
 	other := models.CloneAgentRun(f.child)

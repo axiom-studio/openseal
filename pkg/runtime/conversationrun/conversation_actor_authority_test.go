@@ -150,9 +150,6 @@ func TestConversationClarificationOnlyAcceptsInitiatingUsersAnswer(t *testing.T)
 			}
 			f.assertRunUnchanged(t, root)
 			f.assertRunUnchanged(t, child)
-			if receipt, err := f.store.FindChannelMessageByIdempotencyKey(t.Context(), root.Scope, f.conversation.ID, "conversation-answer-received:"+answerB.ID); err != nil || receipt != nil {
-				t.Fatalf("other member's answer was acknowledged as accepted: %#v, %v", receipt, err)
-			}
 			f.scheduler = conversationruntest.NewScheduler(t, f.store)
 			replayed, replay, err := f.scheduler.ScheduleMessage(t.Context(), root.Scope, f.conversation.ID, answerB.ID)
 			if err != nil || !replay || replayed == nil || replayed.Run.ID != runB.ID {
