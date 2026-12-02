@@ -245,8 +245,6 @@ func validateConnectAccountSlots(slots []ConnectAccountSlot) error {
 	return nil
 }
 
-// validateInteractionUmbrella checks the owner stamp shared by setup and
-// credential requests and returns the offending field.
 // validateInteractionUmbrella checks a request's owner and acting member.
 // targetable allows an Agent owner asked for by another Agent: a builder
 // acting for it from the builder's own chat.

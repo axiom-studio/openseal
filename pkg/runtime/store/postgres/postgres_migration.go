@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-const currentPostgresSchemaVersion int64 = 90
+const currentPostgresSchemaVersion int64 = 91
 
 // PostgresSchemaVersion returns the highest applied OpenSeal migration.
 func (s *Store) PostgresSchemaVersion(ctx context.Context) (int64, error) {
@@ -38,9 +38,8 @@ func (s *Store) RollbackPostgresMigrations(ctx context.Context, target int64) er
 	if _, err := s.acquireMigrationLock(ctx, tx); err != nil {
 		return err
 	}
+	// Rolling back 91 does not restore credential requests.
 	// Rolling back 90 drops the service connections.
-	// Rolling back 89 gives credential requests their kind again and deletes
-	// the requests for other credential types.
 	// Rolling back 88 does not restore Team completion review.
 	// Rolling back 87 makes the spaces no person owns "owner" again.
 	// Rolling back 86 leaves one default space per scope, the oldest.
@@ -59,7 +58,6 @@ func (s *Store) RollbackPostgresMigrations(ctx context.Context, target int64) er
 		70: {"deployment_identities"},
 		68: {"conversation_reaction_events", "conversation_message_reactions"},
 		65: {"surface_interactions"},
-		62: {"credential_requests"},
 		60: {"skill_binding_tombstones"},
 		57: {"conversation_tasks", "conversation_active_runs"},
 		54: {"run_skill_dependencies"},
@@ -86,11 +84,6 @@ func (s *Store) RollbackPostgresMigrations(ctx context.Context, target int64) er
 		2:  {"agent_runs", "objectives"},
 	}
 	for version := currentPostgresSchemaVersion; version > target; version-- {
-		if version == credentialRequestTypeMigrationVersion {
-			if err := s.rollbackCredentialRequestTypes(ctx, tx); err != nil {
-				return err
-			}
-		}
 		if version == completionReviewRemovalMigrationVersion {
 			if err := s.rollbackCompletionReviewRemoval(ctx, tx); err != nil {
 				return err

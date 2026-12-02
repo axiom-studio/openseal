@@ -137,9 +137,6 @@ func migrate(db *sql.DB) error {
 	if err := migrateSkillSetupRequests(db); err != nil {
 		return err
 	}
-	if err := migrateCredentialRequests(db); err != nil {
-		return err
-	}
 	if err := migratePortfolio(db); err != nil {
 		return err
 	}
@@ -233,10 +230,10 @@ func migrate(db *sql.DB) error {
 	if err := migrateRemoveKernelProjectsSQLite(db); err != nil {
 		return err
 	}
-	if err := migrateCredentialRequestTypesSQLite(db); err != nil {
+	if err := migrateServiceConnections(db); err != nil {
 		return err
 	}
-	return migrateServiceConnections(db)
+	return migrateRemoveCredentialRequestsSQLite(db)
 }
 
 // Close closes the underlying database. An in-memory database is freed.

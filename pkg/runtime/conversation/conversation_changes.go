@@ -50,9 +50,6 @@ type ChangeSet struct {
 	// SkillSetupRequests are every pending setup request for this
 	// conversation plus the most recently resolved or dismissed ones.
 	SkillSetupRequests []*SkillSetupRequest `json:"skillSetupRequests"`
-	// CredentialRequests are every pending in-chat credential request for
-	// this conversation plus the most recently settled ones.
-	CredentialRequests []*CredentialRequest `json:"credentialRequests"`
 	// Runbooks are the live state of the routines shown by routine visuals
 	// in this conversation and of the scheduled tasks created from it.
 	Runbooks []*Runbook `json:"runbooks"`
@@ -70,7 +67,6 @@ type ChangeSet struct {
 	PresenceChanged            bool                         `json:"presenceChanged"`
 	ApprovalsChanged           bool                         `json:"approvalsChanged"`
 	SkillSetupRequestsChanged  bool                         `json:"skillSetupRequestsChanged"`
-	CredentialRequestsChanged  bool                         `json:"credentialRequestsChanged"`
 	RunbooksChanged            bool                         `json:"runbooksChanged"`
 	SurfaceInteractionsChanged bool                         `json:"surfaceInteractionsChanged"`
 	Cursor                     string                       `json:"cursor"`
@@ -91,7 +87,6 @@ type conversationChangeCursor struct {
 	PresenceDigest       string `json:"presenceDigest,omitempty"`
 	ApprovalDigest       string `json:"approvalDigest,omitempty"`
 	SkillSetupDigest     string `json:"skillSetupDigest,omitempty"`
-	CredentialDigest     string `json:"credentialDigest,omitempty"`
 	RunbookDigest        string `json:"runbookDigest,omitempty"`
 }
 
@@ -101,7 +96,6 @@ type ChangeService struct {
 	activity      models.RunActivityStore
 	approvals     conversationApprovalStore
 	skillSetups   SkillSetupRequestReader
-	credentials   models.CredentialRequestStore
 	runbooks      models.RunbookActivationStore
 	now           func() time.Time
 }
@@ -116,7 +110,6 @@ func NewChangeService(conversationStore models.ConversationStore, portfolio mode
 	if store, ok := portfolio.(models.SkillSetupRequestStore); ok {
 		service.skillSetups = store.ListSkillSetupRequests
 	}
-	service.credentials, _ = portfolio.(models.CredentialRequestStore)
 	service.runbooks, _ = portfolio.(models.RunbookActivationStore)
 	return service, nil
 }
@@ -278,18 +271,6 @@ func (s *ChangeService) ListChanges(ctx context.Context, req ChangeRequest) (*Ch
 	if !skillSetupsChanged {
 		skillSetups = []*SkillSetupRequest{}
 	}
-	credentialRequests, err := s.listConversationCredentialRequests(ctx, conversation, runs, req.Viewer)
-	if err != nil {
-		return nil, err
-	}
-	credentialDigest, err := conversationCredentialRequestProjectionDigest(credentialRequests)
-	if err != nil {
-		return nil, err
-	}
-	credentialsChanged := initial || credentialDigest != cursor.CredentialDigest
-	if !credentialsChanged {
-		credentialRequests = []*CredentialRequest{}
-	}
 
 	runbooks, err := s.listConversationRunbooks(ctx, conversation)
 	if err != nil {
@@ -326,21 +307,21 @@ func (s *ChangeService) ListChanges(ctx context.Context, req ChangeRequest) (*Ch
 		Version: conversationChangeCursorVersion, ConversationID: conversationID,
 		ConversationRevision: conversation.Revision, MessageSequence: nextMessageSequence,
 		RoundRevision: nextRoundRevision, InteractionSequence: nextInteractionSequence, ReactionSequence: nextReactionSequence, RunDigest: runDigest, ActivityDigest: activityDigest, PresenceDigest: presenceDigest,
-		ApprovalDigest: approvalDigest, SkillSetupDigest: skillSetupDigest, CredentialDigest: credentialDigest, RunbookDigest: runbookDigest,
+		ApprovalDigest: approvalDigest, SkillSetupDigest: skillSetupDigest, RunbookDigest: runbookDigest,
 	}
 	encodedCursor, err := encodeConversationChangeCursor(next)
 	if err != nil {
 		return nil, err
 	}
 	hasChanges := initial || conversation.Revision != cursor.ConversationRevision || len(messages) > 0 || len(rounds) > 0 || len(interactions) > 0 || len(reactionEvents) > 0 ||
-		runsChanged || activityChanged || presenceChanged || approvalsChanged || skillSetupsChanged || credentialsChanged || runbooksChanged
+		runsChanged || activityChanged || presenceChanged || approvalsChanged || skillSetupsChanged || runbooksChanged
 	return &ChangeSet{
 		Conversation: models.CloneConversation(conversation), Messages: models.CloneChannelMessages(messages), Rounds: cloneParticipationRoundResults(rounds),
 		Runs: cloneAgentRuns(projectedRuns), Activity: cloneConversationActivity(projectedActivity), Presence: cloneConversationPresences(projectedPresence),
-		Approvals: approvals, SkillSetupRequests: skillSetups, CredentialRequests: credentialRequests, Runbooks: runbooks,
+		Approvals: approvals, SkillSetupRequests: skillSetups, Runbooks: runbooks,
 		SurfaceInteractions: interactions, SurfaceInteractionsChanged: interactionsChanged, ReactionEvents: reactionEvents,
 		RunsChanged: runsChanged, ActivityChanged: activityChanged, PresenceChanged: presenceChanged,
-		ApprovalsChanged: approvalsChanged, SkillSetupRequestsChanged: skillSetupsChanged, CredentialRequestsChanged: credentialsChanged, RunbooksChanged: runbooksChanged,
+		ApprovalsChanged: approvalsChanged, SkillSetupRequestsChanged: skillSetupsChanged, RunbooksChanged: runbooksChanged,
 		Cursor: encodedCursor, HasChanges: hasChanges, HasMore: messageHasMore || roundHasMore || interactionHasMore || reactionHasMore,
 	}, nil
 }

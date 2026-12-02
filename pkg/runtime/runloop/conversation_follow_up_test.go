@@ -157,7 +157,7 @@ func TestConversationFollowUpDeliveryPreservesWaitingStates(t *testing.T) {
 	}{
 		{status: models.AgentRunStatusRunning, want: models.AgentRunStatusRunning},
 		{status: models.AgentRunStatusSleeping, wake: &models.WakeCondition{Type: "timer", WakeAt: &wakeAt}, want: models.AgentRunStatusQueued},
-		{status: models.AgentRunStatusWaitingForEvent, wake: &models.WakeCondition{Type: "human_intervention", Reference: "credential-request"}, want: models.AgentRunStatusWaitingForEvent},
+		{status: models.AgentRunStatusWaitingForEvent, wake: &models.WakeCondition{Type: "human_intervention", Reference: "human-request"}, want: models.AgentRunStatusWaitingForEvent},
 		{status: models.AgentRunStatusWaitingForApproval, wake: &models.WakeCondition{Type: "approval", Reference: "approval-1"}, want: models.AgentRunStatusWaitingForApproval},
 		{status: models.AgentRunStatusPaused, want: models.AgentRunStatusPaused},
 	} {

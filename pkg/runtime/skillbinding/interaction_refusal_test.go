@@ -12,7 +12,7 @@ import (
 )
 
 func TestRepeatedRefusedSetupIsNotRetriedInTheSameRun(t *testing.T) {
-	ctx, store, _, dispatcher, scope := skillbindingtest.CredentialRequestDispatchFixture(t)
+	ctx, store, _, dispatcher, scope := skillbindingtest.InteractionDispatchFixture(t)
 	run := skillbindingtest.ClaimedSkillActionRun(t, ctx, store, scope, "agent", "worker")
 	run.Context = map[string]interface{}{"conversationId": "chat", "triggerMessageId": "message"}
 	args := map[string]interface{}{"kind": "configure", "skillId": "skill-live-browser", "skillVersion": "latest", "reason": "connect"}

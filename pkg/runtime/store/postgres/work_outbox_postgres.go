@@ -79,7 +79,6 @@ func workOutboxTriggers() []workOutboxTrigger {
 	add("conversations", "", statusChanged, `('conversation', NULL, false)`)
 	add("channel_messages", "", "", `('conversation', NULL, false)`)
 	add("skill_setup_requests", "", statusChanged, `('conversation', NULL, false)`)
-	add("credential_requests", "", statusChanged, `('conversation', NULL, false)`)
 	add("external_conversation_inbox", "", leaseClaimabilityChanged, `('external', `+leasedDue("leased")+`, false)`)
 	add("external_conversation_deliveries", "", leaseClaimabilityChanged, `('external', `+leasedDue("leased")+`, false)`)
 	add("external_conversation_endpoints", "", statusChanged+` OR OLD.revision IS DISTINCT FROM NEW.revision`, `('external', NULL, false)`)

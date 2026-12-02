@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/axiom-studio/openseal/pkg/capability"
+	"github.com/axiom-studio/openseal/pkg/mcp"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/activity"
 	"github.com/axiom-studio/openseal/pkg/runtime/kerneltest"
@@ -169,9 +170,9 @@ func ensureTestAgent(t *testing.T, engine *Engine, scope capability.ScopeReferen
 	return agentOwner(id)
 }
 
-// teamRequestFixture parks a Team member's run on a credential request saved
-// to the Team.
-func teamRequestFixture(t *testing.T) (context.Context, *sqlite.Store, *Engine, *models.AgentRun, *CredentialRequest, ObjectiveOwner) {
+// teamRequestFixture parks a Team member's run on the connect card of a
+// service connection saved to the Team.
+func teamRequestFixture(t *testing.T) (context.Context, *sqlite.Store, *Engine, *models.AgentRun, *SkillSetupRequest, ObjectiveOwner) {
 	t.Helper()
 	ctx := context.Background()
 	store := kerneltest.NewStore(t)
@@ -200,10 +201,17 @@ func teamRequestFixture(t *testing.T) (context.Context, *sqlite.Store, *Engine, 
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	request := &CredentialRequest{ID: "credential-request:call", Scope: scope, Owner: crew, DeploymentID: crew.ID, AgentID: "member", ConversationID: "team-chat", TriggerMessageID: "message",
-		RunID: run.ID, ActionCallID: "call", CredentialType: "http_basic_auth", Website: "https://www.amazon.in", Reason: "Add the login",
-		Status: CredentialRequestStatusPending, Revision: 1, CreatedAt: now, UpdatedAt: now}
-	if err := store.SaveCredentialRequest(ctx, request, 0); err != nil {
+	connection := &ServiceConnection{Scope: scope, Owner: crew, ID: models.NewServiceConnectionID(), Name: "amazon", Title: "Amazon",
+		Kind: models.ServiceKindOther, SignIn: models.ServiceSignInWebsiteLogin, Website: "https://www.amazon.in",
+		Fields: models.ServiceSignInFixedFields(models.ServiceSignInWebsiteLogin), Status: ServiceConnectionUnverified, Revision: 1, CreatedAt: now, UpdatedAt: now}
+	if err := store.SaveServiceConnection(ctx, connection, 0); err != nil {
+		t.Fatal(err)
+	}
+	request := &SkillSetupRequest{ID: "connect-app:call", Scope: scope, Owner: crew, DeploymentID: crew.ID, AgentID: "member", ConversationID: "team-chat", TriggerMessageID: "message",
+		RunID: run.ID, ActionCallID: "call", Kind: SkillSetupKindConnectApp, SkillID: mcp.SkillID, SkillVersion: mcp.SkillVersion, SkillName: "Amazon",
+		App:    &ConnectAppTarget{Service: &ConnectAppService{ConnectionID: connection.ID, Name: "amazon"}, Name: "Amazon", SignIn: connection.SignIn},
+		Reason: "Add the login", Status: "pending", Revision: 1, CreatedAt: now, UpdatedAt: now}
+	if err := store.SaveSkillSetupRequest(ctx, request, 0); err != nil {
 		t.Fatal(err)
 	}
 	run, err = store.ClaimNextAgentRun(ctx, models.AgentRunClaim{Scope: scope, WorkerID: "worker", Now: now, LeaseDuration: time.Minute, AgingInterval: time.Minute})
@@ -212,7 +220,7 @@ func teamRequestFixture(t *testing.T) (context.Context, *sqlite.Store, *Engine, 
 	}
 	waiting, _, err := activity.NewRunActivityService(store, store).TransitionRun(ctx, scope, run.ID, activity.RunTransitionRequest{
 		ExpectedRevision: run.Revision, LeaseOwner: "worker", Status: models.AgentRunStatusWaitingForEvent, EventType: "run.waiting", Summary: "Waiting",
-		Actor: models.ActivityActor{Type: "worker", ID: "worker"}, WakeCondition: &models.WakeCondition{Type: CredentialRequestWakeType, Reference: request.ID},
+		Actor: models.ActivityActor{Type: "worker", ID: "worker"}, WakeCondition: &models.WakeCondition{Type: ConnectAppWakeType, Reference: request.ID},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -220,12 +228,15 @@ func teamRequestFixture(t *testing.T) (context.Context, *sqlite.Store, *Engine, 
 	return ctx, store, engine, waiting, request, crew
 }
 
+// savedLogin is the host's evidence of the account a person saved.
+var savedLogin = ServiceAccountEvidence{AccountID: "account-1", AccountRevision: 1}
+
 func TestTeamRequestResumesTheExactMemberRun(t *testing.T) {
 	ctx, store, engine, run, request, crew := teamRequestFixture(t)
-	if _, err := engine.ResolveCredentialRequest(ctx, run.Scope, agentOwner("member"), request.ID, 1, InteractionResolver{UserID: "5", CanManage: true}, savedLogin); err == nil {
+	if _, err := engine.ResolveServiceConnectionRequest(ctx, run.Scope, agentOwner("member"), request.ID, 1, InteractionResolver{UserID: "5", CanManage: true}, savedLogin); err == nil {
 		t.Fatal("a Team request was resolved under the member's own umbrella")
 	}
-	result, err := engine.ResolveCredentialRequest(ctx, run.Scope, crew, request.ID, 1, InteractionResolver{UserID: "5", CanManage: true}, savedLogin)
+	result, err := engine.ResolveServiceConnectionRequest(ctx, run.Scope, crew, request.ID, 1, InteractionResolver{UserID: "5", CanManage: true}, savedLogin)
 	if err != nil || !result.Continued {
 		t.Fatalf("resolution = %#v, %v", result, err)
 	}
@@ -245,8 +256,8 @@ func TestTeamRequestDoesNotResumeAfterTheMemberLeft(t *testing.T) {
 	if _, _, err := engine.UpdateTeamDeployment(ctx, team, team.Revision, "user", "operator", "replace member"); err != nil {
 		t.Fatal(err)
 	}
-	result, err := engine.ResolveCredentialRequest(ctx, run.Scope, crew, request.ID, 1, InteractionResolver{UserID: "5", CanManage: true}, savedLogin)
-	if err != nil || result.Continued || result.Request.Status != CredentialRequestStatusResolved {
+	result, err := engine.ResolveServiceConnectionRequest(ctx, run.Scope, crew, request.ID, 1, InteractionResolver{UserID: "5", CanManage: true}, savedLogin)
+	if err != nil || result.Continued || result.Request.Status != "resolved" {
 		t.Fatalf("resolution = %#v, %v", result, err)
 	}
 	if parked, _ := store.GetAgentRun(ctx, run.Scope, run.ID); parked.Status != models.AgentRunStatusWaitingForEvent {

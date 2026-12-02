@@ -550,7 +550,6 @@ type ObjectiveScopeStore interface {
 type KernelStore interface {
 	SkillSetupRequestStore
 	ServiceConnectionStore
-	CredentialRequestStore
 	PortfolioStore
 	RunbookActivationStore
 	ObjectiveScopeStore

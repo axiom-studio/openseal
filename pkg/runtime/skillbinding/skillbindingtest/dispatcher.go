@@ -35,16 +35,16 @@ func ClaimedSkillActionRun(t *testing.T, ctx context.Context, store *sqlite.Stor
 	return claimed
 }
 
-// CredentialRequestDispatchFixture is a dispatcher for an Agent bound to
-// request setup and credentials, with an empty discovery catalog.
-func CredentialRequestDispatchFixture(t *testing.T) (context.Context, *sqlite.Store, *skill.Catalog, *skillbinding.ActionDispatcher, models.Scope) {
+// InteractionDispatchFixture is a dispatcher for an Agent bound to request
+// setup, with an empty discovery catalog.
+func InteractionDispatchFixture(t *testing.T) (context.Context, *sqlite.Store, *skill.Catalog, *skillbinding.ActionDispatcher, models.Scope) {
 	t.Helper()
 	ctx := context.Background()
 	store := kerneltest.NewStore(t)
 	scope := models.Scope{Kind: "tenant", ID: "a"}
 	catalog := SkillActionCatalog(t, ctx, scope, "agent")
 	if err := catalog.Bind(ctx, &skill.Binding{ID: "interaction-actions", Revision: 1, Scope: skill.ScopeReference{Kind: scope.Kind, ID: scope.ID}, DeploymentID: "agent",
-		SkillID: models.SkillManagementSkillID, SkillVersion: skillbinding.SkillManagementSkillVersion, AllowedActions: []string{agentrun.SkillActionRequestSetup, agentrun.SkillActionRequestCredential}, MaximumRisk: skill.RiskLevelRead}); err != nil {
+		SkillID: models.SkillManagementSkillID, SkillVersion: skillbinding.SkillManagementSkillVersion, AllowedActions: []string{agentrun.SkillActionRequestSetup}, MaximumRisk: skill.RiskLevelRead}); err != nil {
 		t.Fatal(err)
 	}
 	// The bundled live browser is never in the installable catalog.
@@ -55,18 +55,7 @@ func CredentialRequestDispatchFixture(t *testing.T) (context.Context, *sqlite.St
 	if err != nil {
 		t.Fatal(err)
 	}
-	types := &skillbinding.CredentialTypesRef{}
-	types.Set(CredentialTypes)
-	dispatcher.UseCredentialTypes(types)
 	return ctx, store, catalog, dispatcher, scope
-}
-
-// CredentialTypes are the requestable credential types a test host offers.
-var CredentialTypes = []skillbinding.RequestableCredentialType{
-	{ID: "generic", Label: "Generic Key-Value", NamedFields: true},
-	{ID: "integration_access", Label: "API access token"},
-	{ID: "http_basic_auth", Label: "Website login", Website: true},
-	{ID: "payment_card", Label: "Payment card"},
 }
 
 // LinearLogo is the logo digest of the Linear app in ConnectAppFixture.
@@ -76,7 +65,7 @@ var LinearLogo = strings.Repeat("ab", 32)
 // connected is set, as the host supplies connected apps per run.
 func ConnectAppFixture(t *testing.T) (context.Context, *sqlite.Store, *skill.Catalog, *skillbinding.ActionDispatcher, models.Scope, *atomic.Bool) {
 	t.Helper()
-	ctx, store, catalog, dispatcher, scope := CredentialRequestDispatchFixture(t)
+	ctx, store, catalog, dispatcher, scope := InteractionDispatchFixture(t)
 	if err := catalog.Register(ctx, mcp.SkillDefinition()); err != nil {
 		t.Fatal(err)
 	}

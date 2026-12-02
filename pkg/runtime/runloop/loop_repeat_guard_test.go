@@ -471,7 +471,7 @@ func TestRepeatControlToolsNotCounted(t *testing.T) {
 		outcomes, _ := sim.step(7, false, call, call)
 		expectRun(t, name+" same step", outcomes[1])
 	}
-	card := governedCall(models.SkillManagementSkillID, agentrun.SkillActionRequestCredential, capability.SideEffectWrite, false, map[string]interface{}{"x": 1})
+	card := governedCall(models.SkillManagementSkillID, agentrun.SkillActionRequestConnection, capability.SideEffectWrite, false, map[string]interface{}{"x": 1})
 	if card.Effect != RepeatEffectControl {
 		t.Fatalf("card effect = %s", card.Effect)
 	}

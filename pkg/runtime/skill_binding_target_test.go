@@ -206,7 +206,10 @@ func TestSkillManagementSkillVersionIs1120(t *testing.T) {
 			t.Fatalf("%s has no targetAgentId", name)
 		}
 	}
-	for _, name := range []string{agentrun.SkillActionRequestCredential, skillbinding.SkillActionListSetupRequests, skillbinding.SkillActionFindApps} {
+	if _, ok := definition.Actions["request_credential"]; ok {
+		t.Fatal("request_credential is still offered")
+	}
+	for _, name := range []string{skillbinding.SkillActionListSetupRequests, skillbinding.SkillActionFindApps} {
 		properties, _ := definition.Actions[name].InputSchema["properties"].(map[string]interface{})
 		if properties[skillbinding.SkillActionTargetAgentArgument] != nil {
 			t.Fatalf("%s accepts targetAgentId", name)

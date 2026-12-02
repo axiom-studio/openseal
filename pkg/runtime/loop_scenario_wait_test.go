@@ -27,22 +27,8 @@ import (
 	"github.com/axiom-studio/openseal/pkg/skill"
 )
 
-// waitCredentialRequestOutput is what request_credential returns for the
-// request it saved: the request's JSON under credentialRequest.
-func waitCredentialRequestOutput(request *models.CredentialRequest) (map[string]interface{}, error) {
-	data, err := json.Marshal(request)
-	if err != nil {
-		return nil, err
-	}
-	var value map[string]interface{}
-	if err := json.Unmarshal(data, &value); err != nil {
-		return nil, err
-	}
-	return map[string]interface{}{"credentialRequest": value}, nil
-}
-
-// waitCardSkills binds the kernel's Skill management Skill (request_credential,
-// request_connection) and a Mail Skill whose send uses each person's own
+// waitCardSkills binds the kernel's Skill management Skill
+// (request_connection) and a Mail Skill whose send uses each person's own
 // Google account to finn, next to the fixture Skill.
 func waitCardSkills(f *looptest.Fixture) {
 	f.T.Helper()
@@ -64,7 +50,7 @@ func waitCardSkills(f *looptest.Fixture) {
 	}
 	bindings := []*skill.Binding{
 		{ID: "skills-binding", Scope: skillScope, DeploymentID: looptest.FixtureAgent, SkillID: models.SkillManagementSkillID, SkillVersion: skillbinding.SkillManagementSkillVersion,
-			AllowedActions: []string{agentrun.SkillActionRequestCredential, agentrun.SkillActionRequestConnection}, MaximumRisk: skill.RiskLevelExternal, Revision: 1},
+			AllowedActions: []string{agentrun.SkillActionRequestConnection}, MaximumRisk: skill.RiskLevelExternal, Revision: 1},
 		{ID: "mail-binding", Scope: skillScope, DeploymentID: looptest.FixtureAgent, SkillID: "mail", SkillVersion: "1.0.0",
 			AllowedActions: []string{"send_mail"}, MaximumRisk: skill.RiskLevelExternal, Revision: 1,
 			Credentials: map[string]skill.CredentialReference{"google": {Kind: "oauth2", ID: skill.PersonCredentialReferenceID}}},
@@ -86,8 +72,8 @@ func waitCardSkills(f *looptest.Fixture) {
 			f.Offered = append(f.Offered, action)
 		}
 	}
-	if len(f.Offered) != 6 {
-		f.T.Fatalf("offered %d actions, want 6", len(f.Offered))
+	if len(f.Offered) != 5 {
+		f.T.Fatalf("offered %d actions, want 5", len(f.Offered))
 	}
 }
 
@@ -174,59 +160,6 @@ func waitCardRules(t *testing.T, tool string, open func(v looptest.StepView) mod
 // with the outcome as the tool result. The Run is answered once, after the
 // card.
 func TestCardToolParksWaitingForEventAndSettleAppendsOutcome(t *testing.T) {
-	t.Run("request_credential", func(t *testing.T) {
-		looptest.EachStore(t, "wait-credential", func(t *testing.T, store models.KernelStore) {
-			f := looptest.NewFixture(t, store)
-			waitCardSkills(f)
-			f.Dispatch.On(agentrun.SkillActionRequestCredential, func(in agentrun.ActionDispatchInput) (map[string]interface{}, error) {
-				conversationID, _ := in.Run.Context[models.ConversationRunConversationIDContextKey].(string)
-				triggerID, _ := in.Run.Context[models.ConversationRunTriggerIDContextKey].(string)
-				now := f.Clock.Now()
-				request := &models.CredentialRequest{ID: "credential-request:" + in.Call.ID, Scope: in.Run.Scope, Owner: in.Run.Owner, DeploymentID: in.Run.Owner.ID,
-					AgentID: in.Run.AssignedAgentID, ConversationID: conversationID, TriggerMessageID: triggerID, RunID: in.Run.ID, ActionCallID: in.Call.ID,
-					CredentialType: "payment_card", Reason: "Add your card so I can pay", Status: models.CredentialRequestStatusPending, Revision: 1, CreatedAt: now, UpdatedAt: now}
-				if err := f.Raw.(models.CredentialRequestStore).SaveCredentialRequest(f.Ctx, request, 0); err != nil {
-					return nil, err
-				}
-				return waitCredentialRequestOutput(request)
-			})
-			f.Model.Add(waitCardRules(t, agentrun.SkillActionRequestCredential, func(v looptest.StepView) models.ModelStepResult {
-				return looptest.Act("I need your card.", looptest.Call(waitTool(t, v, agentrun.SkillActionRequestCredential), map[string]any{"type": "payment_card", "reason": "Add your card so I can pay"}))
-			})...)
-			conversation, run := f.StartChat("Pay the invoice")
-			steerToRest(f, run.ID, 4)
-			entry := waitParked(f, run.ID, waitTool(t, looptest.StepView{Req: convFirstStep(f, run.ID)}, agentrun.SkillActionRequestCredential), skillbinding.CredentialRequestWakeType)
-			requestID := f.MustRun(run.ID).WakeCondition.Reference
-			if entry.Tool.Wait == nil || entry.Tool.Wait.EventWaitID != requestID {
-				t.Fatalf("entry wait = %#v, want event %s", entry.Tool.Wait, requestID)
-			}
-			if len(steerAgentMessages(f, conversation.ID)) != 0 {
-				t.Fatal("the parked Run posted an answer")
-			}
-
-			// The user saves the card.
-			credentials := f.Raw.(models.CredentialRequestStore)
-			request, err := credentials.GetCredentialRequest(f.Ctx, f.Scope, requestID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			request.Credential = &models.CredentialRequestCredential{ID: "41", Name: "Visa card"}
-			request.Status, request.ResolvedBy, request.Revision, request.UpdatedAt = models.CredentialRequestStatusResolved, looptest.FixtureUser, request.Revision+1, f.Clock.Now()
-			if err := credentials.SaveCredentialRequest(f.Ctx, request, request.Revision-1); err != nil {
-				t.Fatal(err)
-			}
-			waitSettleCard(f, run.ID, skillbinding.CredentialRequestWakeType, requestID, entry.ActionCallID, skillbinding.CredentialRequestResolutionInstruction(request))
-			done := convDrive(f, run.ID)
-			_, result := waitCompleted(f, done.ID, entry.Tool.Name, 0)
-			if !strings.Contains(result, "(credential id 41)") {
-				t.Fatalf("credential outcome = %q", result)
-			}
-			if answer := convAgentAnswer(f, conversation.ID); !strings.HasPrefix(answer.Content, "Done after the card: ") || len(steerAgentMessages(f, conversation.ID)) != 1 {
-				t.Fatalf("answers = %s", looptest.DescribeMessages(steerAgentMessages(f, conversation.ID)))
-			}
-		})
-	})
-
 	t.Run("connect_app", func(t *testing.T) {
 		looptest.EachStore(t, "wait-connect-app", func(t *testing.T, store models.KernelStore) {
 			f := looptest.NewFixture(t, store)
