@@ -106,7 +106,10 @@ func (e *Engine) DisableOwnerSkillBinding(ctx context.Context, owner ObjectiveOw
 	if request.DeploymentID != owner.ID {
 		return nil, errors.New("Skill binding must belong to its Agent or Team")
 	}
-	if err := e.checkUmbrella(ctx, request.Scope, owner); err != nil {
+	// Like a delete, disabling only narrows what the umbrella may do, so it is
+	// allowed on a retired Agent or archived Team: revoking their capabilities
+	// must not fail.
+	if err := e.checkUmbrellaOwner(ctx, request.Scope, owner); err != nil {
 		return nil, err
 	}
 	binding, err := e.skills.DisableBinding(ctx, request)
