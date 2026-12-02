@@ -60,7 +60,7 @@ func IsTargetedSkillBindingAction(bound *skill.BoundAction, arguments map[string
 // skillActionTargetable reports the actions that accept targetAgentId.
 func skillActionTargetable(action string) bool {
 	switch action {
-	case SkillActionDiscoverBinding, SkillActionUpsertBinding, SkillActionDisableBinding, agentrun.SkillActionRequestSetup, agentrun.SkillActionRequestConnection:
+	case SkillActionDiscoverBinding, SkillActionUpsertBinding, SkillActionDisableBinding, agentrun.SkillActionRequestSetup, agentrun.SkillActionRequestConnection, agentrun.SkillActionUpdateConnection:
 		return true
 	}
 	return false

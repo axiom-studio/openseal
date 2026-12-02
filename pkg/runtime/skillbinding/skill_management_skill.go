@@ -65,6 +65,7 @@ func SkillManagementSkill() *skill.Definition {
 			SkillActionListSetupRequests:          skillListSetupRequestsAction(),
 			SkillActionFindApps:                   findAppsAction(),
 			agentrun.SkillActionRequestConnection: requestConnectionAction(),
+			agentrun.SkillActionUpdateConnection:  updateConnectionAction(),
 			SkillActionUpsertBinding: skillManagementAction(
 				SkillActionUpsertBinding,
 				"Propose enabling or updating configuration on an exact registered Skill for this chat's Agent or Team. An existing binding retains its exact Skill ID, source and version and its saved account; use the canonical Skill reference upgrade flow before changing executable versions. This action never adds, changes or removes an account: when a Skill needs one, or a person must authorize it, call request_setup instead. With targetAgentId, the change applies to that Agent.",

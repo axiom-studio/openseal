@@ -31,8 +31,8 @@ func TestBundledSkillVersionsForAgentBuilder(t *testing.T) {
 				models.AgentActionListAgents, models.AgentActionCreateAgent, models.AgentActionUpdateAgent, models.AgentActionTryAgent}},
 		{collaboration.TeamManagementSkill(), TeamManagementSkillVersion, "2.3.0",
 			[]string{TeamActionUpdateMember, TeamActionUpdateProfile, TeamActionCreateTeam}},
-		{skillbinding.SkillManagementSkill(), SkillManagementSkillVersion, "1.10.0",
-			[]string{SkillActionDiscover, SkillActionUpsertBinding, SkillActionDisableBinding, SkillActionRequestSetup, SkillActionRequestConnection}},
+		{skillbinding.SkillManagementSkill(), SkillManagementSkillVersion, "1.11.0",
+			[]string{SkillActionDiscover, SkillActionUpsertBinding, SkillActionDisableBinding, SkillActionRequestSetup, SkillActionRequestConnection, SkillActionUpdateConnection}},
 	} {
 		if tc.definition.Version != tc.version || tc.alias != tc.version {
 			t.Fatalf("%s version = %s (alias %s), want %s", tc.definition.ID, tc.definition.Version, tc.alias, tc.version)
@@ -45,7 +45,7 @@ func TestBundledSkillVersionsForAgentBuilder(t *testing.T) {
 	}
 
 	skills := skillbinding.SkillManagementSkill()
-	for _, name := range []string{SkillActionDiscover, SkillActionUpsertBinding, SkillActionDisableBinding, SkillActionRequestSetup, SkillActionRequestConnection} {
+	for _, name := range []string{SkillActionDiscover, SkillActionUpsertBinding, SkillActionDisableBinding, SkillActionRequestSetup, SkillActionRequestConnection, SkillActionUpdateConnection} {
 		properties, _ := skills.Actions[name].InputSchema["properties"].(map[string]interface{})
 		if _, ok := properties[skillbinding.SkillActionTargetAgentArgument]; !ok {
 			t.Fatalf("%s@%s %s has no %s", skills.ID, skills.Version, name, skillbinding.SkillActionTargetAgentArgument)

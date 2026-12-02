@@ -11,3 +11,14 @@ const SkillActionRequestConnection = "request_connection"
 const SkillActionRequestCredential = "request_credential"
 
 const SkillActionRequestSetup = "request_setup"
+
+// SkillActionUpdateConnection changes the definition of one of the
+// umbrella's service connections. When the fields a person enters change it
+// shows a connect card, like request_connection, and pauses the Run.
+const SkillActionUpdateConnection = "update_connection"
+
+// OpensConnectCard reports the actions whose result may be a pending
+// connect card that pauses the Run.
+func OpensConnectCard(action string) bool {
+	return action == SkillActionRequestConnection || action == SkillActionUpdateConnection
+}

@@ -266,9 +266,9 @@ func (e *interactionRequestRefusal) Error() string { return e.message }
 func refuseInteraction(message string) error { return &interactionRequestRefusal{message: message} }
 
 // IsInteractionRequestAction reports whether name asks the user for setup, a
-// credential or a connection.
+// credential or a connection (update_connection may show a connect card).
 func IsInteractionRequestAction(name string) bool {
-	return name == agentrun.SkillActionRequestSetup || name == agentrun.SkillActionRequestCredential || name == agentrun.SkillActionRequestConnection
+	return name == agentrun.SkillActionRequestSetup || name == agentrun.SkillActionRequestCredential || agentrun.OpensConnectCard(name)
 }
 
 // interactionRequestRefusalResult turns any failure to create an in-chat

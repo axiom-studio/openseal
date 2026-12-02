@@ -426,7 +426,7 @@ func (p *governedParker) settledText(ctx context.Context, run *models.AgentRun, 
 				return ""
 			}
 			return skillbinding.CredentialRequestResolutionInstruction(request)
-		case agentrun.SkillActionRequestConnection:
+		case agentrun.SkillActionRequestConnection, agentrun.SkillActionUpdateConnection:
 			id := agentrun.InteractionRequestID(call, "setupRequest")
 			if id == "" || p.setups == nil {
 				return ""
