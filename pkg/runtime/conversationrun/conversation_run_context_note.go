@@ -109,6 +109,10 @@ func (r *TurnRunner) conversationContextSections(ctx context.Context, in runtime
 			style = "Preferred picture style: " + value + ". generate_image applies it automatically; pass style only to override it for one image when asked."
 		}
 	}
+	connections, err := r.runContextConnections(ctx, in.Conversation)
+	if err != nil {
+		return nil, err
+	}
 	machine := ""
 	if r.config.WorkMachine != nil {
 		machine = strings.TrimSpace(r.config.WorkMachine(ctx, in.Run))
@@ -120,10 +124,25 @@ func (r *TurnRunner) conversationContextSections(ctx context.Context, in runtime
 	sections = append(sections,
 		runtimeconversation.ContextSection{Name: runtimeconversation.ContextSectionPlaces, Text: places, None: "Places already found in this chat: none."},
 		runtimeconversation.ContextSection{Name: runtimeconversation.ContextSectionImageStyle, Text: style, None: "Preferred picture style: none."},
+		runtimeconversation.ContextSection{Name: runtimeconversation.ContextSectionConnections, Text: connections, None: "Your service connections: none."},
 		runtimeconversation.ContextSection{Name: runtimeconversation.ContextSectionWorkMachine, Text: machine, None: "Files and commands: the chat's secure VM."},
 		runtimeconversation.ContextSection{Name: runtimeconversation.ContextSectionThreadBackdrop, Always: true, Text: runtimeconversation.RunContextBackdrop(in, backdrop)},
 	)
 	return sections, nil
+}
+
+// runContextConnections lists the service connections of the chat's
+// umbrella, the ones its commands can mount.
+func (r *TurnRunner) runContextConnections(ctx context.Context, conversation *models.Conversation) (string, error) {
+	connections, ok := r.portfolio.(models.ServiceConnectionStore)
+	if !ok || r.portfolio == nil {
+		return "", nil
+	}
+	list, err := connections.ListServiceConnections(ctx, conversation.Scope, conversation.Owner)
+	if err != nil {
+		return "", err
+	}
+	return runtimeconversation.RunContextConnections(list), nil
 }
 
 // runContextPerson is the person section: what the host knows about the
