@@ -13,9 +13,21 @@ func GetServiceConnection(ctx context.Context, db *sql.DB, table string, scope m
 	if scope.Validate() != nil || owner.Validate() != nil {
 		return nil, models.ErrInvalidServiceConnection
 	}
+	return scanServiceConnection(db.QueryRowContext(ctx, `SELECT payload FROM `+table+` WHERE scope_kind=$1 AND scope_id=$2 AND owner_type=$3 AND owner_id=$4 AND id=$5`,
+		scope.Kind, scope.ID, string(owner.Type), owner.ID, id))
+}
+
+// FindServiceConnection reads a connection by its ID alone.
+func FindServiceConnection(ctx context.Context, db *sql.DB, table string, scope models.Scope, id string) (*models.ServiceConnection, error) {
+	if scope.Validate() != nil {
+		return nil, models.ErrInvalidServiceConnection
+	}
+	return scanServiceConnection(db.QueryRowContext(ctx, `SELECT payload FROM `+table+` WHERE scope_kind=$1 AND scope_id=$2 AND id=$3`, scope.Kind, scope.ID, id))
+}
+
+func scanServiceConnection(row *sql.Row) (*models.ServiceConnection, error) {
 	var payload []byte
-	err := db.QueryRowContext(ctx, `SELECT payload FROM `+table+` WHERE scope_kind=$1 AND scope_id=$2 AND owner_type=$3 AND owner_id=$4 AND id=$5`,
-		scope.Kind, scope.ID, string(owner.Type), owner.ID, id).Scan(&payload)
+	err := row.Scan(&payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, models.ErrServiceConnectionNotFound
 	}

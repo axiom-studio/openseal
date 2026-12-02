@@ -39,6 +39,13 @@ func RunServiceConnectionContract(t *testing.T, store models.ServiceConnectionSt
 	if _, err := store.GetServiceConnection(ctx, scope, team, orders.ID); !errors.Is(err, models.ErrServiceConnectionNotFound) {
 		t.Fatalf("another owner's connection: %v", err)
 	}
+	found, err := store.FindServiceConnection(ctx, scope, orders.ID)
+	if err != nil || found.Owner != agent || found.Name != "orders" {
+		t.Fatalf("find = %+v, %v", found, err)
+	}
+	if _, err := store.FindServiceConnection(ctx, models.Scope{Kind: "tenant", ID: "2"}, orders.ID); !errors.Is(err, models.ErrServiceConnectionNotFound) {
+		t.Fatalf("find in another scope: %v", err)
+	}
 	stored, err := store.GetServiceConnection(ctx, scope, agent, orders.ID)
 	if err != nil || stored.ID != orders.ID || stored.Fields[0].Name != "api_key" {
 		t.Fatalf("get = %+v, %v", stored, err)

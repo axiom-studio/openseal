@@ -44,6 +44,13 @@ func (e *Engine) GetServiceConnection(ctx context.Context, scope models.Scope, o
 	return e.store.GetServiceConnection(ctx, scope, owner, id)
 }
 
+// FindServiceConnection returns the service connection with the ID in scope,
+// whoever owns it: a host reads an app account's connection by the ID its
+// App names.
+func (e *Engine) FindServiceConnection(ctx context.Context, scope models.Scope, id string) (*models.ServiceConnection, error) {
+	return e.store.FindServiceConnection(ctx, scope, id)
+}
+
 // ServiceAccountEvidence is the account a person saved from a service card.
 // The host checked that it is the resolver's own app account of app
 // ServiceConnectionAppKey(id), linked to the request's owner; the kernel
