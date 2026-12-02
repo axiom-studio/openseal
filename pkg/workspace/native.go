@@ -18,6 +18,11 @@ const (
 	OperationCopyFromChat  = OperationPrefix + "copy_from_chat"
 )
 
+// ConnectionsArgument of a chat's run_command names the service connections
+// the command mounts. The kernel moves it out of the arguments into the
+// host request's connections.
+const ConnectionsArgument = "connections"
+
 // ChatArgument names another chat of the same Agent in a read operation; the
 // read then looks at that chat's files instead of this chat's.
 const ChatArgument = "chat"

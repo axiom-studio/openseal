@@ -13,14 +13,14 @@ import (
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
-func TestHostToolSpecsChatWorkspaceOffersTenToolsWithoutBatchRead(t *testing.T) {
+func TestHostToolSpecsChatWorkspaceOffersItsToolsWithoutBatchRead(t *testing.T) {
 	authority := workspace.ChatAuthority("conv_1")
 	specs := modelstep.HostToolSpecs(authority)
 	want := []string{
 		workspace.OperationListDirectory, workspace.OperationReadFile, workspace.OperationSearchFiles,
 		workspace.OperationWriteFile, workspace.OperationEditFile, workspace.OperationDeleteFile,
 		workspace.OperationMoveFile, workspace.OperationRunCommand, workspace.OperationListChats,
-		workspace.OperationCopyFromChat,
+		workspace.OperationCopyFromChat, models.HostToolOperationVerifyConnection,
 	}
 	if len(specs) != len(want) {
 		t.Fatalf("got %d specs, want %d", len(specs), len(want))
@@ -40,7 +40,11 @@ func TestHostToolSpecsChatWorkspaceOffersTenToolsWithoutBatchRead(t *testing.T) 
 		if spec.ToolName != strings.ReplaceAll(spec.Operation, ".", "_") || strings.Contains(spec.ToolName, ".") {
 			t.Fatalf("tool name %q for %s", spec.ToolName, spec.Operation)
 		}
-		operation := byName[spec.Operation]
+		operation, offered := byName[spec.Operation]
+		if !offered {
+			// verify_connection is the kernel's, not a workspace operation.
+			continue
+		}
 		if spec.Description != operation.Description || spec.Description == "" {
 			t.Fatalf("description of %s is not the catalog's", spec.Operation)
 		}
@@ -134,7 +138,7 @@ func TestNoChatWorkspacesResolverOffersNoHostTools(t *testing.T) {
 	if err != nil || authority == nil || authority.ConversationID != "conv_root" {
 		t.Fatalf("chat gave authority %+v, err %v", authority, err)
 	}
-	if len(modelstep.HostToolSpecs(authority)) != 10 {
+	if len(modelstep.HostToolSpecs(authority)) != 11 {
 		t.Fatal("chat Workspace does not offer the host tools")
 	}
 }

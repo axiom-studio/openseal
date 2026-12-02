@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -77,17 +78,21 @@ func (o HostToolOutcome) KernelPatch() (*models.ToolEntryKernelPatch, error) {
 
 // HostToolDispatcher runs host tool calls of the loop's steps on the step host.
 type HostToolDispatcher struct {
-	host    models.HostToolExecutor
-	actions *action.Coordinator // OpenNestedActionTurn
-	sleep   func(context.Context, time.Duration) error
-	logger  *zap.SugaredLogger
+	host        models.HostToolExecutor
+	actions     *action.Coordinator // OpenNestedActionTurn
+	connections models.ServiceConnectionStore
+	sleep       func(context.Context, time.Duration) error
+	logger      *zap.SugaredLogger
 }
 
-func NewHostToolDispatcher(host models.HostToolExecutor, actions *action.Coordinator, logger *zap.SugaredLogger) *HostToolDispatcher {
+// NewHostToolDispatcher runs host tools on host. connections are the service
+// connections run_command and verify_connection mount; nil means this host
+// has none, and a call naming one is refused.
+func NewHostToolDispatcher(host models.HostToolExecutor, actions *action.Coordinator, connections models.ServiceConnectionStore, logger *zap.SugaredLogger) *HostToolDispatcher {
 	if logger == nil {
 		logger = zap.NewNop().Sugar()
 	}
-	return &HostToolDispatcher{host: host, actions: actions, sleep: sleepContext, logger: logger}
+	return &HostToolDispatcher{host: host, actions: actions, connections: connections, sleep: sleepContext, logger: logger}
 }
 
 func sleepContext(ctx context.Context, wait time.Duration) error {
@@ -105,7 +110,18 @@ func sleepContext(ctx context.Context, wait time.Duration) error {
 // state; a host tool never fails the Run. ctx cancellation (lease lost, Run
 // canceled) returns ok=false: the loop leaves the entry running for resume.
 func (d *HostToolDispatcher) Run(ctx context.Context, call HostToolCall) (outcome HostToolOutcome, ok bool) {
-	request := d.request(call)
+	connections, refusal, err := d.connectionsOf(ctx, call)
+	if ctx.Err() != nil {
+		return HostToolOutcome{}, false
+	}
+	if err != nil {
+		d.logger.Warnw("host tool connections could not be read", "toolEntryId", call.ToolEntryID, "error", err)
+		refusal = hostToolCouldNotRunMessage
+	}
+	if refusal != "" {
+		return HostToolOutcome{Arguments: call.Arguments, State: models.ToolEntryError, Result: HostToolErrorResult(models.ToolResultFailed, refusal)}, true
+	}
+	request := d.request(call, connections)
 	command := request.Operation == workspace.OperationRunCommand
 	outcome = HostToolOutcome{Arguments: request.Arguments}
 	if command {
@@ -132,6 +148,11 @@ func (d *HostToolDispatcher) Run(ctx context.Context, call HostToolCall) (outcom
 			break
 		}
 		usable = hostToolResultObject(result.Content)
+		if connections.verify != nil {
+			if recordErr := d.recordVerifyOutcome(ctx, call.Run, connections.verify, result, usable); recordErr != nil {
+				d.logger.Warnw("verify_connection outcome was not recorded", "runId", request.RunID, "toolEntryId", request.ToolEntryID, "error", recordErr)
+			}
+		}
 		status, state := models.ToolResultSucceeded, models.ToolEntryCompleted
 		if result.IsError {
 			status, state = models.ToolResultFailed, models.ToolEntryError
@@ -186,8 +207,9 @@ func (d *HostToolDispatcher) execute(ctx context.Context, request models.HostToo
 	}
 }
 
-// request builds the host request of call (section 07 §6.2).
-func (d *HostToolDispatcher) request(call HostToolCall) models.HostToolRequest {
+// request builds the host request of call (section 07 §6.2) with the
+// service connections it mounts.
+func (d *HostToolDispatcher) request(call HostToolCall, connections hostToolConnections) models.HostToolRequest {
 	request := models.HostToolRequest{
 		APIVersion:   models.HostToolAPIVersion,
 		InvocationID: call.ToolEntryID,
@@ -202,7 +224,9 @@ func (d *HostToolDispatcher) request(call HostToolCall) models.HostToolRequest {
 		request.Scope = call.Run.Scope
 		request.RunID = call.Run.ID
 		request.AgentID = call.Run.AssignedAgentID
+		request.ActingUser = call.Run.ActingUser
 	}
+	request.Connections = connections.mounted
 	if call.Step != nil {
 		request.StepID = call.Step.ID
 	}
@@ -210,8 +234,16 @@ func (d *HostToolDispatcher) request(call HostToolCall) models.HostToolRequest {
 		request.DefinitionID = call.Binding.DefinitionID
 		request.DefinitionVersion = call.Binding.DefinitionVersion
 	}
+	if connections.verify != nil {
+		request.Arguments = map[string]interface{}{"command": connections.verify.Verify}
+	}
 	if call.Spec.Operation == workspace.OperationRunCommand {
-		request.Arguments, _ = workspace.PinRunCommand(call.CommandPins, call.Arguments)
+		arguments := call.Arguments
+		if _, named := arguments[workspace.ConnectionsArgument]; named {
+			arguments = maps.Clone(arguments)
+			delete(arguments, workspace.ConnectionsArgument)
+		}
+		request.Arguments, _ = workspace.PinRunCommand(call.CommandPins, arguments)
 		request.CommandRef = models.HostToolCommandRef(call.ToolEntryID)
 		if call.Binding != nil {
 			request.VMTools = hostVMTools(call.Binding.ModelActions)
