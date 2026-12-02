@@ -419,7 +419,23 @@ func resolveSkillBindingDisable(ctx context.Context, catalog *skill.Catalog, sco
 
 // ValidateSkillBindingArguments checks a proposed upsert against the exact
 // definition. credentials are the saved binding's; a model cannot supply any.
+// Every credential the enabled prompt, actions and adapters require must be
+// saved.
 func ValidateSkillBindingArguments(definition *skill.Definition, args UpsertArguments, credentials map[string]skill.CredentialReference) error {
+	return validateSkillBindingArguments(definition, args, credentials, nil)
+}
+
+// ValidateSkillBindingAwaitingKeys is ValidateSkillBindingArguments for a
+// binding installed before its person saves their own keys: the prompt and
+// action credential slots in awaiting may have no reference yet. A shared agent's
+// copy is installed this way when the adopter adds it without a key; the
+// catalog stores such a binding and refuses the action until the key is
+// saved (skill.MissingActionCredential).
+func ValidateSkillBindingAwaitingKeys(definition *skill.Definition, args UpsertArguments, credentials map[string]skill.CredentialReference, awaiting map[string]bool) error {
+	return validateSkillBindingArguments(definition, args, credentials, awaiting)
+}
+
+func validateSkillBindingArguments(definition *skill.Definition, args UpsertArguments, credentials map[string]skill.CredentialReference, awaiting map[string]bool) error {
 	// The canonical Catalog performs the same recursive validation at write
 	// time. Rejecting here prevents secret-shaped config from reaching approval
 	// previews or durable Action arguments.
@@ -435,7 +451,7 @@ func ValidateSkillBindingArguments(definition *skill.Definition, args UpsertArgu
 	if args.EnablePrompt {
 		for _, requirement := range definition.Prompt.Credentials {
 			reference, exists := credentials[requirement.Name]
-			if requirement.Optional && !exists {
+			if (requirement.Optional || awaiting[requirement.Name]) && !exists {
 				continue
 			}
 			if !exists || strings.TrimSpace(reference.Kind) != requirement.Kind || strings.TrimSpace(reference.ID) == "" {
@@ -456,7 +472,7 @@ func ValidateSkillBindingArguments(definition *skill.Definition, args UpsertArgu
 		}
 		for _, requirement := range action.Credentials {
 			reference, exists := credentials[requirement.Name]
-			if requirement.Optional && !exists {
+			if (requirement.Optional || awaiting[requirement.Name]) && !exists {
 				continue
 			}
 			if !exists || strings.TrimSpace(reference.Kind) != requirement.Kind || strings.TrimSpace(reference.ID) == "" {

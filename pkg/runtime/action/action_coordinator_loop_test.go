@@ -16,6 +16,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/kerneltest"
 	"github.com/axiom-studio/openseal/pkg/runtime/portfolio"
 	"github.com/axiom-studio/openseal/pkg/runtime/storetest"
+	"github.com/axiom-studio/openseal/pkg/skill"
 )
 
 const loopProposeWorker = "loop-worker"
@@ -31,6 +32,7 @@ type loopProposeFixture struct {
 	now         time.Time
 	run         *models.AgentRun
 	coordinator *action.Coordinator
+	catalog     *skill.Catalog
 	clock       func() time.Time // the coordinator's clock
 	decision    action.PolicyDecision
 	evaluations int
@@ -41,6 +43,7 @@ func newLoopProposeFixture(t *testing.T, store models.KernelStore, mutate func(*
 	catalog, scope := actiontest.GovernedCatalog(t)
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	f := &loopProposeFixture{t: t, ctx: context.Background(), store: store, scope: scope, now: now, decision: action.PolicyDecision{Disposition: action.DispositionAllow}}
+	f.catalog = catalog
 	f.run = claimLoopProposeRun(t, store, scope, now, loopProposeWorker, mutate)
 	f.clock = func() time.Time { return now.Add(time.Second) }
 	f.coordinator = action.NewCoordinator(store, store, catalog, action.PolicyEvaluatorFunc(func(context.Context, action.PolicyInput) (action.PolicyDecision, error) {
@@ -284,6 +287,24 @@ func TestLoopProposeValidationErrorsAreRejections(t *testing.T) {
 		t.Fatalf("rejected proposals reached policy or the store: calls=%#v evaluations=%d", calls, f.evaluations)
 	}
 	actiontest.AssertRunUntouched(t, f.store, f.run)
+}
+
+func TestLoopProposeRefusesActionAwaitingItsCredential(t *testing.T) {
+	f := newLoopProposeFixture(t, kerneltest.NewStore(t), nil)
+	if err := f.catalog.Bind(f.ctx, &skill.Binding{
+		ID: "release-binding", Scope: skill.ScopeReference{Kind: f.scope.Kind, ID: f.scope.ID}, DeploymentID: "release-agent",
+		SkillID: "release", SkillVersion: "1.0.0", AllowedActions: []string{"deploy"}, MaximumRisk: skill.RiskLevelProduction, Revision: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.coordinator.Propose(f.ctx, f.request("awaiting"))
+	f.requireRejection(err, action.ProposalRejectionCapabilityUnavailable)
+	if !strings.Contains(err.Error(), "api-token credential (token)") || !strings.Contains(err.Error(), "request_setup") {
+		t.Fatalf("rejection = %v", err)
+	}
+	if calls := f.calls(); len(calls) != 0 || f.evaluations != 0 {
+		t.Fatalf("a proposal awaiting its credential reached policy or the store: calls=%#v evaluations=%d", calls, f.evaluations)
+	}
 }
 
 func TestLoopProposeCrossRunExternalReceiptSuppressesWithoutRunChange(t *testing.T) {

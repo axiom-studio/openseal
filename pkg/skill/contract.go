@@ -1702,13 +1702,18 @@ func validateBindingAgainstDefinition(binding *Binding, definition *Definition) 
 		if action.Risk.Rank() > binding.MaximumRisk.Rank() {
 			return fmt.Errorf("binding action %s exceeds maximum risk", name)
 		}
+		// An action's credential may be not set up yet: a shared agent's copy
+		// is installed before its person saves their own key. A binding never
+		// holds a placeholder for it; the slot stays empty and the action is
+		// refused until the key is saved (MissingActionCredential). A saved
+		// reference must be of the required kind.
 		for _, requirement := range action.Credentials {
 			ref, ok := binding.Credentials[requirement.Name]
-			if requirement.Optional && !ok {
+			if !ok {
 				continue
 			}
-			if !ok || ref.ID == "" || ref.Kind != requirement.Kind {
-				return fmt.Errorf("binding action %s is missing credential %s of kind %s", name, requirement.Name, requirement.Kind)
+			if ref.ID == "" || ref.Kind != requirement.Kind {
+				return fmt.Errorf("binding action %s credential %s must use an opaque reference of kind %s", name, requirement.Name, requirement.Kind)
 			}
 		}
 		for field := range binding.ArgumentRestrictions[name] {

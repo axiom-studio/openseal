@@ -193,8 +193,28 @@ func TestCatalogValidatesSchemaRestrictionsRiskAndCredentials(t *testing.T) {
 		ID: "missing", Scope: scope, DeploymentID: "agent", SkillID: definition.ID,
 		SkillVersion: definition.Version, AllowedActions: []string{"deploy"}, MaximumRisk: RiskLevelProduction, Revision: 1,
 	}
-	if err := catalog.Bind(context.Background(), missingCredential); err == nil {
-		t.Fatal("binding without a required credential unexpectedly succeeded")
+	// A key not saved yet leaves the slot empty: the binding is stored and
+	// its action reports the missing credential.
+	if err := catalog.Bind(context.Background(), missingCredential); err != nil {
+		t.Fatalf("binding awaiting its credential: %v", err)
+	}
+	awaiting, err := catalog.Resolve(context.Background(), scope, "agent", definition.ID, definition.Version, "deploy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requirement, missing := MissingActionCredential(awaiting); !missing || requirement.Name != "git" {
+		t.Fatalf("MissingActionCredential = %#v, %v", requirement, missing)
+	}
+	wrongKind := cloneBinding(missingCredential)
+	wrongKind.ID = "wrong-kind"
+	wrongKind.Credentials = map[string]CredentialReference{"git": {Kind: "api_key", ID: "credential"}}
+	if err := catalog.Bind(context.Background(), wrongKind); err == nil {
+		t.Fatal("binding with a credential of the wrong kind unexpectedly succeeded")
+	}
+	disabled := cloneBinding(missingCredential)
+	disabled.Disabled, disabled.Revision = true, 2
+	if err := catalog.Bind(context.Background(), disabled); err != nil {
+		t.Fatal(err)
 	}
 	tooRisky := cloneBinding(missingCredential)
 	tooRisky.ID = "risky"

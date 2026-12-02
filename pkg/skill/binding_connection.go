@@ -90,3 +90,18 @@ func requirementsUseSlot(requirements []CredentialRequirement, slot string) bool
 	}
 	return false
 }
+
+// MissingActionCredential returns the first required credential of bound's
+// action that its binding has no reference for. Such an action can't run
+// until a person saves the credential on the binding.
+func MissingActionCredential(bound *BoundAction) (CredentialRequirement, bool) {
+	if bound == nil || bound.Binding == nil {
+		return CredentialRequirement{}, false
+	}
+	for _, requirement := range bound.Action.Credentials {
+		if _, ok := bound.Binding.Credentials[requirement.Name]; !ok && !requirement.Optional {
+			return requirement, true
+		}
+	}
+	return CredentialRequirement{}, false
+}
