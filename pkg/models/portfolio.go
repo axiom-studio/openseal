@@ -549,6 +549,7 @@ type ObjectiveScopeStore interface {
 // OpenSeal ships a SQLite implementation.
 type KernelStore interface {
 	SkillSetupRequestStore
+	ServiceConnectionStore
 	CredentialRequestStore
 	PortfolioStore
 	RunbookActivationStore
