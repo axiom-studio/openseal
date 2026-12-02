@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-const currentPostgresSchemaVersion int64 = 89
+const currentPostgresSchemaVersion int64 = 90
 
 // PostgresSchemaVersion returns the highest applied OpenSeal migration.
 func (s *Store) PostgresSchemaVersion(ctx context.Context) (int64, error) {
@@ -38,6 +38,7 @@ func (s *Store) RollbackPostgresMigrations(ctx context.Context, target int64) er
 	if _, err := s.acquireMigrationLock(ctx, tx); err != nil {
 		return err
 	}
+	// Rolling back 90 drops the service connections.
 	// Rolling back 89 gives credential requests their kind again and deletes
 	// the requests for other credential types.
 	// Rolling back 88 does not restore Team completion review.
@@ -51,6 +52,7 @@ func (s *Store) RollbackPostgresMigrations(ctx context.Context, target int64) er
 	// rolling back 76 drops the cutover drafts and does not restore the
 	// retired workforce change sets.
 	down := map[int64][]string{
+		90: {"service_connections"},
 		80: routineEventsTables,
 		76: {"agent_builder_cutover_drafts"},
 		75: {"agent_session_entries", "agent_sessions"},
