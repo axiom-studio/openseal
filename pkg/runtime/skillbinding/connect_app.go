@@ -133,21 +133,22 @@ const connectAppGuidance = "Use this when the user wants to connect or use a ser
 
 func findAppsAction() skill.Action {
 	return skill.Action{Name: SkillActionFindApps,
-		Description: "Search what can be connected for every Agent: catalog apps and Skills. " + connectAppGuidance + " Query with the service name, for example Linear. Every result has a type and the one action that sets it up (setup). Apps (type app, setup request_connection) are connected, never installed: an account the user signs in to or adds a key for. They list app (the exact value to pass to request_connection), name, whether the vendor or HelloSeal maintains it (official), how it signs in, and whether it is already connected for the person asking (then its tools are listed); call request_connection with app copied as is. Skills (type skill, setup request_setup) are installed and configured for this Agent: call request_setup with its skillId, skillVersion and sourceIdentity, and its setupKind as kind. Never pass an app to request_setup or a Skill to request_connection. Prefer an app that covers the service; when no app does, use a matching Skill.",
+		Description: "Search what can be connected for every Agent: catalog apps and Skills. " + connectAppGuidance + " Query with the service name, for example Linear. Every result has a type and the one action that sets it up (setup). Apps (type app, setup request_connection) are connected, never installed: an account the user signs in to or adds a key for. They list app (the exact value to pass to request_connection), name, whether the vendor or HelloSeal maintains it (official), how it signs in, and whether it is already connected for the person asking (then its tools are listed); call request_connection with app copied as is. Skills (type skill, setup request_setup) are installed and configured for this Agent: call request_setup with its skillId, skillVersion and sourceIdentity, and its setupKind as kind. Never pass an app to request_setup or a Skill to request_connection. Prefer an app that covers the service, then a matching Skill; when neither does, call request_connection with a service.",
 		Risk:        skill.RiskLevelRead, SideEffect: skill.SideEffectNone, Idempotency: skill.IdempotencySupported, Retry: skill.ActionRetryPolicy{MaxAttempts: 2},
 		InputSchema: map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{
 			"query": map[string]interface{}{"type": "string", "minLength": 1, "maxLength": maximumAppQueryBytes},
 			"limit": map[string]interface{}{"type": "integer", "minimum": 1, "maximum": maximumFindAppsLimit},
 		}, "required": []interface{}{"query"}},
 		OutputSchema: map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{
-			"apps":   map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "object"}},
-			"skills": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "object"}},
+			"apps":        map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "object"}},
+			"skills":      map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "object"}},
+			"instruction": map[string]interface{}{"type": "string"},
 		}, "required": []interface{}{"apps", "skills"}}}
 }
 
 func requestConnectionAction() skill.Action {
 	return skill.Action{Name: agentrun.SkillActionRequestConnection,
-		Description: "Ask the person who sent the message to connect the app through a Connect card in this chat. If the app is shared with the agent or team, ask someone who manages it. " + connectAppGuidance + " Pass app exactly as find_apps gave it (a slug, or {\"skill\": \"...\"}), or as {\"address\": \"https://...\"} when the user gave an MCP server address. When no app covers the service (an HTTP API, a database or anything a command can reach), pass {\"service\": {...}}: a definition you write from the service's docs, saved for this Agent or Team under name, that the card shows; the person enters the fields there. Calling it again with the same name updates that definition and asks for the values again, for example after the service refused them. The user signs in or adds the key on the card; never ask for keys or passwords in chat. A pending result pauses this work until the app is connected (you then continue with its new tools) or the card is dismissed. If the app is already connected, the result lists its tools instead: use them. If the result is refused, explain the reason and do not repeat the request in this reply. With targetAgentId, the card still appears in this chat and the app is connected for that Agent.",
+		Description: "Connect something you need through a Connect card in this chat; the person enters keys and passwords there, never in chat. Two cases. A catalog app: pass app exactly as find_apps gave it (a slug or {\"skill\": \"...\"}), or {\"address\": \"https://...\"} for an MCP server address the user gave; if it is already connected, the result lists its tools to use. Anything else (an API, a database, a website login or a payment card): pass {\"service\": {...}}, a definition you write, saved under name for this Agent or Team. For api-key, secrets or database: once saved, run verify_connection, then use it with run_command connections: [name]. For website-login (with website) and payment-card the fields are fixed (leave fields and verify out) and the live browser uses them. If the service rejects the values, call this again with the same name so the person enters them again; fix a wrong address, header or path with update_connection. A pending result pauses this work until the card is saved or dismissed. If the result is refused, explain why and do not repeat it in this reply." + targetAgentConnectionSentence,
 		Risk:        skill.RiskLevelRead, SideEffect: skill.SideEffectNone, Idempotency: skill.IdempotencySupported, Retry: skill.ActionRetryPolicy{MaxAttempts: 1},
 		InputSchema: map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{
 			"app": map[string]interface{}{"anyOf": []interface{}{
@@ -238,8 +239,16 @@ func (d *ActionDispatcher) findApps(ctx context.Context, input agentrun.ActionDi
 			listed = append(listed, item)
 		}
 	}
-	return map[string]interface{}{"apps": apps, "skills": listed}, nil
+	result := map[string]interface{}{"apps": apps, "skills": listed}
+	if len(apps) == 0 {
+		result["instruction"] = findAppsNoMatchInstruction
+	}
+	return result, nil
 }
+
+// findAppsNoMatchInstruction is find_apps' next step when no catalog app
+// matches: the service is still connectable as a service connection.
+const findAppsNoMatchInstruction = "No catalog app matches. To connect it anyway (an API, database, website login or payment card), call request_connection with a service."
 
 // findSetupSkills lists the Skills that discovery offers for the query and
 // that the user can set up from chat, so one search covers apps and Skills.
