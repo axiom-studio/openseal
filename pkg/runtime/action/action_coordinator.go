@@ -707,11 +707,11 @@ func usesDurableActionBindings(catalog interface{}) bool {
 // credential resolver. Raw sensitive input remains available only during the
 // ephemeral validation/policy decision that precedes proposal persistence.
 func persistedActionArguments(arguments map[string]interface{}, schema map[string]interface{}) map[string]interface{} {
-	properties, _ := schema["properties"].(map[string]interface{})
+	properties, _ := objectSchemaFor(schema, arguments)["properties"].(map[string]interface{})
 	result := make(map[string]interface{}, len(arguments))
 	for key, value := range arguments {
 		childSchema, _ := properties[key].(map[string]interface{})
-		if schemaSensitive(childSchema) || (sensitiveFieldName(key) && !schemaPublicEnum(childSchema)) {
+		if schemaSensitive(childSchema) || (sensitiveFieldName(key) && !schemaPublicValue(childSchema)) {
 			continue
 		}
 		result[key] = persistedActionValue(value, childSchema)
@@ -857,11 +857,11 @@ func sanitizeApprovalValue(value interface{}, schema map[string]interface{}) int
 	}
 	switch typed := value.(type) {
 	case map[string]interface{}:
-		properties, _ := schema["properties"].(map[string]interface{})
+		properties, _ := objectSchemaFor(schema, typed)["properties"].(map[string]interface{})
 		result := make(map[string]interface{}, len(typed))
 		for key, child := range typed {
 			childSchema, _ := properties[key].(map[string]interface{})
-			if schemaSensitive(childSchema) || (sensitiveFieldName(key) && !schemaPublicEnum(childSchema)) {
+			if schemaSensitive(childSchema) || (sensitiveFieldName(key) && !schemaPublicValue(childSchema)) {
 				result[key] = "[REDACTED]"
 			} else {
 				result[key] = sanitizeApprovalValue(child, childSchema)
@@ -888,6 +888,46 @@ func schemaSensitive(schema map[string]interface{}) bool {
 	extension, _ := schema["x-sensitive"].(bool)
 	format, _ := schema["format"].(string)
 	return writeOnly || extension || format == "password"
+}
+
+// objectSchemaFor is the schema that describes object: schema itself, or
+// for an anyOf/oneOf of object shapes the first branch whose properties name
+// every key of object. nil when none does.
+func objectSchemaFor(schema map[string]interface{}, object map[string]interface{}) map[string]interface{} {
+	if _, ok := schema["properties"]; ok || schema == nil {
+		return schema
+	}
+	for _, keyword := range []string{"anyOf", "oneOf"} {
+		branches, _ := schema[keyword].([]interface{})
+		for _, raw := range branches {
+			branch, _ := raw.(map[string]interface{})
+			properties, _ := branch["properties"].(map[string]interface{})
+			if properties == nil {
+				continue
+			}
+			covers := true
+			for key := range object {
+				if _, ok := properties[key]; !ok {
+					covers = false
+					break
+				}
+			}
+			if covers {
+				return branch
+			}
+		}
+	}
+	return nil
+}
+
+// schemaPublicValue reports a value its schema keeps from carrying credential
+// material whatever its name: a public enum, or a boolean (a service
+// connection field's "secret" flag says whether the card hides it).
+func schemaPublicValue(schema map[string]interface{}) bool {
+	if kind, _ := schema["type"].(string); kind == "boolean" {
+		return true
+	}
+	return schemaPublicEnum(schema)
 }
 
 // schemaPublicEnum identifies a selector whose complete value set is already
