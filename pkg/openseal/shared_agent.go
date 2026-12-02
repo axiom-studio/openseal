@@ -11,52 +11,58 @@ import (
 // Shared agents: a whitelisted snapshot of an Agent that others add as their
 // own copy. See pkg/runtime/agentbuilder/shared_agent_types.go.
 type (
-	SharedAgentProfile        = agentbuilder.SharedAgentProfile
-	SharedAgentSlot           = agentbuilder.SharedAgentSlot
-	SharedAgentSkill          = agentbuilder.SharedAgentSkill
-	SharedAgentExportSkill    = agentbuilder.SharedAgentExportSkill
-	SharedAgentExcluded       = agentbuilder.SharedAgentExcluded
-	SharedAgentRefusal        = agentbuilder.SharedAgentRefusal
-	SharedAgentExport         = agentbuilder.SharedAgentExport
-	SharedAgentSource         = agentbuilder.SharedAgentSource
-	SharedAgentSpec           = agentbuilder.SharedAgentSpec
-	SharedAgentInstallRequest = agentbuilder.SharedAgentInstallRequest
-	SharedAgentPlannedSkill   = agentbuilder.SharedAgentPlannedSkill
-	SharedAgentPlannedSlot    = agentbuilder.SharedAgentPlannedSlot
-	SharedAgentInstallPlan    = agentbuilder.SharedAgentInstallPlan
-	SharedAgentInstalled      = agentbuilder.SharedAgentInstalled
-	SharedAgentUpdateRequest  = agentbuilder.SharedAgentUpdateRequest
-	SharedAgentChange         = agentbuilder.SharedAgentChange
-	SharedAgentRiskChange     = agentbuilder.SharedAgentRiskChange
-	SharedAgentUpdatePreview  = agentbuilder.SharedAgentUpdatePreview
-	SharedAgentUpdated        = agentbuilder.SharedAgentUpdated
+	SharedAgentProfile         = agentbuilder.SharedAgentProfile
+	SharedAgentSlot            = agentbuilder.SharedAgentSlot
+	SharedAgentSkill           = agentbuilder.SharedAgentSkill
+	SharedAgentChannel         = agentbuilder.SharedAgentChannel
+	SharedAgentRoutine         = agentbuilder.SharedAgentRoutine
+	SharedAgentRoutineSchedule = agentbuilder.SharedAgentRoutineSchedule
+	SharedAgentRoutineTask     = agentbuilder.SharedAgentRoutineTask
+	SharedAgentRoutineGrant    = agentbuilder.SharedAgentRoutineGrant
+	SharedAgentExportSkill     = agentbuilder.SharedAgentExportSkill
+	SharedAgentExcluded        = agentbuilder.SharedAgentExcluded
+	SharedAgentRefusal         = agentbuilder.SharedAgentRefusal
+	SharedAgentExport          = agentbuilder.SharedAgentExport
+	SharedAgentSource          = agentbuilder.SharedAgentSource
+	SharedAgentSpec            = agentbuilder.SharedAgentSpec
+	SharedAgentInstallRequest  = agentbuilder.SharedAgentInstallRequest
+	SharedAgentPlannedSkill    = agentbuilder.SharedAgentPlannedSkill
+	SharedAgentPlannedSlot     = agentbuilder.SharedAgentPlannedSlot
+	SharedAgentInstallPlan     = agentbuilder.SharedAgentInstallPlan
+	SharedAgentInstalled       = agentbuilder.SharedAgentInstalled
+	SharedAgentUpdateRequest   = agentbuilder.SharedAgentUpdateRequest
+	SharedAgentChange          = agentbuilder.SharedAgentChange
+	SharedAgentRiskChange      = agentbuilder.SharedAgentRiskChange
+	SharedAgentUpdatePreview   = agentbuilder.SharedAgentUpdatePreview
+	SharedAgentUpdated         = agentbuilder.SharedAgentUpdated
 
 	SharedAgentSkillUnavailableError = agentbuilder.SharedAgentSkillUnavailableError
 )
 
 const (
-	SharedAgentProvenanceSource       = agentbuilder.SharedAgentProvenanceSource
-	SharedAgentRefusalVaultCredential = agentbuilder.SharedAgentRefusalVaultCredential
-	SharedAgentRefusalChannelAdapter  = agentbuilder.SharedAgentRefusalChannelAdapter
-	SharedAgentRefusalNotInCatalog    = agentbuilder.SharedAgentRefusalNotInCatalog
-	SharedAgentSkillUnavailable       = agentbuilder.SharedAgentSkillUnavailable
-	SharedAgentChangeProfile          = agentbuilder.SharedAgentChangeProfile
-	SharedAgentChangeSkillAdded       = agentbuilder.SharedAgentChangeSkillAdded
-	SharedAgentChangeSkillRemoved     = agentbuilder.SharedAgentChangeSkillRemoved
-	SharedAgentChangeSkillChanged     = agentbuilder.SharedAgentChangeSkillChanged
-	SharedAgentFieldName              = agentbuilder.SharedAgentFieldName
-	SharedAgentFieldPurpose           = agentbuilder.SharedAgentFieldPurpose
-	SharedAgentFieldInstructions      = agentbuilder.SharedAgentFieldInstructions
-	SharedAgentFieldPersonality       = agentbuilder.SharedAgentFieldPersonality
-	SharedAgentFieldPrinciples        = agentbuilder.SharedAgentFieldPrinciples
-	SharedAgentFieldSkills            = agentbuilder.SharedAgentFieldSkills
+	SharedAgentProvenanceSource     = agentbuilder.SharedAgentProvenanceSource
+	SharedAgentSlotAccount          = agentbuilder.SharedAgentSlotAccount
+	SharedAgentSlotKey              = agentbuilder.SharedAgentSlotKey
+	SharedAgentSkillUnavailable     = agentbuilder.SharedAgentSkillUnavailable
+	SharedAgentChangeProfile        = agentbuilder.SharedAgentChangeProfile
+	SharedAgentChangeSkillAdded     = agentbuilder.SharedAgentChangeSkillAdded
+	SharedAgentChangeSkillRemoved   = agentbuilder.SharedAgentChangeSkillRemoved
+	SharedAgentChangeSkillChanged   = agentbuilder.SharedAgentChangeSkillChanged
+	SharedAgentChangeChannelAdded   = agentbuilder.SharedAgentChangeChannelAdded
+	SharedAgentChangeChannelRemoved = agentbuilder.SharedAgentChangeChannelRemoved
+	SharedAgentFieldName            = agentbuilder.SharedAgentFieldName
+	SharedAgentFieldPurpose         = agentbuilder.SharedAgentFieldPurpose
+	SharedAgentFieldInstructions    = agentbuilder.SharedAgentFieldInstructions
+	SharedAgentFieldPersonality     = agentbuilder.SharedAgentFieldPersonality
+	SharedAgentFieldPrinciples      = agentbuilder.SharedAgentFieldPrinciples
+	SharedAgentFieldSkills          = agentbuilder.SharedAgentFieldSkills
+	SharedAgentFieldChannels        = agentbuilder.SharedAgentFieldChannels
 )
 
 var (
 	ErrAgentNameTaken           = agentbuilder.ErrAgentNameTaken
 	ErrSharedAgentReviewChanged = agentbuilder.ErrSharedAgentReviewChanged
 	ErrSharedAgentNotShareable  = agentbuilder.ErrSharedAgentNotShareable
-	ErrSharedAgentIsCopy        = agentbuilder.ErrSharedAgentIsCopy
 	ErrSharedAgentNotCopy       = agentbuilder.ErrSharedAgentNotCopy
 
 	ErrSharedAgentSkillUnavailable = agentbuilder.ErrSharedAgentSkillUnavailable
@@ -72,8 +78,8 @@ func (e *Engine) sharedAgentInstaller() (*agentbuilder.AgentInstaller, error) {
 }
 
 // ExportSharedAgent reads the whitelist snapshot of an Agent in the creator's
-// scope. It refuses the platform assistant and copies of shared agents
-// (ErrSharedAgentNotShareable). The host authorizes the creator.
+// scope. It refuses only the platform assistant (ErrSharedAgentNotShareable).
+// The host authorizes the creator.
 func (e *Engine) ExportSharedAgent(ctx context.Context, scope skill.ScopeReference, deploymentID string) (*SharedAgentExport, error) {
 	installer, err := e.sharedAgentInstaller()
 	if err != nil {

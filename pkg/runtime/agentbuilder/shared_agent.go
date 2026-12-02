@@ -49,6 +49,7 @@ const (
 	SharedAgentFieldPersonality  = "personality"
 	SharedAgentFieldPrinciples   = "principles"
 	SharedAgentFieldSkills       = "skills"
+	SharedAgentFieldChannels     = "channels"
 )
 
 // sharedAgentResolvedInstall is a planned install as the kernel resolved it.
@@ -76,8 +77,10 @@ type sharedSkill struct {
 	name       string
 	available  bool
 	grant      resolvedAgentSkillGrant
-	// requirements are an account skill's credential slots.
+	// requirements are an account skill's credential slots; keys marks the
+	// ones a saved key fills rather than the person's own sign-in.
 	requirements map[string]skill.CredentialRequirement
+	keys         map[string]bool
 }
 
 // PlanSharedAgentInstall resolves a shared Agent against the adopter's
@@ -137,6 +140,9 @@ func (i *AgentInstaller) PlanSharedAgentInstall(ctx context.Context, request Sha
 		provenance: workforce.DefinitionProvenance{
 			Source: SharedAgentProvenanceSource, Reference: sharedAgentReference(request.Source), CreatedBy: request.ActingUserID,
 		},
+	}
+	if err := applySharedAgentKeyCredentials(skills, request.KeyCredentials); err != nil {
+		return nil, err
 	}
 	var unavailable *SharedAgentSkillUnavailableError
 	reference := skill.ScopeReference{Kind: request.Scope.Kind, ID: request.Scope.ID}
@@ -282,9 +288,10 @@ func (i *AgentInstaller) resolveSharedSkills(ctx context.Context, grants, accoun
 	return result, nil
 }
 
-// resolveSharedSkill resolves one shared skill. Its risk is the catalog's.
-// An account skill must have only OAuth2 slots the person's own sign-in may
-// fill; each is bound to the person ref.
+// resolveSharedSkill resolves one shared skill with its Config. Its risk is
+// the catalog's. An account skill's slots the person's own sign-in may fill
+// are bound to the person ref; every other slot is a key slot, left empty
+// until a key is saved for it.
 func (i *AgentInstaller) resolveSharedSkill(ctx context.Context, value SharedAgentSkill, account bool) (sharedSkill, error) {
 	value.SkillID = strings.TrimSpace(value.SkillID)
 	value.SkillVersion = strings.TrimSpace(value.SkillVersion)
@@ -308,7 +315,7 @@ func (i *AgentInstaller) resolveSharedSkill(ctx context.Context, value SharedAge
 	grant := models.AgentSkillGrant{
 		SkillID: value.SkillID, SkillVersion: value.SkillVersion, SourceIdentity: value.SourceIdentity,
 		AllowedActions: value.AllowedActions, EnablePrompt: value.EnablePrompt,
-		MaximumRisk: catalogGrantRisk(definition, value.AllowedActions),
+		MaximumRisk: catalogGrantRisk(definition, value.AllowedActions), Config: models.CloneJSONObject(value.Config),
 	}
 	var credentials map[string]skill.CredentialReference
 	requirements := sharedSkillRequirements(definition, value.AllowedActions, value.EnablePrompt, func(slot string) bool {
@@ -318,20 +325,19 @@ func (i *AgentInstaller) resolveSharedSkill(ctx context.Context, value SharedAge
 		if len(requirements) == 0 {
 			return resolved, nil
 		}
-		probe := &skill.Binding{SkillID: value.SkillID, SkillVersion: value.SkillVersion, AllowedActions: value.AllowedActions, EnablePrompt: value.EnablePrompt}
+		resolved.keys = sharedAgentKeySlots(definition, grant, requirements)
 		credentials = map[string]skill.CredentialReference{}
 		for slot, requirement := range requirements {
-			if !skill.PersonCredentialAllowed(definition, probe, slot) {
-				return resolved, nil
+			if !resolved.keys[slot] {
+				credentials[slot] = skill.CredentialReference{Kind: requirement.Kind, ID: skill.PersonCredentialReferenceID}
 			}
-			credentials[slot] = skill.CredentialReference{Kind: requirement.Kind, ID: skill.PersonCredentialReferenceID}
 		}
 		resolved.requirements = requirements
 	} else if len(requirements) > 0 {
 		// A skill that needs an account here can't be a plain grant.
 		return resolved, nil
 	}
-	if err := skillbinding.ValidateSkillBindingArguments(definition, sharedSkillBindingArguments("", grant), credentials); err != nil {
+	if err := skillbinding.ValidateSkillBindingAwaitingKeys(definition, sharedSkillBindingArguments("", grant), credentials, resolved.keys); err != nil {
 		return resolved, nil
 	}
 	resolved.available = true
@@ -341,7 +347,8 @@ func (i *AgentInstaller) resolveSharedSkill(ctx context.Context, value SharedAge
 
 // sharedAgentPlanCredentials returns the planned grants with each account
 // slot's reference taken from the host's plan bindings when it has the
-// slot's kind, else the person ref. Nothing else is read back.
+// slot's kind, else the planned one (the person ref, or the adopter's key or
+// nothing for a key slot). Nothing else is read back.
 func sharedAgentPlanCredentials(resolved *sharedAgentResolvedInstall, bindings []*skill.Binding) ([]resolvedAgentSkillGrant, error) {
 	bySkill := map[string]*skill.Binding{}
 	for _, binding := range bindings {
@@ -369,7 +376,8 @@ func sharedAgentPlanCredentials(resolved *sharedAgentResolvedInstall, bindings [
 				credentials[slot] = skill.CredentialReference{Kind: requirement.Kind, ID: strings.TrimSpace(reference.ID)}
 			}
 		}
-		if err := skillbinding.ValidateSkillBindingArguments(grant.definition, sharedSkillBindingArguments("", grant.grant), credentials); err != nil {
+		keys := sharedAgentKeySlots(grant.definition, grant.grant, requirements)
+		if err := skillbinding.ValidateSkillBindingAwaitingKeys(grant.definition, sharedSkillBindingArguments("", grant.grant), credentials, keys); err != nil {
 			return nil, fmt.Errorf("Skill %s: %w", grant.grant.SkillID, err)
 		}
 		grant.credentials = credentials
@@ -379,8 +387,9 @@ func sharedAgentPlanCredentials(resolved *sharedAgentResolvedInstall, bindings [
 }
 
 // sharedAgentBindings reads back the copy's bindings for grants and lists
-// the account slots still on the person ref: the host links each to the
-// adopter's own sign-in or shows a connect card for it.
+// the slots still unconnected: account slots on the person ref (the host
+// links each to the adopter's own sign-in or shows a connect card for it)
+// and key slots without a key (the copy asks for it when it first needs it).
 func (i *AgentInstaller) sharedAgentBindings(ctx context.Context, scope models.Scope, deploymentID string, grants []resolvedAgentSkillGrant, account map[string]map[string]skill.CredentialRequirement) ([]*skill.Binding, []SharedAgentPlannedSlot, error) {
 	skillScope := skill.ScopeReference{Kind: scope.Kind, ID: scope.ID}
 	bindings := make([]*skill.Binding, 0, len(grants))
@@ -393,15 +402,12 @@ func (i *AgentInstaller) sharedAgentBindings(ctx context.Context, scope models.S
 		}
 		bindings = append(bindings, binding)
 		requirements := account[grant.grant.SkillID]
+		keys := sharedAgentKeySlots(grant.definition, grant.grant, requirements)
 		for _, slot := range sortedKeys(requirements) {
 			if reference, ok := binding.Credentials[slot]; ok && !skill.IsPersonCredentialReference(reference) {
 				continue
 			}
-			planned := SharedAgentPlannedSlot{SkillID: grant.grant.SkillID, Slot: slot, PersonAllowed: true, BindingID: bindingID}
-			if requirement := requirements[slot]; requirement.OAuth2 != nil {
-				planned.Provider = requirement.OAuth2.Provider
-			}
-			unconnected = append(unconnected, planned)
+			unconnected = append(unconnected, sharedAgentSlotPlan(grant.grant.SkillID, slot, requirements[slot], keys[slot], bindingID))
 		}
 	}
 	return bindings, unconnected, nil
@@ -468,11 +474,73 @@ func sharedAgentReference(source SharedAgentSource) string {
 }
 
 func sharedAgentPlannedSlot(shared sharedSkill, slot, bindingID string) SharedAgentPlannedSlot {
-	planned := SharedAgentPlannedSlot{SkillID: shared.spec.SkillID, Slot: slot, PersonAllowed: true, BindingID: bindingID}
-	if requirement := shared.requirements[slot]; requirement.OAuth2 != nil {
+	return sharedAgentSlotPlan(shared.spec.SkillID, slot, shared.requirements[slot], shared.keys[slot], bindingID)
+}
+
+func sharedAgentSlotPlan(skillID, slot string, requirement skill.CredentialRequirement, key bool, bindingID string) SharedAgentPlannedSlot {
+	if key {
+		return SharedAgentPlannedSlot{
+			SkillID: skillID, Slot: slot, Kind: SharedAgentSlotKey, CredentialKind: requirement.Kind, BindingID: bindingID,
+		}
+	}
+	planned := SharedAgentPlannedSlot{SkillID: skillID, Slot: slot, Kind: SharedAgentSlotAccount, PersonAllowed: true, BindingID: bindingID}
+	if requirement.OAuth2 != nil {
 		planned.Provider = requirement.OAuth2.Provider
 	}
 	return planned
+}
+
+// sharedAgentKeySlots are the slots of requirements the person's own
+// sign-in can't fill: each needs a saved key. The binding is judged with its
+// adapters off, as a shared skill is.
+func sharedAgentKeySlots(definition *skill.Definition, grant models.AgentSkillGrant, requirements map[string]skill.CredentialRequirement) map[string]bool {
+	probe := &skill.Binding{
+		SkillID: grant.SkillID, SkillVersion: grant.SkillVersion, SourceIdentity: grant.SourceIdentity,
+		AllowedActions: grant.AllowedActions, EnablePrompt: grant.EnablePrompt,
+	}
+	keys := map[string]bool{}
+	for slot := range requirements {
+		if !skill.PersonCredentialAllowed(definition, probe, slot) {
+			keys[slot] = true
+		}
+	}
+	return keys
+}
+
+// applySharedAgentKeyCredentials binds each key the adopter saved to its key
+// slot. The host checked each is the adopter's own vault credential; the
+// kernel checks it fills a key slot of the shared Agent with the slot's
+// credential kind.
+func applySharedAgentKeyCredentials(skills []sharedSkill, keyCredentials map[string]map[string]skill.CredentialReference) error {
+	bySkill := map[string]*sharedSkill{}
+	for index := range skills {
+		bySkill[skills[index].spec.SkillID] = &skills[index]
+	}
+	for _, skillID := range sortedKeys(keyCredentials) {
+		shared := bySkill[strings.TrimSpace(skillID)]
+		if shared == nil {
+			return fmt.Errorf("a key was given for skill %s, which this agent does not have", skillID)
+		}
+		for _, slot := range sortedKeys(keyCredentials[skillID]) {
+			reference := keyCredentials[skillID][slot]
+			reference.Kind, reference.ID = strings.TrimSpace(reference.Kind), strings.TrimSpace(reference.ID)
+			if !shared.available {
+				// Unavailable skills fail the install by name.
+				continue
+			}
+			if !shared.keys[slot] {
+				return fmt.Errorf("skill %s has no key slot %q", skillID, slot)
+			}
+			requirement := shared.requirements[slot]
+			if reference.Kind != requirement.Kind || reference.ID == "" || skill.IsPersonCredentialReference(reference) {
+				return fmt.Errorf("skill %s slot %s needs a saved %s key", skillID, slot, requirement.Kind)
+			}
+			credentials := maps.Clone(shared.grant.credentials)
+			credentials[slot] = reference
+			shared.grant.credentials = credentials
+		}
+	}
+	return nil
 }
 
 func sharedSkillBindingArguments(bindingID string, grant models.AgentSkillGrant) skillbinding.UpsertArguments {

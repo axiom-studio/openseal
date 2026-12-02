@@ -44,7 +44,7 @@ func TestSharedAgentEngineInstallsAndExports(t *testing.T) {
 		t.Fatalf("installed = %#v, %v", installed, err)
 	}
 	reference := skill.ScopeReference{Kind: scope.Kind, ID: scope.ID}
-	if _, err := engine.ExportSharedAgent(ctx, reference, installed.AgentID); !errors.Is(err, ErrSharedAgentIsCopy) {
+	if _, err := engine.ExportSharedAgent(ctx, reference, installed.AgentID); err != nil {
 		t.Fatalf("export of the copy = %v", err)
 	}
 	if err := engine.RetireSharedAgentInstall(ctx, reference, installed.AgentID, "person-2"); err != nil {
