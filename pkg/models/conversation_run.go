@@ -141,6 +141,23 @@ func ConversationRunLane(conversationID, threadRoot, assignedAgentID string) str
 	return lane
 }
 
+// ConversationRunContextLane is the lane a conversation Run's chat context
+// names: its conversation, thread and Agent. It equals the concurrency key of
+// a foreground Run; the work Run of a background conversation task keeps the
+// lane of the chat it came from in its context while it runs on its own
+// "task:<id>" key.
+func ConversationRunContextLane(run *AgentRun) string {
+	if run == nil {
+		return ""
+	}
+	conversationID, _ := run.Context[ConversationRunConversationIDContextKey].(string)
+	if conversationID == "" {
+		return ""
+	}
+	root, _ := run.Context["threadRootMessageId"].(string)
+	return ConversationRunLane(conversationID, root, run.AssignedAgentID)
+}
+
 // ReplyRunGuard fences a final reply: the reply commits only while the Run is
 // running under WorkerID's live lease with InterventionCount interventions.
 type ReplyRunGuard struct {

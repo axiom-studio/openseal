@@ -36,38 +36,45 @@ func ExternalInboxItemIsFollowUp(item *models.ExternalConversationInboxItem, run
 	return trigger != item.ChannelMessageID && conversationRunHasFollowUp(run, item.ChannelMessageID)
 }
 
-// conversationFollowUpRunEligible reports whether a foreground conversation
-// Run can still consume new human input. Any non-terminal state qualifies:
+// conversationFollowUpRunEligible reports whether a conversation Run of the
+// lane can still consume new human input. Two kinds of Run belong to a lane:
+// its foreground Run (concurrency key = lane) and the work Run of a background
+// conversation task started there, which runs on its own "task:<id>" key but
+// keeps the lane in its chat context (models.ConversationRunContextLane) and
+// is proven against the task ledger. Any non-terminal state qualifies:
 // queued, planning, running and sleeping Runs see the message at their next
 // step; a pending approval is replaced by the message
 // (supersedeApprovalForMessage); Runs waiting for an event (credential,
 // setup, browser handoff), another Agent, a dependency, or paused by the user
 // keep waiting and see the message when they resume. Terminal Runs, Runs
-// promoted to a background conversation task, Runs explaining their failure
-// (FailureExplanation set) and pinned Runbook Runs never absorb new messages.
-func conversationFollowUpRunEligible(ctx context.Context, store models.PortfolioStore, conversation *models.Conversation, run *models.AgentRun) (bool, error) {
+// explaining their failure (FailureExplanation set) and pinned Runbook Runs
+// never absorb new messages.
+func conversationFollowUpRunEligible(ctx context.Context, store models.PortfolioStore, conversation *models.Conversation, run *models.AgentRun, lane string) (bool, error) {
 	if run == nil || run.Kind != models.RunKindConversation || run.Scope != conversation.Scope || run.Owner != conversation.Owner ||
 		models.IsTerminalAgentRunStatus(run.Status) || run.FailureExplanation != nil || (run.Plan != nil && run.Plan["runbook"] != nil) {
 		return false, nil
 	}
-	if conversationID, _ := run.Context[models.ConversationRunConversationIDContextKey].(string); conversationID != conversation.ID {
+	if conversationID, _ := run.Context[models.ConversationRunConversationIDContextKey].(string); conversationID != conversation.ID ||
+		models.ConversationRunContextLane(run) != lane {
 		return false, nil
 	}
 	task, err := canonicalConversationTask(ctx, store, run)
-	if err != nil {
-		return false, err
+	if err != nil || task != nil {
+		return task != nil, err
 	}
-	return task == nil, nil
+	return run.ConcurrencyKey == lane, nil
 }
 
-// deliverToActiveConversationRun hands a new human message to the active
-// foreground Run of the same Agent channel lane (the conversation, or one
-// thread of it) when that Run was started by the same person. The message is
-// recorded as a message-backed intervention, which bumps the Run's revision:
-// a final answer drafted before it is not posted, and the Run's next step
-// ingests the message into its session through catch-up (a user entry, once).
-// One Run handles the whole exchange instead of parallel Runs competing for
-// the lane. A nil result means no Run absorbed the message.
+// deliverToActiveConversationRun hands a new human message to a Run already
+// working for the same person in the same Agent channel lane (the
+// conversation, or one thread of it): the lane's foreground Run, or else the
+// most recently started background task of the lane (deliverToConversationLane).
+// The message is recorded as a message-backed intervention, which bumps the
+// Run's revision: a final answer drafted before it is not posted, and the
+// Run's next step ingests the message into its session through catch-up (a
+// user entry, once). One Run handles the whole exchange instead of parallel
+// Runs competing for the lane, and no new Run starts for the message. A nil
+// result means no Run absorbed the message.
 func (s *Scheduler) deliverToActiveConversationRun(ctx context.Context, conversation *models.Conversation, message *models.ChannelMessage) (*agentrun.CommandResult, error) {
 	switch conversation.Owner.Type {
 	case models.OwnerTypeAgent:
@@ -80,7 +87,8 @@ func (s *Scheduler) deliverToActiveConversationRun(ctx context.Context, conversa
 
 // deliverToWorkingMembers is a Team chat's steering: a message that addresses
 // nobody (no @mention, @everyone, quote or reply) while members are still
-// answering the same person goes to each of them as a follow-up, exactly like
+// answering the same person, in the foreground or in a background task, goes
+// to each of them as a follow-up, exactly like
 // a 1:1 chat's active Run, instead of being routed as a new question. Each
 // member has its own lane session, so every member's next step appends the
 // message to its own session. An
@@ -106,8 +114,9 @@ func (s *Scheduler) deliverToWorkingMembers(ctx context.Context, conversation *m
 		if !models.IsTeamMemberRun(run) || models.IsTerminalAgentRunStatus(run.Status) {
 			continue
 		}
+		// A member's background task counts for its lane like its foreground Run.
 		lane := models.ConversationRunLane(conversation.ID, root, run.AssignedAgentID)
-		if run.ConcurrencyKey != lane || lanes[lane] {
+		if models.ConversationRunContextLane(run) != lane || lanes[lane] {
 			continue
 		}
 		lanes[lane] = true
@@ -125,6 +134,12 @@ func (s *Scheduler) deliverToWorkingMembers(ctx context.Context, conversation *m
 // deliverToConversationLane is deliverToActiveConversationRun for one lane:
 // an Agent channel's, or a Team member's lane in a Team channel, so a member
 // already answering the same person takes the new message as a follow-up.
+//
+// The rule: among the lane's eligible Runs (conversationFollowUpRunEligible)
+// whose trigger was sent by the message's person, the foreground Run takes
+// the message; with none, the work Run of the most recently started task
+// (task creation time) takes it, as steering of that task. Another person's
+// message, or one arriving when no such Run is left, starts a new Run.
 func (s *Scheduler) deliverToConversationLane(ctx context.Context, conversation *models.Conversation, message *models.ChannelMessage, lane string) (*agentrun.CommandResult, error) {
 	if message.Sender.Type != models.ConversationParticipantUser {
 		return nil, nil
@@ -135,10 +150,7 @@ func (s *Scheduler) deliverToConversationLane(ctx context.Context, conversation 
 	}
 	interventionID := models.ConversationFollowUpInterventionID(conversation.Scope, message.ID)
 	for attempt := 0; attempt < 3; attempt++ {
-		runs, err := s.runStore.ListAgentRuns(ctx, models.AgentRunFilter{
-			Scope: conversation.Scope, Owner: &conversation.Owner, Kind: models.RunKindConversation,
-			ConcurrencyKey: lane, Order: models.AgentRunOrderCreatedDesc, Limit: 50,
-		})
+		runs, err := s.conversationLaneRuns(ctx, conversation, lane, actor)
 		if err != nil {
 			return nil, err
 		}
@@ -159,7 +171,7 @@ func (s *Scheduler) deliverToConversationLane(ctx context.Context, conversation 
 		}
 		var target *models.AgentRun
 		for _, run := range runs {
-			eligible, err := conversationFollowUpRunEligible(ctx, s.runStore, conversation, run)
+			eligible, err := conversationFollowUpRunEligible(ctx, s.runStore, conversation, run, lane)
 			if err != nil {
 				return nil, err
 			}
@@ -225,6 +237,39 @@ func (s *Scheduler) deliverToConversationLane(ctx context.Context, conversation 
 		return &agentrun.CommandResult{Run: run, Event: event}, nil
 	}
 	return nil, models.ErrRevisionConflict
+}
+
+// conversationLaneRuns lists the Runs that may take a follow-up in lane, in
+// the order deliverToConversationLane prefers them: the lane's foreground
+// Runs, newest first, then the work Runs of the person's active tasks in this
+// conversation, most recently started task first. Task rows of other lanes
+// are dropped by conversationFollowUpRunEligible.
+func (s *Scheduler) conversationLaneRuns(ctx context.Context, conversation *models.Conversation, lane string, actor models.ConversationParticipant) ([]*models.AgentRun, error) {
+	runs, err := s.runStore.ListAgentRuns(ctx, models.AgentRunFilter{
+		Scope: conversation.Scope, Owner: &conversation.Owner, Kind: models.RunKindConversation,
+		ConcurrencyKey: lane, Order: models.AgentRunOrderCreatedDesc, Limit: 50,
+	})
+	if err != nil {
+		return nil, err
+	}
+	tasks, ok := s.runStore.(models.ConversationTaskStore)
+	if !ok {
+		// A store without the task ledger holds no background tasks.
+		return runs, nil
+	}
+	rows, err := tasks.ListConversationTasks(ctx, models.ConversationTaskFilter{
+		Scope: conversation.Scope, Owner: conversation.Owner, ConversationID: conversation.ID,
+		AuthenticatedActor: actor, ActiveOnly: true, Limit: 100,
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row != nil && row.WorkRun != nil {
+			runs = append(runs, row.WorkRun)
+		}
+	}
+	return runs, nil
 }
 
 func runOrEmpty(run *models.AgentRun) *models.AgentRun {
