@@ -116,6 +116,8 @@ type resumeTools struct {
 	resumeEntries [][]string // entry ids passed to each ResumeOpenTools
 	beforeExecute func() error
 	beforeSettle  func() error
+	// onSettle runs inside the settle phase with its context.
+	onSettle func(context.Context) error
 }
 
 func (x *resumeTools) plan(_ *agentrun.TurnRunnerBinding, session *models.AgentSession, step *models.AgentTurn, assistant *models.SessionEntry, _ []agentrun.LoopToolCall) ([]*models.SessionEntry, error) {
@@ -191,6 +193,11 @@ func (x *resumeTools) SettleStep(ctx context.Context, in agentrun.StepToolsInput
 	x.mu.Unlock()
 	if hook != nil {
 		if err := hook(); err != nil {
+			return agentrun.StepToolsOutcome{}, err
+		}
+	}
+	if x.onSettle != nil {
+		if err := x.onSettle(ctx); err != nil {
 			return agentrun.StepToolsOutcome{}, err
 		}
 	}
