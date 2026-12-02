@@ -147,7 +147,7 @@ func findAppsAction() skill.Action {
 
 func requestConnectionAction() skill.Action {
 	return skill.Action{Name: agentrun.SkillActionRequestConnection,
-		Description: "Ask the person who sent the message to connect the app through a Connect card in this chat. If the app is shared with the agent or team, ask someone who manages it. " + connectAppGuidance + " Pass app exactly as find_apps gave it (a slug, or {\"skill\": \"...\"}), or as {\"address\": \"https://...\"} when the user gave an MCP server address. The user signs in or adds the key on the card; never ask for keys or passwords in chat. A pending result pauses this work until the app is connected (you then continue with its new tools) or the card is dismissed. If the app is already connected, the result lists its tools instead: use them. If the result is refused, explain the reason and do not repeat the request in this reply. With targetAgentId, the card still appears in this chat and the app is connected for that Agent.",
+		Description: "Ask the person who sent the message to connect the app through a Connect card in this chat. If the app is shared with the agent or team, ask someone who manages it. " + connectAppGuidance + " Pass app exactly as find_apps gave it (a slug, or {\"skill\": \"...\"}), or as {\"address\": \"https://...\"} when the user gave an MCP server address. When no app covers the service (an HTTP API, a database or anything a command can reach), pass {\"service\": {...}}: a definition you write from the service's docs, saved for this Agent or Team under name, that the card shows; the person enters the fields there. Calling it again with the same name updates that definition and asks for the values again, for example after the service refused them. The user signs in or adds the key on the card; never ask for keys or passwords in chat. A pending result pauses this work until the app is connected (you then continue with its new tools) or the card is dismissed. If the app is already connected, the result lists its tools instead: use them. If the result is refused, explain the reason and do not repeat the request in this reply. With targetAgentId, the card still appears in this chat and the app is connected for that Agent.",
 		Risk:        skill.RiskLevelRead, SideEffect: skill.SideEffectNone, Idempotency: skill.IdempotencySupported, Retry: skill.ActionRetryPolicy{MaxAttempts: 1},
 		InputSchema: map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{
 			"app": map[string]interface{}{"anyOf": []interface{}{
@@ -158,6 +158,9 @@ func requestConnectionAction() skill.Action {
 				map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{
 					"skill": map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 128, "description": "Skill app ID copied from find_apps."},
 				}, "required": []interface{}{"skill"}},
+				map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{
+					"service": serviceDefinitionSchema(),
+				}, "required": []interface{}{"service"}},
 			}},
 			"reason":                       map[string]interface{}{"type": "string", "maxLength": 1000, "description": "Optional; shown on the card, for example \"Connect Linear so I can list your open issues\"."},
 			SkillActionTargetAgentArgument: skillActionTargetAgentProperty(),
@@ -328,7 +331,7 @@ func decodeRequestConnectionArguments(arguments map[string]interface{}) (models.
 			return decodeAppAddress(address, reason)
 		}
 	}
-	return models.ConnectAppTarget{}, "", refuseInteraction("app must be a catalog slug, {\"skill\": \"...\"} or {\"address\": \"https://...\"}")
+	return models.ConnectAppTarget{}, "", refuseInteraction("app must be a catalog slug, {\"skill\": \"...\"}, {\"address\": \"https://...\"} or {\"service\": {...}}")
 }
 
 func decodeAppAddress(value, reason string) (models.ConnectAppTarget, string, error) {
@@ -344,6 +347,9 @@ func decodeAppAddress(value, reason string) (models.ConnectAppTarget, string, er
 // for owner, the Agent or Team the app is connected for: the umbrella, or
 // the Agent a builder names with targetAgentId.
 func (d *ActionDispatcher) requestConnection(ctx context.Context, input agentrun.ActionDispatchInput, run *models.AgentRun, member string, umbrella, owner models.ObjectiveOwner) (map[string]interface{}, error) {
+	if app, _ := input.Arguments["app"].(map[string]interface{}); app != nil && app["service"] != nil {
+		return d.requestServiceConnection(ctx, input, run, member, umbrella, owner)
+	}
 	target, reason, err := decodeRequestConnectionArguments(input.Arguments)
 	if err != nil {
 		return nil, err
@@ -408,7 +414,7 @@ func (d *ActionDispatcher) requestConnection(ctx context.Context, input agentrun
 	if err != nil {
 		return nil, refuseInteraction("an app can only be connected from a conversation with the user; ask them to connect " + target.Name + " in Settings, Connected apps")
 	}
-	id := "connect-app:" + input.Call.ID
+	id := connectAppRequestID(input.Call)
 	if existing, getErr := d.store.GetSkillSetupRequest(ctx, run.Scope, id); getErr != nil {
 		return nil, getErr
 	} else if existing != nil {
@@ -480,9 +486,12 @@ func appSignIn(value string) string {
 }
 
 // ConnectAppKey is the host's key of an app: its catalog slug, "skill:" and
-// a Skill app's ID, or for an address "custom:" and the first 24 hex digits
-// of the address's SHA-256.
+// a Skill app's ID, "service:" and a service connection's ID, or for an
+// address "custom:" and the first 24 hex digits of the address's SHA-256.
 func ConnectAppKey(target models.ConnectAppTarget) string {
+	if target.Service != nil {
+		return models.ServiceConnectionAppKey(target.Service.ConnectionID)
+	}
 	if target.Skill != nil {
 		return "skill:" + target.Skill.ID
 	}
@@ -494,6 +503,9 @@ func ConnectAppKey(target models.ConnectAppTarget) string {
 }
 
 func sameConnectAppTarget(left, right models.ConnectAppTarget) bool {
+	if left.Service != nil || right.Service != nil {
+		return left.Service != nil && right.Service != nil && left.Service.ConnectionID == right.Service.ConnectionID
+	}
 	if left.Skill != nil || right.Skill != nil {
 		return left.Skill != nil && right.Skill != nil && left.Skill.ID == right.Skill.ID
 	}
@@ -505,9 +517,9 @@ func sameConnectAppTarget(left, right models.ConnectAppTarget) bool {
 
 // ConnectedAppBinding returns the host binding (a connected app) in set that
 // connects an MCP target: the connection made from that catalog entry, or to
-// that address. Nil when none does, and for a Skill app.
+// that address. Nil when none does, and for a Skill app or a service.
 func ConnectedAppBinding(set *skill.HostBindingSet, target models.ConnectAppTarget) *skill.Binding {
-	if set == nil || target.Skill != nil {
+	if set == nil || target.Skill != nil || target.Service != nil {
 		return nil
 	}
 	for _, binding := range set.Bindings {
@@ -567,7 +579,7 @@ func listedToolNames(tools []string) []interface{} {
 // request_connection call created for its own Run when it still waits for
 // the user.
 func PendingConnectAppRequestFromAction(ctx context.Context, store models.SkillSetupRequestStore, call *models.ActionCall) *models.SkillSetupRequest {
-	if call == nil || store == nil || call.Status != models.ActionCallStatusSucceeded || call.SkillID != models.SkillManagementSkillID || call.Action != agentrun.SkillActionRequestConnection {
+	if call == nil || store == nil || call.Status != models.ActionCallStatusSucceeded || call.SkillID != models.SkillManagementSkillID || !agentrun.OpensConnectCard(call.Action) {
 		return nil
 	}
 	id := agentrun.InteractionRequestID(call, "setupRequest")
@@ -589,6 +601,9 @@ func ConnectAppResolutionInstruction(r *models.SkillSetupRequest, tools []string
 	name := r.SkillName
 	if r.Status == "dismissed" {
 		return "The user chose not to connect " + name + " now. Do not ask again in this reply; explain what remains blocked and offer an alternative."
+	}
+	if r.App != nil && r.App.Service != nil {
+		return "The user saved " + name + ". Run verify_connection with connection " + r.App.Service.Name + ", then continue the user's request."
 	}
 	message := "The user connected " + name + "."
 	if len(tools) > 0 {

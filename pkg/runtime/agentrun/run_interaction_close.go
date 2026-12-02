@@ -44,7 +44,7 @@ func closeTerminalRunInteractionRequests(ctx context.Context, store models.Actio
 		switch {
 		case call.Action == SkillActionRequestCredential && credentials != nil:
 			errs = append(errs, dismissRunCredentialRequest(ctx, credentials, run, call))
-		case (call.Action == SkillActionRequestSetup || call.Action == SkillActionRequestConnection) && closeSetups:
+		case (call.Action == SkillActionRequestSetup || OpensConnectCard(call.Action)) && closeSetups:
 			errs = append(errs, dismissRunSkillSetupRequest(ctx, setups, run, call))
 		}
 	}

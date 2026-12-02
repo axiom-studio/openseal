@@ -58,3 +58,7 @@ func RefuseInteraction(message string) error { return refuseInteraction(message)
 func InteractionRequestRefusalResult(err error) map[string]interface{} {
 	return interactionRequestRefusalResult(err)
 }
+
+func (d *ActionDispatcher) UpdateConnection(ctx context.Context, input agentrun.ActionDispatchInput, run *models.AgentRun, member string, umbrella, owner models.ObjectiveOwner) (map[string]interface{}, error) {
+	return d.updateConnection(ctx, input, run, member, umbrella, owner)
+}

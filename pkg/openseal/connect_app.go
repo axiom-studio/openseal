@@ -21,6 +21,7 @@ type (
 const (
 	SkillActionFindApps          = skillbinding.SkillActionFindApps
 	SkillActionRequestConnection = agentrun.SkillActionRequestConnection
+	SkillActionUpdateConnection  = agentrun.SkillActionUpdateConnection
 	SkillSetupKindConnectApp     = models.SkillSetupKindConnectApp
 	ConnectAppWakeType           = skillbinding.ConnectAppWakeType
 	AppSignInOAuth               = models.AppSignInOAuth
