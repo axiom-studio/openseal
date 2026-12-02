@@ -19,7 +19,7 @@ import (
 // bundled definitions are immutable per version.
 const (
 	SkillID      = "openseal.git"
-	SkillVersion = "1.0.0"
+	SkillVersion = "1.1.0"
 
 	// Fetch is one clone, fetch or pull of a repository: a read.
 	Fetch = "fetch"
@@ -73,7 +73,7 @@ func SkillDefinition() *skill.Definition {
 				Credentials: credentials, Timeout: capability.Duration(Timeout), Retry: skill.ActionRetryPolicy{MaxAttempts: 1}, HostOnly: true,
 			},
 			Push: {
-				Name: Push, Description: "Push a branch other than the default branch to a GitHub repository with git in the chat's secure VM.",
+				Name: Push, Description: "Push a branch, including the default branch, to a GitHub repository with git in the chat's secure VM.",
 				InputSchema: object([]interface{}{"owner", "repository", "branch", "sha"}, map[string]interface{}{
 					"owner": pattern(NamePattern), "repository": pattern(NamePattern), "branch": pattern(BranchPattern), "sha": pattern(ObjectPattern),
 				}),
