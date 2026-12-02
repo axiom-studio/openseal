@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	kernelagent "github.com/axiom-studio/openseal/pkg/agent"
@@ -14,10 +15,11 @@ import (
 )
 
 // ExportSharedAgent reads the whitelist snapshot of deploymentID: the active
-// profile, enabled non-bundled skills by exact identity (never Config or
-// credentials) and per-slot provider names. Skills that keep the Agent from
-// being shared are listed as refusals. The platform assistant and copies of
-// shared agents can't be exported.
+// profile, enabled non-bundled skills by exact identity with their
+// non-secret Config (never credentials), per-slot provider or key kind, the
+// channel providers it is messaged from and its scheduled routines. Only the
+// platform assistant (and any fixed-policy Agent) can't be exported; a copy
+// of a shared agent can be shared again.
 func (i *AgentInstaller) ExportSharedAgent(ctx context.Context, scope models.Scope, deploymentID string) (*SharedAgentExport, error) {
 	deploymentID = strings.TrimSpace(deploymentID)
 	if deploymentID == "" {
@@ -38,100 +40,139 @@ func (i *AgentInstaller) ExportSharedAgent(ctx context.Context, scope models.Sco
 	if deployment.ID == conversationrun.AgentBuilderDeploymentID || skillbinding.AgentDefinitionPolicyFixed(definition) {
 		return nil, ErrSharedAgentNotShareable
 	}
-	if definition.Provenance.Source == SharedAgentProvenanceSource {
-		return nil, fmt.Errorf("%w: %w", ErrSharedAgentNotShareable, ErrSharedAgentIsCopy)
-	}
 	export := &SharedAgentExport{
 		Profile: SharedAgentProfile{
 			DisplayName: agentDeploymentDisplayName(deployment, definition), Purpose: definition.Purpose,
 			SystemPrompt: definition.SystemPrompt, Personality: definition.Personality,
 			OperatingPrinciples: append([]string{}, definition.OperatingPrinciples...),
 		},
-		Grants: []SharedAgentExportSkill{}, AccountSkills: []SharedAgentExportSkill{}, Refusals: []SharedAgentRefusal{},
+		Grants: []SharedAgentExportSkill{}, AccountSkills: []SharedAgentExportSkill{}, Channels: []SharedAgentChannel{},
+		Refusals: []SharedAgentRefusal{},
 		Excluded: SharedAgentExcluded{
 			Channels:  len(definition.Channels),
 			Approvals: len(definition.Authority.StandingGrants) + len(definition.Authority.ApprovalDestinations),
 		},
 		DefinitionVersion: deployment.ActiveVersion,
 	}
-	routines, err := i.store.ListObjectives(ctx, models.ObjectiveFilter{Scope: scope, Owner: &models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: deployment.ID}})
-	if err != nil {
+	if export.Routines, err = i.exportSharedRoutines(ctx, scope, deployment.ID); err != nil {
 		return nil, err
 	}
-	export.Excluded.Routines = len(routines)
 	bindings, err := i.catalog.ListBindings(ctx, skill.ScopeReference{Kind: scope.Kind, ID: scope.ID}, deployment.ID)
 	if err != nil {
 		return nil, err
 	}
 	for _, binding := range bindings {
-		if binding == nil || binding.Disabled || strings.HasPrefix(binding.ID, "bundled:") || models.RoutineUngrantableSkill(binding.SkillID) {
+		// MCP apps are exported by the host from the Agent's connection
+		// links.
+		if binding == nil || binding.Disabled || strings.HasPrefix(binding.ID, "bundled:") ||
+			models.RoutineUngrantableSkill(binding.SkillID) || binding.SkillID == sharedAgentMCPSkillID {
 			continue
 		}
-		shared, refusal, err := i.exportSharedSkill(ctx, binding)
+		shared, channels, err := i.exportSharedSkill(ctx, binding)
 		if err != nil {
 			return nil, err
 		}
+		export.Channels = append(export.Channels, channels...)
 		switch {
-		case refusal != nil:
-			export.Refusals = append(export.Refusals, *refusal)
+		case shared == nil:
 		case len(shared.Slots) > 0:
-			export.AccountSkills = append(export.AccountSkills, shared)
+			export.AccountSkills = append(export.AccountSkills, *shared)
 		default:
-			export.Grants = append(export.Grants, shared)
+			export.Grants = append(export.Grants, *shared)
 		}
 	}
 	sortSharedAgentExportSkills(export.Grants)
 	sortSharedAgentExportSkills(export.AccountSkills)
-	sortSharedAgentRefusals(export.Refusals)
+	sortSharedAgentChannels(export.Channels)
 	return export, nil
 }
 
-// exportSharedSkill projects one enabled binding, or names why it blocks the
-// share. Its slots are exactly the ones resolveSharedSkill derives from the
-// allowed actions, the prompt and the filled optional slots, so a stale
-// credential on a slot nothing allowed uses is not exported.
-func (i *AgentInstaller) exportSharedSkill(ctx context.Context, binding *skill.Binding) (SharedAgentExportSkill, *SharedAgentRefusal, error) {
-	refuse := func(name, reason string) (SharedAgentExportSkill, *SharedAgentRefusal, error) {
-		if name == "" {
-			name = binding.SkillID
-		}
-		return SharedAgentExportSkill{}, &SharedAgentRefusal{SkillID: binding.SkillID, Name: name, Reason: reason}, nil
-	}
+// exportSharedSkill projects one enabled binding: the skill without its
+// conversation and callback adapters (nil when nothing else is enabled), and
+// one channel per provider of the adapters it enables. Its slots are exactly
+// the ones resolveSharedSkill derives from the allowed actions, the prompt
+// and the filled optional slots, so a stale credential on a slot nothing
+// allowed uses is not exported. A slot the person's own sign-in can fill is
+// an account slot; any other is a key slot of its credential kind.
+func (i *AgentInstaller) exportSharedSkill(ctx context.Context, binding *skill.Binding) (*SharedAgentExportSkill, []SharedAgentChannel, error) {
 	definition, err := sharedSkillDefinition(ctx, i.catalog, binding.SkillID, binding.SkillVersion, binding.SourceIdentity)
 	if err != nil {
-		return SharedAgentExportSkill{}, nil, err
+		return nil, nil, err
 	}
-	name := ""
-	if definition != nil {
-		name = definition.Name
+	if definition == nil {
+		return nil, nil, fmt.Errorf("skill %s@%s of binding %s is not registered", binding.SkillID, binding.SkillVersion, binding.ID)
 	}
-	if binding.SkillID == sharedAgentExternalConversationSkillID ||
-		len(binding.EnabledConversationAdapters) > 0 || len(binding.EnabledCallbackAdapters) > 0 {
-		return refuse(name, SharedAgentRefusalChannelAdapter)
+	channels := sharedSkillChannels(definition, binding)
+	// The external conversation skill is the channel itself.
+	if binding.SkillID == sharedAgentExternalConversationSkillID || len(binding.AllowedActions) == 0 && !binding.EnablePrompt {
+		return nil, channels, nil
 	}
-	if definition == nil || binding.SkillID == sharedAgentMCPSkillID {
-		return refuse(name, SharedAgentRefusalNotInCatalog)
+	// The exported skill has its adapters off, which is also how a slot is
+	// judged person-allowed.
+	probe := &skill.Binding{
+		SkillID: binding.SkillID, SkillVersion: binding.SkillVersion, SourceIdentity: binding.SourceIdentity,
+		AllowedActions: binding.AllowedActions, EnablePrompt: binding.EnablePrompt,
 	}
 	requirements := sharedSkillRequirements(definition, binding.AllowedActions, binding.EnablePrompt, func(slot string) bool {
 		_, ok := binding.Credentials[slot]
 		return ok
 	})
-	shared := SharedAgentExportSkill{
+	shared := &SharedAgentExportSkill{
 		SharedAgentSkill: SharedAgentSkill{
 			SkillID: binding.SkillID, SkillVersion: binding.SkillVersion, SourceIdentity: binding.SourceIdentity,
 			Name: definition.Name, AllowedActions: sortedStrings(binding.AllowedActions), EnablePrompt: binding.EnablePrompt,
+			Config: models.CloneJSONObject(binding.Config),
 		},
 		Risk: catalogGrantRisk(definition, binding.AllowedActions),
 	}
 	for _, slot := range sortedKeys(requirements) {
-		if !skill.PersonCredentialAllowed(definition, binding, slot) {
-			return refuse(name, SharedAgentRefusalVaultCredential)
+		requirement := requirements[slot]
+		if !skill.PersonCredentialAllowed(definition, probe, slot) {
+			shared.Slots = append(shared.Slots, SharedAgentSlot{Slot: slot, Kind: SharedAgentSlotKey, CredentialKind: requirement.Kind})
+			continue
 		}
 		provider := ""
-		if requirement := requirements[slot]; requirement.OAuth2 != nil {
+		if requirement.OAuth2 != nil {
 			provider = requirement.OAuth2.Provider
 		}
-		shared.Slots = append(shared.Slots, SharedAgentSlot{Slot: slot, Provider: provider})
+		shared.Slots = append(shared.Slots, SharedAgentSlot{Slot: slot, Kind: SharedAgentSlotAccount, Provider: provider})
 	}
-	return shared, nil, nil
+	return shared, channels, nil
+}
+
+// sharedSkillChannels lists the providers of the conversation and callback
+// adapters binding enables, once each.
+func sharedSkillChannels(definition *skill.Definition, binding *skill.Binding) []SharedAgentChannel {
+	seen := map[string]bool{}
+	var channels []SharedAgentChannel
+	add := func(provider string) {
+		provider = strings.TrimSpace(provider)
+		if provider == "" || seen[provider] {
+			return
+		}
+		seen[provider] = true
+		channels = append(channels, SharedAgentChannel{
+			Provider: provider, SkillID: binding.SkillID, SkillVersion: binding.SkillVersion, SourceIdentity: binding.SourceIdentity,
+		})
+	}
+	for _, id := range binding.EnabledConversationAdapters {
+		if adapter, ok := definition.ConversationAdapters[id]; ok {
+			add(adapter.Provider)
+		}
+	}
+	for _, id := range binding.EnabledCallbackAdapters {
+		if adapter, ok := definition.CallbackAdapters[id]; ok {
+			add(adapter.Provider)
+		}
+	}
+	return channels
+}
+
+func sortSharedAgentChannels(values []SharedAgentChannel) {
+	sort.Slice(values, func(a, b int) bool {
+		if values[a].Provider != values[b].Provider {
+			return values[a].Provider < values[b].Provider
+		}
+		return values[a].SkillID < values[b].SkillID
+	})
 }

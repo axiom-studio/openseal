@@ -191,21 +191,21 @@ func TestSharedAgentExportIsAWhitelist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := jsonKeys(t, export); !reflect.DeepEqual(got, []string{"accountSkills", "definitionVersion", "excluded", "grants", "profile", "refusals"}) {
+	if got := jsonKeys(t, export); !reflect.DeepEqual(got, []string{"accountSkills", "channels", "definitionVersion", "excluded", "grants", "profile", "refusals", "routines"}) {
 		t.Fatalf("export keys = %v", got)
 	}
 	subsetOf(t, "profile", jsonKeys(t, export.Profile), []string{"displayName", "purpose", "systemPrompt", "personality", "operatingPrinciples"})
-	skillKeys := []string{"skillId", "skillVersion", "sourceIdentity", "name", "allowedActions", "enablePrompt", "slots", "risk"}
+	skillKeys := []string{"skillId", "skillVersion", "sourceIdentity", "name", "allowedActions", "enablePrompt", "config", "slots", "risk"}
 	risks := map[string]skill.RiskLevel{}
 	for _, value := range append(append([]agentbuilder.SharedAgentExportSkill{}, export.Grants...), export.AccountSkills...) {
 		subsetOf(t, "skill "+value.SkillID, jsonKeys(t, value), skillKeys)
 		risks[value.SkillID] = value.Risk
 		for _, slot := range value.Slots {
-			subsetOf(t, "slot", jsonKeys(t, slot), []string{"slot", "provider", "providerName"})
+			subsetOf(t, "slot", jsonKeys(t, slot), []string{"slot", "kind", "credentialKind", "provider", "providerName"})
 		}
 	}
 	encoded, _ := json.Marshal(export)
-	for _, leaked := range []string{"vault://", "creator-google-secret", "maximumRisk", "credentials", "config", "bundled:", "conversation", "destructive"} {
+	for _, leaked := range []string{"vault://", "creator-google-secret", "maximumRisk", "credentials", "bundled:", "conversation", "destructive"} {
 		if strings.Contains(string(encoded), leaked) {
 			t.Fatalf("export leaks %q: %s", leaked, encoded)
 		}
@@ -221,7 +221,7 @@ func TestSharedAgentExportIsAWhitelist(t *testing.T) {
 		t.Fatalf("grants = %v (the disabled and bundled bindings must stay out)", grantIDs)
 	}
 	if len(export.AccountSkills) != 1 || export.AccountSkills[0].SkillID != "acme.calendar" ||
-		!reflect.DeepEqual(export.AccountSkills[0].Slots, []agentbuilder.SharedAgentSlot{{Slot: "google", Provider: "google"}}) {
+		!reflect.DeepEqual(export.AccountSkills[0].Slots, []agentbuilder.SharedAgentSlot{{Slot: "google", Kind: agentbuilder.SharedAgentSlotAccount, Provider: "google"}}) {
 		t.Fatalf("account skills = %#v", export.AccountSkills)
 	}
 	if len(export.Refusals) != 0 {
@@ -235,12 +235,13 @@ func TestSharedAgentExportIsAWhitelist(t *testing.T) {
 		t.Fatalf("export risks = %v", risks)
 	}
 
-	// The host refuses what only it knows, such as the workspace's own skill.
-	if !export.RefuseSkill("acme.calendar", agentbuilder.SharedAgentRefusalNotInCatalog) || export.RefuseSkill("acme.calendar", agentbuilder.SharedAgentRefusalNotInCatalog) {
+	// The host refuses what only it knows.
+	const hostReason = "host_reason"
+	if !export.RefuseSkill("acme.calendar", hostReason) || export.RefuseSkill("acme.calendar", hostReason) {
 		t.Fatal("RefuseSkill must refuse a listed skill once")
 	}
 	if len(export.AccountSkills) != 0 || len(export.Grants) != 2 ||
-		!reflect.DeepEqual(export.Refusals, []agentbuilder.SharedAgentRefusal{{SkillID: "acme.calendar", Name: "Calendar", Reason: agentbuilder.SharedAgentRefusalNotInCatalog}}) {
+		!reflect.DeepEqual(export.Refusals, []agentbuilder.SharedAgentRefusal{{SkillID: "acme.calendar", Name: "Calendar", Reason: hostReason}}) {
 		t.Fatalf("after RefuseSkill: grants %#v, account skills %#v, refusals %#v", export.Grants, export.AccountSkills, export.Refusals)
 	}
 }
@@ -317,7 +318,7 @@ func TestSharedAgentExportSlotsMatchInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(export.AccountSkills) != 1 || export.AccountSkills[0].SkillID != "acme.mail" ||
-		!reflect.DeepEqual(export.AccountSkills[0].Slots, []agentbuilder.SharedAgentSlot{{Slot: "google", Provider: "google"}}) {
+		!reflect.DeepEqual(export.AccountSkills[0].Slots, []agentbuilder.SharedAgentSlot{{Slot: "google", Kind: agentbuilder.SharedAgentSlotAccount, Provider: "google"}}) {
 		t.Fatalf("account skills = %#v, refusals %#v", export.AccountSkills, export.Refusals)
 	}
 	spec.Grants = nil
@@ -331,39 +332,9 @@ func TestSharedAgentExportSlotsMatchInstall(t *testing.T) {
 	}
 }
 
-func TestSharedAgentExportRefusals(t *testing.T) {
+func TestSharedAgentExportRefusesOnlyTheAssistant(t *testing.T) {
 	ctx := context.Background()
 	f := newSharedAgentFixture(t)
-	f.bind(t, &skill.Binding{
-		ID: "builder:researcher:acme.crm", DeploymentID: "researcher", SkillID: "acme.crm", SkillVersion: "1.0.0",
-		AllowedActions: []string{"lookup"}, MaximumRisk: skill.RiskLevelRead,
-		Credentials: map[string]skill.CredentialReference{"apikey": {Kind: "api_key", ID: "vault://crm-key"}},
-	})
-	f.bind(t, &skill.Binding{
-		ID: "slack-channel", DeploymentID: "researcher", SkillID: "slack", SkillVersion: "1.0.0",
-		EnabledConversationAdapters: []string{"conversations"}, MaximumRisk: skill.RiskLevelRead,
-		Credentials: map[string]skill.CredentialReference{"SLACK_CONNECTION": {Kind: "slack-oauth", ID: "vault://slack"}},
-	})
-	f.bind(t, &skill.Binding{
-		ID: "mcp-app", DeploymentID: "researcher", SkillID: agentbuilder.SharedAgentMCPSkillID, SkillVersion: "1.0.0",
-		AllowedActions: []string{"call"}, MaximumRisk: skill.RiskLevelRead,
-	})
-	export, err := f.installer.ExportSharedAgent(ctx, f.Scope, "researcher")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []agentbuilder.SharedAgentRefusal{
-		{SkillID: "acme.crm", Name: "CRM", Reason: agentbuilder.SharedAgentRefusalVaultCredential},
-		{SkillID: agentbuilder.SharedAgentMCPSkillID, Name: "Connector", Reason: agentbuilder.SharedAgentRefusalNotInCatalog},
-		{SkillID: "slack", Name: "Slack", Reason: agentbuilder.SharedAgentRefusalChannelAdapter},
-	}
-	if !reflect.DeepEqual(export.Refusals, want) {
-		t.Fatalf("refusals = %#v", export.Refusals)
-	}
-	encoded, _ := json.Marshal(export)
-	if strings.Contains(string(encoded), "vault://") {
-		t.Fatalf("refused skills leak credentials: %s", encoded)
-	}
 	if _, err := f.installer.ExportSharedAgent(ctx, f.Scope, "finn"); !errors.Is(err, agentbuilder.ErrSharedAgentNotShareable) {
 		t.Fatalf("export of Finn = %v", err)
 	}
@@ -382,7 +353,10 @@ func TestSharedAgentPlanResolvesAgainstTheCatalog(t *testing.T) {
 		agentbuilder.SharedAgentSkill{SkillID: "acme.unknown", SkillVersion: "1.0.0", Name: "Unknown", AllowedActions: []string{"x"}},
 		agentbuilder.SharedAgentSkill{SkillID: "acme.drive", SkillVersion: "1.0.0", AllowedActions: []string{"list_files"}},
 	)
-	spec.AccountSkills = append(spec.AccountSkills, agentbuilder.SharedAgentSkill{SkillID: "acme.crm", SkillVersion: "1.0.0", AllowedActions: []string{"lookup"}})
+	spec.AccountSkills = append(spec.AccountSkills, agentbuilder.SharedAgentSkill{
+		SkillID: "acme.crm", SkillVersion: "1.0.0", AllowedActions: []string{"lookup"},
+		Slots: []agentbuilder.SharedAgentSlot{{Slot: "apikey", Kind: agentbuilder.SharedAgentSlotKey, CredentialKind: "api_key"}},
+	})
 
 	// A preview marks unavailable skills and resolves the name collision.
 	preview := f.installRequest(spec, "", 1, "")
@@ -400,10 +374,10 @@ func TestSharedAgentPlanResolvesAgainstTheCatalog(t *testing.T) {
 			t.Fatalf("unavailable skill reason = %#v", planned)
 		}
 	}
-	// A grant that needs an account and an account skill on an API key are
-	// unavailable, like a skill this catalog lacks.
+	// A grant that needs an account is unavailable, like a skill this
+	// catalog lacks; an account skill on an API key installs with a key slot.
 	if !reflect.DeepEqual(availability, map[string]bool{
-		"acme.search": true, "acme.calendar": true, "acme.unknown": false, "acme.drive": false, "acme.crm": false,
+		"acme.search": true, "acme.calendar": true, "acme.unknown": false, "acme.drive": false, "acme.crm": true,
 	}) {
 		t.Fatalf("availability = %v", availability)
 	}
@@ -417,7 +391,10 @@ func TestSharedAgentPlanResolvesAgainstTheCatalog(t *testing.T) {
 		!reflect.DeepEqual(calendar.Credentials, map[string]skill.CredentialReference{"google": {Kind: "oauth", ID: skill.PersonCredentialReferenceID}}) {
 		t.Fatalf("account skill binding = %#v", calendar)
 	}
-	if len(plan.Slots) != 1 || plan.Slots[0].Slot != "google" || plan.Slots[0].Provider != "google" || !plan.Slots[0].PersonAllowed {
+	if !reflect.DeepEqual(plan.Slots, []agentbuilder.SharedAgentPlannedSlot{
+		{SkillID: "acme.calendar", Slot: "google", Kind: agentbuilder.SharedAgentSlotAccount, Provider: "google", PersonAllowed: true},
+		{SkillID: "acme.crm", Slot: "apikey", Kind: agentbuilder.SharedAgentSlotKey, CredentialKind: "api_key"},
+	}) {
 		t.Fatalf("slots = %#v", plan.Slots)
 	}
 
@@ -502,9 +479,9 @@ func TestSharedAgentInstall(t *testing.T) {
 		t.Fatalf("replay = %#v, deployments created %d", replay, f.Provision.Created)
 	}
 
-	// A copy can't be shared again.
-	if _, err := f.installer.ExportSharedAgent(ctx, f.Scope, installed.AgentID); !errors.Is(err, agentbuilder.ErrSharedAgentIsCopy) || !errors.Is(err, agentbuilder.ErrSharedAgentNotShareable) {
-		t.Fatalf("export of a copy = %v", err)
+	// A copy can be shared again.
+	if export, err := f.installer.ExportSharedAgent(ctx, f.Scope, installed.AgentID); err != nil || export.Profile.DisplayName != "Planner" {
+		t.Fatalf("export of a copy = %#v, %v", export, err)
 	}
 
 	// The name is now taken for an explicit second install.
@@ -776,8 +753,8 @@ func TestSharedAgentUpdate(t *testing.T) {
 	if again, _ := f.Agents.ListActivations(ctx, reference, installed.AgentID); len(again) != len(activations) {
 		t.Fatalf("replay activated again: %d -> %d", len(activations), len(again))
 	}
-	// Still a copy after the update.
-	if _, err := f.installer.ExportSharedAgent(ctx, f.Scope, installed.AgentID); !errors.Is(err, agentbuilder.ErrSharedAgentIsCopy) {
+	// An updated copy can be shared too.
+	if _, err := f.installer.ExportSharedAgent(ctx, f.Scope, installed.AgentID); err != nil {
 		t.Fatalf("export of an updated copy = %v", err)
 	}
 }

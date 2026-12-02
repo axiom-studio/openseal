@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"reflect"
 	"strings"
 
 	kernelagent "github.com/axiom-studio/openseal/pkg/agent"
@@ -272,6 +273,7 @@ func (i *AgentInstaller) planSharedAgentUpdate(ctx context.Context, request Shar
 	if diff.replacesYourEdit {
 		preview.ReplacesYourEdit = append(preview.ReplacesYourEdit, SharedAgentFieldSkills)
 	}
+	preview.Changes = append(preview.Changes, sharedAgentChannelChanges(request.From.Channels, request.To.Channels)...)
 	preview.NewSlots = append(preview.NewSlots, diff.newSlots...)
 	preview.Unavailable = append(preview.Unavailable, diff.unavailableSkills...)
 	preview.Risk = SharedAgentRiskChange{From: definition.Authority.MaximumRisk, To: diff.ceiling}
@@ -396,7 +398,10 @@ func (i *AgentInstaller) resolveSharedAgentSkillDiff(ctx context.Context, scope 
 		if shared.account {
 			diff.account[id] = shared.requirements
 			for _, slot := range sortedKeys(shared.requirements) {
-				if existed && previous.account && sharedAgentSkillHasSlot(previous.skill, slot) {
+				// A slot that turned from an account into a key, or back, is
+				// new to the adopter.
+				if before, ok := sharedAgentSkillSlot(previous.skill, slot); existed && previous.account && ok &&
+					(sharedAgentSlotKind(before) == SharedAgentSlotKey) == shared.keys[slot] {
 					continue
 				}
 				diff.newSlots = append(diff.newSlots, sharedAgentPlannedSlot(shared, slot, bindingID))
@@ -445,11 +450,13 @@ func sharedAgentSpecSkills(spec SharedAgentSpec) map[string]sharedAgentSpecSkill
 func sameSharedAgentSkill(left, right SharedAgentSkill) bool {
 	if strings.TrimSpace(left.SkillVersion) != strings.TrimSpace(right.SkillVersion) ||
 		strings.TrimSpace(left.SourceIdentity) != strings.TrimSpace(right.SourceIdentity) || left.EnablePrompt != right.EnablePrompt ||
-		!equalStrings(sortedStrings(left.AllowedActions), sortedStrings(right.AllowedActions)) || len(left.Slots) != len(right.Slots) {
+		!equalStrings(sortedStrings(left.AllowedActions), sortedStrings(right.AllowedActions)) || len(left.Slots) != len(right.Slots) ||
+		!sameSharedAgentConfig(left.Config, right.Config) {
 		return false
 	}
 	for _, slot := range left.Slots {
-		if !sharedAgentSkillHasSlot(right, slot.Slot) {
+		other, ok := sharedAgentSkillSlot(right, slot.Slot)
+		if !ok || sharedAgentSlotKind(slot) != sharedAgentSlotKind(other) || slot.CredentialKind != other.CredentialKind {
 			return false
 		}
 	}
@@ -457,19 +464,75 @@ func sameSharedAgentSkill(left, right SharedAgentSkill) bool {
 }
 
 // sharedAgentBindingMatches reports whether the copy's binding still holds
-// value's version, actions and prompt, i.e. the adopter did not change it.
+// value's version, actions, prompt and Config, i.e. the adopter did not
+// change it.
 func sharedAgentBindingMatches(binding *skill.Binding, value SharedAgentSkill) bool {
 	return strings.TrimSpace(binding.SkillVersion) == strings.TrimSpace(value.SkillVersion) &&
 		strings.TrimSpace(binding.SourceIdentity) == strings.TrimSpace(value.SourceIdentity) &&
 		binding.EnablePrompt == value.EnablePrompt &&
-		equalStrings(sortedStrings(models.TrimmedUniqueStrings(binding.AllowedActions)), sortedStrings(models.TrimmedUniqueStrings(value.AllowedActions)))
+		equalStrings(sortedStrings(models.TrimmedUniqueStrings(binding.AllowedActions)), sortedStrings(models.TrimmedUniqueStrings(value.AllowedActions))) &&
+		sameSharedAgentConfig(binding.Config, value.Config)
+}
+
+// sameSharedAgentConfig compares two Configs as JSON, so a stored and a
+// decoded value of the same Config are equal.
+func sameSharedAgentConfig(left, right map[string]interface{}) bool {
+	if len(left) == 0 && len(right) == 0 {
+		return true
+	}
+	return reflect.DeepEqual(models.CloneJSONObject(left), models.CloneJSONObject(right))
+}
+
+// sharedAgentSlotKind is a slot's kind; an empty one is an account slot.
+func sharedAgentSlotKind(slot SharedAgentSlot) string {
+	if slot.Kind == "" {
+		return SharedAgentSlotAccount
+	}
+	return slot.Kind
+}
+
+func sharedAgentSkillSlot(value SharedAgentSkill, slot string) (SharedAgentSlot, bool) {
+	for _, candidate := range value.Slots {
+		if candidate.Slot == slot {
+			return candidate, true
+		}
+	}
+	return SharedAgentSlot{}, false
 }
 
 func sharedAgentSkillHasSlot(value SharedAgentSkill, slot string) bool {
-	for _, candidate := range value.Slots {
-		if candidate.Slot == slot {
-			return true
+	_, ok := sharedAgentSkillSlot(value, slot)
+	return ok
+}
+
+// sharedAgentChannelChanges lists the channel providers To adds or removes.
+// They are informational: an update never touches the adopter's own channel
+// endpoints, and a channel's skill changes with the skills.
+func sharedAgentChannelChanges(from, to []SharedAgentChannel) []SharedAgentChange {
+	providers := func(values []SharedAgentChannel) map[string]bool {
+		result := map[string]bool{}
+		for _, value := range values {
+			if provider := strings.TrimSpace(value.Provider); provider != "" {
+				result[provider] = true
+			}
+		}
+		return result
+	}
+	before, after := providers(from), providers(to)
+	changes := []SharedAgentChange{}
+	for _, provider := range sortedKeys(after) {
+		if !before[provider] {
+			changes = append(changes, SharedAgentChange{
+				Field: SharedAgentFieldChannels, Kind: SharedAgentChangeChannelAdded, Label: "Can be messaged from " + provider, Target: provider,
+			})
 		}
 	}
-	return false
+	for _, provider := range sortedKeys(before) {
+		if !after[provider] {
+			changes = append(changes, SharedAgentChange{
+				Field: SharedAgentFieldChannels, Kind: SharedAgentChangeChannelRemoved, Label: "No longer messaged from " + provider, Target: provider,
+			})
+		}
+	}
+	return changes
 }

@@ -18,11 +18,13 @@ import (
 // holds the lineage.
 const SharedAgentProvenanceSource = "shared-agent"
 
-// Reasons an Agent's skill keeps it from being shared.
+// Kinds of a SharedAgentSlot.
 const (
-	SharedAgentRefusalVaultCredential = "vault_credential"
-	SharedAgentRefusalChannelAdapter  = "channel_adapter"
-	SharedAgentRefusalNotInCatalog    = "not_in_catalog"
+	// SharedAgentSlotAccount is filled by the adopter's own sign-in.
+	SharedAgentSlotAccount = "account"
+	// SharedAgentSlotKey is filled by a key the adopter saves; the
+	// creator's key never leaves.
+	SharedAgentSlotKey = "key"
 )
 
 // Reasons a shared skill can't be installed in the adopter's scope.
@@ -40,10 +42,6 @@ var (
 	// ErrSharedAgentNotShareable is returned for an Agent that can't be
 	// exported, such as the platform assistant.
 	ErrSharedAgentNotShareable = errors.New("this agent can't be shared")
-	// ErrSharedAgentIsCopy is returned for an Agent added from someone
-	// else's share: copies can't be shared again. It also matches
-	// ErrSharedAgentNotShareable.
-	ErrSharedAgentIsCopy = errors.New("this agent is a copy of a shared agent and can't be shared again")
 	// ErrSharedAgentNotCopy is returned when an update targets an Agent that
 	// was not added from a share.
 	ErrSharedAgentNotCopy = errors.New("this agent was not added from a shared agent")
@@ -83,24 +81,72 @@ type SharedAgentProfile struct {
 }
 
 // SharedAgentSlot is one credential slot of an account skill. Only the
-// provider is shared, never an account or credential.
+// provider or the credential kind is shared, never an account or credential.
+// Kind is SharedAgentSlotAccount (a sign-in, the default when empty) or
+// SharedAgentSlotKey (a saved key of CredentialKind).
 type SharedAgentSlot struct {
-	Slot         string `json:"slot"`
-	Provider     string `json:"provider,omitempty"`
-	ProviderName string `json:"providerName,omitempty"`
+	Slot           string `json:"slot"`
+	Kind           string `json:"kind,omitempty"`
+	CredentialKind string `json:"credentialKind,omitempty"`
+	Provider       string `json:"provider,omitempty"`
+	ProviderName   string `json:"providerName,omitempty"`
 }
 
 // SharedAgentSkill is one skill of a shared Agent by exact catalog identity.
-// It carries no Config, credentials or risk: the risk is recomputed from the
-// adopter's catalog.
+// It carries the binding's non-secret Config but never credentials or risk:
+// the risk is recomputed from the adopter's catalog.
 type SharedAgentSkill struct {
-	SkillID        string            `json:"skillId"`
-	SkillVersion   string            `json:"skillVersion"`
-	SourceIdentity string            `json:"sourceIdentity,omitempty"`
-	Name           string            `json:"name,omitempty"`
-	AllowedActions []string          `json:"allowedActions"`
-	EnablePrompt   bool              `json:"enablePrompt"`
-	Slots          []SharedAgentSlot `json:"slots,omitempty"`
+	SkillID        string                 `json:"skillId"`
+	SkillVersion   string                 `json:"skillVersion"`
+	SourceIdentity string                 `json:"sourceIdentity,omitempty"`
+	Name           string                 `json:"name,omitempty"`
+	AllowedActions []string               `json:"allowedActions"`
+	EnablePrompt   bool                   `json:"enablePrompt"`
+	Config         map[string]interface{} `json:"config,omitempty"`
+	Slots          []SharedAgentSlot      `json:"slots,omitempty"`
+}
+
+// SharedAgentChannel is a channel provider the shared Agent is messaged
+// from. Its skill travels without the adapter; the adopter connects their
+// own channel on the copy.
+type SharedAgentChannel struct {
+	Provider       string `json:"provider"`
+	SkillID        string `json:"skillId"`
+	SkillVersion   string `json:"skillVersion"`
+	SourceIdentity string `json:"sourceIdentity,omitempty"`
+}
+
+// SharedAgentRoutine is one scheduled routine of a shared Agent: its
+// objective and one schedule-triggered activation. Run history, counters,
+// cursors and the creator's conversation never travel. Key is a stable short
+// id derived from the source objective.
+type SharedAgentRoutine struct {
+	Key             string                     `json:"key"`
+	Title           string                     `json:"title"`
+	Goal            string                     `json:"goal"`
+	SuccessCriteria map[string]interface{}     `json:"successCriteria,omitempty"`
+	Schedule        SharedAgentRoutineSchedule `json:"schedule"`
+	Task            SharedAgentRoutineTask     `json:"task"`
+}
+
+// SharedAgentRoutineSchedule is when a routine runs.
+type SharedAgentRoutineSchedule struct {
+	Cron     string `json:"cron"`
+	Timezone string `json:"timezone"`
+}
+
+// SharedAgentRoutineTask is the work each occurrence does.
+type SharedAgentRoutineTask struct {
+	Goal   string                    `json:"goal"`
+	Grants []SharedAgentRoutineGrant `json:"grants"`
+}
+
+// SharedAgentRoutineGrant is one action the creator's brief let the routine
+// perform without asking, by action and approved label. Its destinations and
+// tool pins are the creator's own and stay behind.
+type SharedAgentRoutineGrant struct {
+	Action string `json:"action"`
+	Label  string `json:"label"`
 }
 
 // SharedAgentExportSkill is an exported skill with its risk in the creator's
@@ -111,14 +157,16 @@ type SharedAgentExportSkill struct {
 	Risk skill.RiskLevel `json:"risk"`
 }
 
-// SharedAgentExcluded counts what stays with the source Agent.
+// SharedAgentExcluded counts what stays with the source Agent: its channel
+// routes (the adopter connects their own) and standing approvals.
 type SharedAgentExcluded struct {
 	Channels  int `json:"channels"`
-	Routines  int `json:"routines"`
 	Approvals int `json:"approvals"`
 }
 
-// SharedAgentRefusal names a skill that keeps the Agent from being shared.
+// SharedAgentRefusal names what the host keeps out of a share, such as an
+// app at a private address. The kernel itself refuses nothing but the
+// platform assistant.
 type SharedAgentRefusal struct {
 	SkillID string `json:"skillId"`
 	Name    string `json:"name"`
@@ -131,6 +179,8 @@ type SharedAgentExport struct {
 	Profile           SharedAgentProfile       `json:"profile"`
 	Grants            []SharedAgentExportSkill `json:"grants"`
 	AccountSkills     []SharedAgentExportSkill `json:"accountSkills"`
+	Channels          []SharedAgentChannel     `json:"channels"`
+	Routines          []SharedAgentRoutine     `json:"routines"`
 	Excluded          SharedAgentExcluded      `json:"excluded"`
 	DefinitionVersion string                   `json:"definitionVersion"`
 	Refusals          []SharedAgentRefusal     `json:"refusals"`
@@ -138,9 +188,7 @@ type SharedAgentExport struct {
 
 // RefuseSkill moves skillID out of the export's grants and account skills
 // into its refusals with reason, and reports whether it was there. The host
-// refuses what only it knows, such as a skill that is the creator's
-// workspace's own rather than a public catalog listing
-// (SharedAgentRefusalNotInCatalog).
+// refuses what only it knows.
 func (e *SharedAgentExport) RefuseSkill(skillID, reason string) bool {
 	if e == nil {
 		return false
@@ -181,16 +229,21 @@ type SharedAgentSource struct {
 // SharedAgentInstallRequest installs a copy in the adopter's scope.
 // IdempotencyKey derives the copy's ids, so a replay returns the same Agent.
 type SharedAgentInstallRequest struct {
-	Scope               models.Scope       `json:"scope"`
-	ActingUserID        string             `json:"actingUserId"`
-	IdempotencyKey      string             `json:"idempotencyKey"`
-	Source              SharedAgentSource  `json:"source"`
-	Profile             SharedAgentProfile `json:"profile"`
-	SpaceID             string             `json:"spaceId"`
-	DisplayName         string             `json:"displayName,omitempty"` // "" = Profile.DisplayName
-	Grants              []SharedAgentSkill `json:"grants"`
-	AccountSkills       []SharedAgentSkill `json:"accountSkills"`
-	ExpectedMaximumRisk skill.RiskLevel    `json:"expectedMaximumRisk,omitempty"`
+	Scope          models.Scope         `json:"scope"`
+	ActingUserID   string               `json:"actingUserId"`
+	IdempotencyKey string               `json:"idempotencyKey"`
+	Source         SharedAgentSource    `json:"source"`
+	Profile        SharedAgentProfile   `json:"profile"`
+	SpaceID        string               `json:"spaceId"`
+	DisplayName    string               `json:"displayName,omitempty"` // "" = Profile.DisplayName
+	Grants         []SharedAgentSkill   `json:"grants"`
+	AccountSkills  []SharedAgentSkill   `json:"accountSkills"`
+	Channels       []SharedAgentChannel `json:"channels,omitempty"`
+	// KeyCredentials are the adopter's own saved keys by skill id and key
+	// slot, each validated by the host as the adopter tenant's own vault
+	// credential. A key slot without one is installed empty.
+	KeyCredentials      map[string]map[string]skill.CredentialReference `json:"keyCredentials,omitempty"`
+	ExpectedMaximumRisk skill.RiskLevel                                 `json:"expectedMaximumRisk,omitempty"`
 }
 
 // SharedAgentPlannedSkill is one skill of an install plan as the adopter's
@@ -203,13 +256,17 @@ type SharedAgentPlannedSkill struct {
 	Reason    string          `json:"reason,omitempty"`
 }
 
-// SharedAgentPlannedSlot is one account slot the copy needs.
+// SharedAgentPlannedSlot is one credential slot the copy needs: an account
+// the adopter signs in to, or a key (Kind SharedAgentSlotKey) of
+// CredentialKind they save.
 type SharedAgentPlannedSlot struct {
-	SkillID       string `json:"skillId"`
-	Slot          string `json:"slot"`
-	Provider      string `json:"provider,omitempty"`
-	PersonAllowed bool   `json:"personAllowed"`
-	BindingID     string `json:"bindingId"`
+	SkillID        string `json:"skillId"`
+	Slot           string `json:"slot"`
+	Kind           string `json:"kind"`
+	CredentialKind string `json:"credentialKind,omitempty"`
+	Provider       string `json:"provider,omitempty"`
+	PersonAllowed  bool   `json:"personAllowed"`
+	BindingID      string `json:"bindingId"`
 }
 
 // SharedAgentInstallPlan is a resolved install: nothing is written yet. The
@@ -261,9 +318,11 @@ type SharedAgentUpdateRequest struct {
 
 // SharedAgentSpec is the kernel's view of one published version.
 type SharedAgentSpec struct {
-	Profile       SharedAgentProfile `json:"profile"`
-	Grants        []SharedAgentSkill `json:"grants"`
-	AccountSkills []SharedAgentSkill `json:"accountSkills"`
+	Profile       SharedAgentProfile   `json:"profile"`
+	Grants        []SharedAgentSkill   `json:"grants"`
+	AccountSkills []SharedAgentSkill   `json:"accountSkills"`
+	Channels      []SharedAgentChannel `json:"channels,omitempty"`
+	Routines      []SharedAgentRoutine `json:"routines,omitempty"`
 }
 
 // Kinds of a SharedAgentChange.
@@ -272,6 +331,9 @@ const (
 	SharedAgentChangeSkillAdded   = "skill_added"
 	SharedAgentChangeSkillRemoved = "skill_removed"
 	SharedAgentChangeSkillChanged = "skill_changed"
+	// A channel change only informs: the adopter connects their own.
+	SharedAgentChangeChannelAdded   = "channel_added"
+	SharedAgentChangeChannelRemoved = "channel_removed"
 )
 
 // SharedAgentChange is one difference between two published versions.
