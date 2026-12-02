@@ -35,25 +35,19 @@ upgrade-plan → upgrade
 
 An upgrade that requires review before it can be applied is refused with `428 Precondition Required` rather than being applied silently.
 
-### Credentials from a conversation
-
-`request_credential` asks the user to save one credential in the host vault through a durable in-chat card: an API key, token, key pair, cloud or database credentials, a website login or a payment card. It is not Skill setup: built-in Skills such as the live browser are always installed, and nothing about a binding changes. Agents use it whenever work needs a secret for a service that no connected app or Skill covers; they never ask for secrets in chat or write them into workspace or sandbox files.
-
-Its input is `type`, one of the host's requestable credential types, an optional `service` shown to the user (for example `Alpaca`), an optional `website` (the exact page origin, required by types that are saved per website), `fields` for a type whose fields the request names (each `{name, secure}`), and a `reason` shown to the user. When no specific type fits, agents request the host's key-value type with named fields. It never accepts or returns secret values.
-
-The host supplies its requestable types with `Engine.SetCredentialTypes`: each has an `id`, a `label`, and whether it is saved per `website` or takes `namedFields`. The kernel knows no credential types of its own; without the host list every request is refused with an explanation.
-
-A pending request parks the Run with wake condition `credential_request`. The host verifies the credential the user saved or picked (or that the user dismissed the card), then calls `ResolveCredentialRequest` with that credential's id and name, which resumes the Run with guidance naming it. When the Run has already ended, the result reports `continued: false` and the host starts a new reply. Requests appear on conversation change sets as `credentialRequests`.
-
 ### Connecting an app from a conversation
 
 `find_apps` and `request_connection` let every Agent connect a remote MCP server (a connected app) without leaving the chat. The host supplies the catalog with `Engine.SetAppCatalog`. `find_apps {query, limit}` lists catalog entries with their sign-in kind and whether a connection the Run may use already covers them (then with their `mcp.<slug>.*` tool names). `request_connection {app}` takes a catalog slug or `{"address": "https://..."}`. When the app is already connected for the Run it returns the tools instead of a card. Otherwise it saves a Skill setup request of kind `connect_app` (target `openseal.mcp`, with an `app` description) and parks the Run with wake condition `connect_app`. One pending card per app per conversation is reused.
 
 The host calls `ResolveConnectAppRequest` (or `ReconcileConnectAppRequests` after a connection becomes active). Resolution requires the host binding provider, asked for the requesting Run, to supply a connection for that app, and records its binding as the resolution. Resolving or dismissing resumes the Run with guidance. `continued: false` means the Run already ended and the host starts a new reply.
 
+### Service connections
+
+When no catalog app covers a service, `request_connection {app: {service: {...}}}` saves a definition for the Agent or Team (name, title, kind, `signIn`, fields, notes, verify command) and shows a connect card; the person's values are an app account on the host, never seen by the model. `signIn` is `api-key`, `secrets` or `database` for values a command uses (mounted under `/run/secrets/<name>/` by `run_command {connections}`, checked with `verify_connection`), or `website-login` (with `website`, an https origin) or `payment-card` for the live browser. Those two have fixed fields the kernel fills, are never mounted in the sandbox, and are ready as soon as the person saves them. `update_connection` fixes a definition without asking the person again. The host resolves a card with `ResolveServiceConnectionRequest`.
+
 ### Interaction requests never end a Run
 
-When `request_setup`, `request_credential` or `request_connection` cannot create its card, the action still succeeds with a `refused` result whose message the model explains to the user. A failed interaction request is never a terminal action failure.
+When `request_setup`, `request_connection` or `update_connection` cannot create its card, the action still succeeds with a `refused` result whose message the model explains to the user. A failed interaction request is never a terminal action failure.
 
 ### Setup from a conversation
 

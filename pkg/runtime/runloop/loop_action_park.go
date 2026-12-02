@@ -16,12 +16,11 @@ import (
 // the pending card a terminal call opened, the approval park at step end, and
 // the re-plan after a failed park CAS. The governed executor embeds it.
 type governedParker struct {
-	actions     models.ActionStore
-	setups      models.SkillSetupRequestStore
-	credentials models.CredentialRequestStore
-	approvals   *action.ApprovalCoordinator
-	children    []ChildRunCall
-	now         func() time.Time
+	actions   models.ActionStore
+	setups    models.SkillSetupRequestStore
+	approvals *action.ApprovalCoordinator
+	children  []ChildRunCall
+	now       func() time.Time
 }
 
 // ChildRunCall is a governed action whose succeeded call starts a child Run
@@ -43,7 +42,7 @@ func newGovernedParker(store models.KernelStore, approvals *action.ApprovalCoord
 	if now == nil {
 		now = time.Now
 	}
-	return governedParker{actions: store, setups: store, credentials: store, approvals: approvals, children: children, now: now}
+	return governedParker{actions: store, setups: store, approvals: approvals, children: children, now: now}
 }
 
 // childRunCall is the ChildRunCall that claims call, or nil.
@@ -82,7 +81,7 @@ const governedMaintenanceWaitSummary = "Waiting for a tool that is being updated
 const governedHumanInterventionWakeType = "human_intervention"
 
 // governedCardWait returns the pending card the terminal call opened, if
-// any: a human intervention, a credential request, a connect app card, a
+// any: a human intervention, a connect app card, a
 // running child Run (ChildRunCall), or a connect account card of a parked call. Every check reads the durable
 // record, so a card settled before this point never parks the Run.
 func (p *governedParker) governedCardWait(ctx context.Context, run *models.AgentRun, call *models.ActionCall) (*models.WakeCondition, string, error) {
@@ -96,11 +95,6 @@ func (p *governedParker) governedCardWait(ctx context.Context, run *models.Agent
 		}
 		if skillbinding.InteractionRequestRefused(call) {
 			return nil, "", nil
-		}
-		if p.credentials != nil {
-			if request := skillbinding.PendingCredentialRequestFromAction(ctx, p.credentials, call); request != nil {
-				return &models.WakeCondition{Type: skillbinding.CredentialRequestWakeType, Reference: request.ID}, "Waiting for the user to save a requested credential", nil
-			}
 		}
 		if request := skillbinding.PendingConnectAppRequestFromAction(ctx, p.setups, call); request != nil {
 			return &models.WakeCondition{Type: skillbinding.ConnectAppWakeType, Reference: request.ID}, "Waiting for the user to connect " + request.SkillName, nil
@@ -416,16 +410,6 @@ func (p *governedParker) settledText(ctx context.Context, run *models.AgentRun, 
 			return ""
 		}
 		switch call.Action {
-		case agentrun.SkillActionRequestCredential:
-			id := agentrun.InteractionRequestID(call, "credentialRequest")
-			if id == "" || p.credentials == nil {
-				return ""
-			}
-			request, err := p.credentials.GetCredentialRequest(ctx, call.Scope, id)
-			if err != nil || request == nil || request.RunID != call.RunID || request.Status == models.CredentialRequestStatusPending {
-				return ""
-			}
-			return skillbinding.CredentialRequestResolutionInstruction(request)
 		case agentrun.SkillActionRequestConnection, agentrun.SkillActionUpdateConnection:
 			id := agentrun.InteractionRequestID(call, "setupRequest")
 			if id == "" || p.setups == nil {

@@ -61,7 +61,6 @@ func SkillManagementSkill() *skill.Definition {
 		Actions: map[string]skill.Action{
 			SkillActionDiscoverBinding:            skillDiscoveryAction(),
 			agentrun.SkillActionRequestSetup:      skillSetupAction(),
-			agentrun.SkillActionRequestCredential: credentialRequestAction(),
 			SkillActionListSetupRequests:          skillListSetupRequestsAction(),
 			SkillActionFindApps:                   findAppsAction(),
 			agentrun.SkillActionRequestConnection: requestConnectionAction(),

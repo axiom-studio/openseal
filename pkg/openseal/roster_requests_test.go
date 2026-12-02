@@ -69,20 +69,11 @@ func TestRequestsAreListedByTheConversationUmbrella(t *testing.T) {
 			SkillID: "vercel.reader", SkillVersion: "1.0.0", SkillName: "Vercel", Reason: "Connect Vercel", Status: "pending", Revision: 1, CreatedAt: now, UpdatedAt: now}, 0); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.SaveCredentialRequest(ctx, &models.CredentialRequest{ID: "credential-" + chat, Scope: scope, Owner: owner, DeploymentID: owner.ID, AgentID: "member",
-			ConversationID: chat, TriggerMessageID: "ask", RunID: "run", ActionCallID: "secret-" + chat, CredentialType: "payment_card", Reason: "Pay",
-			Status: models.CredentialRequestStatusPending, Revision: 1, CreatedAt: now, UpdatedAt: now}, 0); err != nil {
-			t.Fatal(err)
-		}
 	}
 	for chat, owner := range map[string]ObjectiveOwner{"team-chat": crew, "own-chat": agentOwner("member")} {
 		setups, err := engine.ListSkillSetupRequests(ctx, scope, owner, chat)
 		if err != nil || len(setups) != 1 || setups[0].ID != "setup-"+chat {
 			t.Fatalf("%s setups = %#v, %v", chat, setups, err)
-		}
-		credentials, err := engine.ListCredentialRequests(ctx, scope, owner, chat)
-		if err != nil || len(credentials) != 1 || credentials[0].ID != "credential-"+chat {
-			t.Fatalf("%s credentials = %#v, %v", chat, credentials, err)
 		}
 		if _, err := engine.GetSkillSetupRequest(ctx, scope, owner, "setup-"+chat); err != nil {
 			t.Fatalf("%s get: %v", chat, err)
@@ -91,9 +82,6 @@ func TestRequestsAreListedByTheConversationUmbrella(t *testing.T) {
 	for chat, outsider := range map[string]ObjectiveOwner{"team-chat": agentOwner("member"), "own-chat": crew} {
 		if _, err := engine.ListSkillSetupRequests(ctx, scope, outsider, chat); !errors.Is(err, models.ErrConversationNotFound) {
 			t.Fatalf("%s outsider setups err = %v", chat, err)
-		}
-		if _, err := engine.ListCredentialRequests(ctx, scope, outsider, chat); !errors.Is(err, models.ErrConversationNotFound) {
-			t.Fatalf("%s outsider credentials err = %v", chat, err)
 		}
 		if _, err := engine.GetSkillSetupRequest(ctx, scope, outsider, "setup-"+chat); err == nil {
 			t.Fatalf("%s request read under another umbrella", chat)

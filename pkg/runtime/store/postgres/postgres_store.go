@@ -408,9 +408,6 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.migrateConversationApprovalMode(ctx, tx); err != nil {
 		return fmt.Errorf("conversation approval mode migration: %w", err)
 	}
-	if err := s.migrateCredentialRequests(ctx, tx); err != nil {
-		return fmt.Errorf("credential request migration: %w", err)
-	}
 	if err := s.migrateWorkSignals(ctx, tx); err != nil {
 		return fmt.Errorf("work signal migration: %w", err)
 	}
@@ -489,11 +486,11 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.migrateCompletionReviewRemoval(ctx, tx); err != nil {
 		return fmt.Errorf("completion review removal migration: %w", err)
 	}
-	if err := s.migrateCredentialRequestTypes(ctx, tx); err != nil {
-		return fmt.Errorf("credential request type migration: %w", err)
-	}
 	if err := s.migrateServiceConnections(ctx, tx); err != nil {
 		return fmt.Errorf("service connection migration: %w", err)
+	}
+	if err := s.migrateRemoveCredentialRequests(ctx, tx); err != nil {
+		return fmt.Errorf("credential request removal migration: %w", err)
 	}
 	var schemaVersion int64
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM `+s.table("schema_migrations")).Scan(&schemaVersion); err != nil {
@@ -526,8 +523,9 @@ func (s *Store) postgresMigrationApplied(ctx context.Context, query sqlstore.Row
 // 16, 18, 23, 36, 37 and 55 (Projects, source monitors, outreach, Project
 // activity, the Project contract, Project run refs, Project Skill
 // references) with kernel Projects; 20 and 22 (event source checkpoints,
-// subscriptions and health) with the Runbook event router. Older databases
-// may retain them; fresh databases omit them.
+// subscriptions and health) with the Runbook event router; 62 and 89
+// (credential requests and their types) with request_credential. Older
+// databases may retain them; fresh databases omit them.
 func (s *Store) postgresSchemaCurrent(ctx context.Context, query sqlstore.RowQuerier) (bool, int64, error) {
 	var relation sql.NullString
 	if err := query.QueryRowContext(ctx, `SELECT to_regclass($1)`, s.schema+".schema_migrations").Scan(&relation); err != nil {
@@ -539,12 +537,12 @@ func (s *Store) postgresSchemaCurrent(ctx context.Context, query sqlstore.RowQue
 	var knownVersions, schemaVersion int64
 	if err := query.QueryRowContext(ctx, `
 		SELECT
-			COUNT(*) FILTER (WHERE version BETWEEN 1 AND $1 AND version NOT IN (13, 14, 16, 18, 20, 22, 23, 29, 30, 31, 34, 36, 37, 47, 49, 51, 55)),
+			COUNT(*) FILTER (WHERE version BETWEEN 1 AND $1 AND version NOT IN (13, 14, 16, 18, 20, 22, 23, 29, 30, 31, 34, 36, 37, 47, 49, 51, 55, 62, 89)),
 			COALESCE(MAX(version), 0)
 		FROM `+s.table("schema_migrations"), currentPostgresSchemaVersion).Scan(&knownVersions, &schemaVersion); err != nil {
 		return false, 0, err
 	}
-	return knownVersions == currentPostgresSchemaVersion-17, schemaVersion, nil
+	return knownVersions == currentPostgresSchemaVersion-19, schemaVersion, nil
 }
 
 func (s *Store) recordMigrationOutcome(phase MigrationPhase, stats MigrationStats) {

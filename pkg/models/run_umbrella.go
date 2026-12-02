@@ -94,8 +94,8 @@ func OwnerOfSkillUmbrella(umbrella skill.Umbrella) ObjectiveOwner {
 	return ObjectiveOwner{Type: OwnerType(umbrella.Kind), ID: umbrella.ID}
 }
 
-// InteractionRunResumable reports whether a settled setup, connection or
-// credential request may resume run: the run still acts as agentID under the
+// InteractionRunResumable reports whether a settled setup or connection
+// request may resume run: the run still acts as agentID under the
 // umbrella of the chat the request was made in (owner, or the builder's own
 // chat for a request it made for another Agent). A member removed from its
 // Team, or a Team that is no longer active, makes the request settle without

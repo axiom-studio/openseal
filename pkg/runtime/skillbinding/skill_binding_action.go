@@ -101,7 +101,7 @@ func (v *ActionValidator) ValidateActionProposal(ctx context.Context, input agen
 		"resourceType": "skill_binding", "operation": input.Bound.Action.Name, "deploymentId": member,
 	}
 	switch input.Bound.Action.Name {
-	case agentrun.SkillActionRequestSetup, agentrun.SkillActionRequestCredential, agentrun.SkillActionRequestConnection, agentrun.SkillActionUpdateConnection:
+	case agentrun.SkillActionRequestSetup, agentrun.SkillActionRequestConnection, agentrun.SkillActionUpdateConnection:
 		// Invalid interaction arguments are explained by the model from the
 		// action result; they never block the proposal or end the Run.
 		return nil, nil
@@ -163,8 +163,6 @@ type ActionDispatcher struct {
 	apps      *AppCatalogRef
 	accounts  AccountAvailability
 	agents    *kernelagent.Registry
-	// credentialTypes are the host's types request_credential may ask for.
-	credentialTypes *CredentialTypesRef
 }
 
 // UseAgentRegistry lets a builder act for another Agent (targetAgentId).
@@ -253,17 +251,15 @@ func (d *ActionDispatcher) DispatchAction(ctx context.Context, input agentrun.Ac
 	}
 	scope := skill.ScopeReference{Kind: input.Call.Scope.Kind, ID: input.Call.Scope.ID}
 	switch input.Bound.Action.Name {
-	case agentrun.SkillActionRequestSetup, agentrun.SkillActionRequestCredential, agentrun.SkillActionRequestConnection, agentrun.SkillActionUpdateConnection:
+	case agentrun.SkillActionRequestSetup, agentrun.SkillActionRequestConnection, agentrun.SkillActionUpdateConnection:
 		var result map[string]interface{}
 		switch input.Bound.Action.Name {
 		case agentrun.SkillActionRequestSetup:
 			result, err = d.requestSkillSetup(ctx, input, run, member, umbrella, owner)
 		case agentrun.SkillActionRequestConnection:
 			result, err = d.requestConnection(ctx, input, run, member, umbrella, owner)
-		case agentrun.SkillActionUpdateConnection:
-			result, err = d.updateConnection(ctx, input, run, member, umbrella, owner)
 		default:
-			result, err = d.requestCredential(ctx, input, run, member, umbrella)
+			result, err = d.updateConnection(ctx, input, run, member, umbrella, owner)
 		}
 		if err != nil && ctx.Err() == nil {
 			return interactionRequestRefusalResult(err), nil
@@ -640,5 +636,5 @@ func isSkillBindingAction(bound *skill.BoundAction) bool {
 			return false
 		}
 	}
-	return bound.Action.Name == SkillActionListSetupRequests || bound.Action.Name == agentrun.SkillActionRequestSetup || bound.Action.Name == agentrun.SkillActionRequestCredential || bound.Action.Name == agentrun.SkillActionRequestConnection || bound.Action.Name == agentrun.SkillActionUpdateConnection || bound.Action.Name == SkillActionFindApps || bound.Action.Name == SkillActionDiscoverBinding || bound.Action.Name == SkillActionUpsertBinding || bound.Action.Name == SkillActionDisableBinding
+	return bound.Action.Name == SkillActionListSetupRequests || bound.Action.Name == agentrun.SkillActionRequestSetup || bound.Action.Name == agentrun.SkillActionRequestConnection || bound.Action.Name == agentrun.SkillActionUpdateConnection || bound.Action.Name == SkillActionFindApps || bound.Action.Name == SkillActionDiscoverBinding || bound.Action.Name == SkillActionUpsertBinding || bound.Action.Name == SkillActionDisableBinding
 }

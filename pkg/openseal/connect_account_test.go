@@ -161,13 +161,6 @@ func TestConnectAppAndManagerCardAuthority(t *testing.T) {
 		t.Fatalf("stranger dismissed a per_person app card: %v", err)
 	}
 
-	credentialCtx, _, credentialEngine, credentialRun, credential := waitingCredentialRequestFixture(t)
-	if _, err := credentialEngine.ResolveCredentialRequest(credentialCtx, credentialRun.Scope, agentOwner("agent"), credential.ID, 1, InteractionResolver{UserID: "7"}, savedLogin); !errors.Is(err, ErrInteractionNotAuthorized) {
-		t.Fatalf("non-manager resolved a credential card: %v", err)
-	}
-	if _, err := credentialEngine.ResolveCredentialRequest(credentialCtx, credentialRun.Scope, agentOwner("agent"), credential.ID, 1, InteractionResolver{UserID: "7"}, CredentialRequestOutcome{Dismiss: true}); !errors.Is(err, ErrInteractionNotAuthorized) {
-		t.Fatalf("non-manager dismissed a credential card: %v", err)
-	}
 }
 
 // Settling one card settles the same request of another run in the chat and

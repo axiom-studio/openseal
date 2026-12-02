@@ -17,7 +17,7 @@ type interactionUmbrellaRow struct {
 	scopeKind, scopeID, id, deploymentID, conversationID, status, payload string
 }
 
-// StampInteractionUmbrellas moves setup and credential requests to their
+// StampInteractionUmbrellas moves setup requests to their
 // conversation's umbrella. A pending request gets owner = the conversation's
 // owner, deployment_id = its ID and agentId = the member that asked, or is
 // dismissed when that member is no longer on the roster. Settled requests
@@ -29,7 +29,7 @@ func StampInteractionUmbrellas(ctx context.Context, db ExecQuerier, table func(s
 	if sqlite {
 		unstamped, payloadValue = `json_type(payload, '$.owner') IS NULL`, placeholder(1)
 	}
-	for _, name := range []string{"skill_setup_requests", "credential_requests"} {
+	for _, name := range []string{"skill_setup_requests"} {
 		if _, err := db.ExecContext(ctx, `DELETE FROM `+table(name)+` WHERE status <> 'pending' AND `+unstamped); err != nil {
 			return err
 		}

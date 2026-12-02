@@ -136,10 +136,9 @@ func TestRepeatEffectOf(t *testing.T) {
 		{"governed unknown side effect fails closed", LoopToolGoverned, "", false, repeatGovernedOperation("x", "y"), RepeatEffectWrite},
 		{"governed repeatable write", LoopToolGoverned, capability.SideEffectWrite, true, repeatGovernedOperation("live-browser", "click"), RepeatEffectStateful},
 		{"governed repeatable read stays read", LoopToolGoverned, capability.SideEffectRead, true, repeatGovernedOperation("live-browser", "snapshot"), RepeatEffectRead},
-		{"card credential", LoopToolGoverned, capability.SideEffectWrite, false, repeatGovernedOperation(models.SkillManagementSkillID, agentrun.SkillActionRequestCredential), RepeatEffectControl},
 		{"card setup", LoopToolGoverned, capability.SideEffectWrite, false, repeatGovernedOperation(models.SkillManagementSkillID, agentrun.SkillActionRequestSetup), RepeatEffectControl},
 		{"card connection", LoopToolGoverned, capability.SideEffectWrite, false, repeatGovernedOperation(models.SkillManagementSkillID, agentrun.SkillActionRequestConnection), RepeatEffectControl},
-		{"same action name on another skill is not a card", LoopToolGoverned, capability.SideEffectWrite, false, repeatGovernedOperation("other", agentrun.SkillActionRequestCredential), RepeatEffectWrite},
+		{"same action name on another skill is not a card", LoopToolGoverned, capability.SideEffectWrite, false, repeatGovernedOperation("other", agentrun.SkillActionRequestConnection), RepeatEffectWrite},
 
 		{"host list_directory", LoopToolHost, capability.SideEffectRead, false, workspace.OperationListDirectory, RepeatEffectRead},
 		{"host read_file", LoopToolHost, capability.SideEffectRead, false, workspace.OperationReadFile, RepeatEffectRead},

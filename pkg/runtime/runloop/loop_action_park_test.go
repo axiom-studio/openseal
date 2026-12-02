@@ -14,12 +14,11 @@ import (
 // fakeGovernedCards serves card requests by id, without the store's
 // validation, for the card checks of governedParker.
 type fakeGovernedCards struct {
-	setups      map[string]*models.SkillSetupRequest
-	credentials map[string]*models.CredentialRequest
+	setups map[string]*models.SkillSetupRequest
 }
 
 func newFakeGovernedCards() *fakeGovernedCards {
-	return &fakeGovernedCards{setups: map[string]*models.SkillSetupRequest{}, credentials: map[string]*models.CredentialRequest{}}
+	return &fakeGovernedCards{setups: map[string]*models.SkillSetupRequest{}}
 }
 
 func (f *fakeGovernedCards) GetSkillSetupRequest(_ context.Context, _ models.Scope, id string) (*models.SkillSetupRequest, error) {
@@ -35,20 +34,6 @@ func (f *fakeGovernedCards) ListSkillSetupRequests(context.Context, models.Scope
 func (f *fakeGovernedCards) SaveSkillSetupRequest(context.Context, *models.SkillSetupRequest, int64) error {
 	return nil
 }
-func (f *fakeGovernedCards) GetCredentialRequest(_ context.Context, _ models.Scope, id string) (*models.CredentialRequest, error) {
-	if r := f.credentials[id]; r != nil {
-		copied := *r
-		return &copied, nil
-	}
-	return nil, nil
-}
-func (f *fakeGovernedCards) ListCredentialRequests(context.Context, models.Scope, string, string) ([]*models.CredentialRequest, error) {
-	return nil, nil
-}
-func (f *fakeGovernedCards) SaveCredentialRequest(context.Context, *models.CredentialRequest, int64) error {
-	return nil
-}
-
 // fakeGovernedActions serves action calls by id; every other ActionStore
 // method is unused by these tests.
 type fakeGovernedActions struct {
@@ -76,11 +61,6 @@ func governedCardCall(id, action string, status models.ActionCallStatus, output 
 	}
 }
 
-func credentialCardCall(id string) *models.ActionCall {
-	return governedCardCall(id, agentrun.SkillActionRequestCredential, models.ActionCallStatusSucceeded,
-		map[string]interface{}{"credentialRequest": map[string]interface{}{"id": "credential-" + id}})
-}
-
 func connectAppCardCall(id string) *models.ActionCall {
 	return governedCardCall(id, agentrun.SkillActionRequestConnection, models.ActionCallStatusSucceeded,
 		map[string]interface{}{"setupRequest": map[string]interface{}{"id": "setup-" + id}})
@@ -97,13 +77,6 @@ func humanCardCall(id string) *models.ActionCall {
 	call := governedCardCall(id, "open_page", models.ActionCallStatusSucceeded, map[string]interface{}{"requiresHuman": true})
 	call.SkillID = "browser"
 	return call
-}
-
-func (f *fakeGovernedCards) addCredential(call *models.ActionCall, status string) {
-	f.credentials["credential-"+call.ID] = &models.CredentialRequest{
-		ID: "credential-" + call.ID, Scope: governedCardScope, RunID: call.RunID, ActionCallID: call.ID,
-		CredentialType: "payment_card", Status: status, Revision: 1,
-	}
 }
 
 func (f *fakeGovernedCards) addConnectApp(call *models.ActionCall, status string) {
@@ -130,7 +103,7 @@ func cardParkerAt(now func() time.Time, cards *fakeGovernedCards, calls ...*mode
 	for _, call := range calls {
 		actions.calls[call.ID] = call
 	}
-	return governedParker{actions: actions, setups: cards, credentials: cards, now: now}
+	return governedParker{actions: actions, setups: cards, now: now}
 }
 
 func requireCardWait(t *testing.T, p governedParker, run *models.AgentRun, call *models.ActionCall, wantType, wantReference, wantSummary string) {
@@ -167,17 +140,6 @@ func TestCardWaitHumanIntervention(t *testing.T) {
 	requireCardWait(t, p, run, call, "", "", "")
 }
 
-func TestCardWaitCredentialRequest(t *testing.T) {
-	cards := newFakeGovernedCards()
-	call := credentialCardCall("call-1")
-	cards.addCredential(call, models.CredentialRequestStatusPending)
-	p := cardParker(cards)
-	requireCardWait(t, p, governedCardRun(), call, skillbinding.CredentialRequestWakeType, "credential-call-1", "Waiting for the user to save a requested credential")
-
-	cards.credentials["credential-call-1"].Status = models.CredentialRequestStatusResolved
-	requireCardWait(t, p, governedCardRun(), call, "", "", "")
-}
-
 func TestCardWaitConnectApp(t *testing.T) {
 	cards := newFakeGovernedCards()
 	call := connectAppCardCall("call-1")
@@ -202,9 +164,9 @@ func TestCardWaitConnectAccount(t *testing.T) {
 
 func TestRefusedInteractionDoesNotPark(t *testing.T) {
 	cards := newFakeGovernedCards()
-	call := credentialCardCall("call-1")
+	call := connectAppCardCall("call-1")
 	call.Output["refused"] = map[string]interface{}{"message": "No chat to show the card in."}
-	cards.addCredential(call, models.CredentialRequestStatusPending)
+	cards.addConnectApp(call, "pending")
 	requireCardWait(t, cardParker(cards), governedCardRun(), call, "", "", "")
 }
 
@@ -221,7 +183,7 @@ func TestPlanParkApprovalBeforeCardFirstInOrder(t *testing.T) {
 	p := cardParker(newFakeGovernedCards())
 	run := governedCardRun()
 	card := func(id string) GovernedToolOutcome {
-		return governedCardOutcome("tool-"+id, &models.ActionCall{ID: id}, &models.WakeCondition{Type: skillbinding.CredentialRequestWakeType, Reference: "credential-" + id}, "card "+id)
+		return governedCardOutcome("tool-"+id, &models.ActionCall{ID: id}, &models.WakeCondition{Type: skillbinding.ConnectAppWakeType, Reference: "setup-" + id}, "card "+id)
 	}
 	approval := func(id string) GovernedToolOutcome {
 		return governedApprovalOutcome("tool-"+id, &models.ActionCall{ID: id}, &models.ApprovalCheckpoint{ID: "approval-" + id, Summary: "send " + id})
@@ -241,7 +203,7 @@ func TestPlanParkApprovalBeforeCardFirstInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.Park == nil || plan.Park.Status != models.AgentRunStatusWaitingForEvent || plan.Park.Wake.Reference != "credential-c1" || plan.Park.Summary != "card c1" {
+	if plan.Park == nil || plan.Park.Status != models.AgentRunStatusWaitingForEvent || plan.Park.Wake.Reference != "setup-c1" || plan.Park.Summary != "card c1" {
 		t.Fatalf("card plan = %#v", plan.Park)
 	}
 
@@ -417,10 +379,6 @@ func TestReplanParkNilWhenCardSettled(t *testing.T) {
 		wake   string
 	}
 	cards := []card{
-		{name: "credential request", call: credentialCardCall("call-1"), add: (*fakeGovernedCards).addCredential, wake: skillbinding.CredentialRequestWakeType,
-			settle: func(f *fakeGovernedCards, c *models.ActionCall, _ *models.AgentRun) {
-				f.credentials["credential-"+c.ID].Status = models.CredentialRequestStatusResolved
-			}},
 		{name: "connect app", call: connectAppCardCall("call-1"), add: (*fakeGovernedCards).addConnectApp, wake: skillbinding.ConnectAppWakeType,
 			settle: func(f *fakeGovernedCards, c *models.ActionCall, _ *models.AgentRun) {
 				f.setups["setup-"+c.ID].Status = "resolved"
@@ -482,22 +440,22 @@ func TestSettledTextFromInterventionElseRecord(t *testing.T) {
 	p := cardParker(fake)
 	run := governedCardRun()
 
-	credential := credentialCardCall("credential-call")
-	fake.addCredential(credential, models.CredentialRequestStatusPending)
+	card := connectAppCardCall("card-call")
+	fake.addConnectApp(card, "pending")
 	settled := []models.AgentRunIntervention{
-		{ID: "credential-request-result:old", ActionCallID: credential.ID, Instruction: "older"},
+		{ID: "connect-app-result:old", ActionCallID: card.ID, Instruction: "older"},
 		{ID: "other", ActionCallID: "other-call", Instruction: "not this call"},
-		{ID: "credential-request-result:new", ActionCallID: credential.ID, Instruction: "The user saved their card."},
+		{ID: "connect-app-result:new", ActionCallID: card.ID, Instruction: "The user saved their card."},
 	}
-	if got := p.settledText(ctx, run, credential, settled); got != "The user saved their card." {
+	if got := p.settledText(ctx, run, card, settled); got != "The user saved their card." {
 		t.Fatalf("from intervention = %q", got)
 	}
-	if got := p.settledText(ctx, run, credential, nil); got != "" {
+	if got := p.settledText(ctx, run, card, nil); got != "" {
 		t.Fatalf("pending request = %q; want none", got)
 	}
-	fake.credentials["credential-"+credential.ID].Status = models.CredentialRequestStatusDismissed
-	if got, want := p.settledText(ctx, run, credential, nil), skillbinding.CredentialRequestResolutionInstruction(fake.credentials["credential-"+credential.ID]); got != want {
-		t.Fatalf("credential record = %q; want %q", got, want)
+	fake.setups["setup-"+card.ID].Status = "dismissed"
+	if got, want := p.settledText(ctx, run, card, nil), skillbinding.ConnectAppResolutionInstruction(fake.setups["setup-"+card.ID], nil); got != want {
+		t.Fatalf("card record = %q; want %q", got, want)
 	}
 
 	app := connectAppCardCall("app-call")

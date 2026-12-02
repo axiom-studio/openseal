@@ -657,9 +657,6 @@ func (w *Worker) prepareActionOutcome(ctx context.Context, call *models.ActionCa
 			updatedRun.HumanInterventions = append(updatedRun.HumanInterventions, *request)
 			eventType = "action.human_intervention_required"
 			summary = request.Summary
-		} else if request := skillbinding.PendingCredentialRequestFromAction(ctx, w.store, updatedCall); request != nil {
-			eventType = "action.credential_requested"
-			summary = "Waiting for the user to save a requested credential"
 		} else if request := skillbinding.PendingConnectAppRequestFromAction(ctx, w.store, updatedCall); request != nil {
 			eventType = "action.connection_requested"
 			summary = "Waiting for the user to connect " + request.SkillName

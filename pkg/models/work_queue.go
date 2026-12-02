@@ -36,7 +36,7 @@ const (
 	// WorkFamilyApproval covers approval_checkpoints.
 	WorkFamilyApproval WorkFamily = "approval"
 	// WorkFamilyConversation covers conversations, channel messages and the
-	// in-chat Skill setup and credential requests.
+	// in-chat Skill setup and connection requests.
 	WorkFamilyConversation WorkFamily = "conversation"
 	// WorkFamilyExternal covers the external conversation inbox, deliveries,
 	// endpoints and callback events.

@@ -299,11 +299,6 @@ func TestConversationChangesProjectTeamMemberRequests(t *testing.T) {
 			SkillID: "vercel.reader", SkillVersion: "1.0.0", SkillName: "Vercel", Reason: "Connect Vercel", Status: "pending", Revision: 1, CreatedAt: now, UpdatedAt: now}, 0); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.SaveCredentialRequest(ctx, &models.CredentialRequest{ID: "credential-" + deployment, Scope: scope, Owner: owner, DeploymentID: owner.ID, AgentID: deployment,
-			ConversationID: conversation.ID, TriggerMessageID: posted.Message.ID, RunID: "run", ActionCallID: "secret-" + deployment, CredentialType: "payment_card", Reason: "Pay",
-			Status: models.CredentialRequestStatusPending, Revision: 1, CreatedAt: now, UpdatedAt: now}, 0); err != nil {
-			t.Fatal(err)
-		}
 	}
 	set, err := changes.ListChanges(ctx, runtimeconversation.ChangeRequest{Scope: scope, ConversationID: conversation.ID})
 	if err != nil {
@@ -312,16 +307,13 @@ func TestConversationChangesProjectTeamMemberRequests(t *testing.T) {
 	if len(set.SkillSetupRequests) != 1 || set.SkillSetupRequests[0].ID != "setup-member" {
 		t.Fatalf("team setup requests = %#v", set.SkillSetupRequests)
 	}
-	if len(set.CredentialRequests) != 1 || set.CredentialRequests[0].ID != "credential-member" {
-		t.Fatalf("team credential requests = %#v", set.CredentialRequests)
-	}
 	// A paused Team's members keep their pending requests in the chat.
 	team.Status = kernelteam.DeploymentPaused
 	set, err = changes.ListChanges(ctx, runtimeconversation.ChangeRequest{Scope: scope, ConversationID: conversation.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(set.SkillSetupRequests) != 1 || len(set.CredentialRequests) != 1 {
-		t.Fatalf("paused team requests = %#v / %#v", set.SkillSetupRequests, set.CredentialRequests)
+	if len(set.SkillSetupRequests) != 1 {
+		t.Fatalf("paused team requests = %#v", set.SkillSetupRequests)
 	}
 }
