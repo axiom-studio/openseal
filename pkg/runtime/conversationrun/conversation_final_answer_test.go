@@ -729,3 +729,15 @@ func TestKernelFinalWithoutAnswerKeepsItsOutput(t *testing.T) {
 		}
 	})
 }
+
+func TestOnlyBlocksCountsAnHTMLBlockAsABlock(t *testing.T) {
+	for reply, want := range map[string]bool{
+		":::html{#calc title=Calculator}\n<p>x</p>\n:::\n":          true,
+		"Here.\n\n:::html{#calc title=Calculator}\n<p>x</p>\n:::\n": false,
+		"Just text.": false,
+	} {
+		if got := onlyBlocks(reply); got != want {
+			t.Errorf("onlyBlocks(%q) = %v, want %v", reply, got, want)
+		}
+	}
+}

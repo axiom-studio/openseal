@@ -104,6 +104,7 @@ var paritySeeds = []string{
 		"value":"14°C","line":"Clear","detail":"High 19°C","chip":{"text":"14% rain","tone":"positive"}}]}}`,
 	`{"id":"a","type":"converter","summary":"s","converter":{"from":{"code":"USD","label":"US dollar","symbol":"$"},"to":{"code":"EUR","label":"Euro","symbol":"€"},
 		"rate":0.9117,"amount":100,"asOf":"2026-11-19","note":"n"}}`,
+	`{"id":"a","type":"html","title":"T","summary":"s","html":{"html":"<p>Hi</p>","height":420}}`,
 	`{"id":"a","type":"map","summary":"s","map":{"pins":[{"id":"x","place":"place:4b2f9c0e1a77","label":"L","detail":"d"}],"connect":true}}`,
 }
 

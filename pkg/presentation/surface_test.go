@@ -54,7 +54,7 @@ func TestValidate(t *testing.T) {
 		{"wrong schema", Surface{Schema: "openseal.dev/presentation/v1", Title: "x", State: StateReady, Components: []Component{note("a")}}, ValidateOptions{}, "schema"},
 		{"no components", one(), ValidateOptions{}, "at least one component"},
 		{"bad state", Surface{Schema: Schema, Title: "x", State: "done", Components: []Component{note("a")}}, ValidateOptions{}, `"done" is not one of streaming, ready`},
-		{"only an unknown type", one(Component{ID: "x", Type: "html", Text: "<b>"}), ValidateOptions{}, "at least one component with a type from the list"},
+		{"only an unknown type", one(Component{ID: "x", Type: "canvas", Text: "<b>"}), ValidateOptions{}, "at least one component with a type from the list"},
 		{"unknown type left out", one(note("a"), Component{ID: "x", Type: "canvas"}), ValidateOptions{}, ""},
 		{"missing type left out", one(note("a"), Component{ID: "a", Text: "same id, never read"}), ValidateOptions{}, ""},
 		{"duplicate id", one(note("a"), note("a")), ValidateOptions{}, "already used"},
@@ -101,7 +101,7 @@ func TestValidate(t *testing.T) {
 		{"duplicate tab label", one(Component{ID: "t", Type: "tabs", Tabs: []Tab{{Label: "A", Children: []Component{note("a")}}, {Label: "A", Children: []Component{note("b")}}}}), ValidateOptions{}, "used twice"},
 		{"tab child validated", one(Component{ID: "t", Type: "tabs", Tabs: []Tab{{Label: "A", Children: []Component{note("a")}}, {Label: "B", Children: []Component{{ID: "c", Type: "chart"}}}}}), ValidateOptions{}, `components[0].tabs[1].children[0] (component "c")`},
 		{"tabs use tabs not children", one(Component{ID: "t", Type: "tabs", Children: []Component{note("a")}}), ValidateOptions{}, "tabs needs 2-5 (got 0)"},
-		{"section of unknown types", one(Component{ID: "s", Type: "section", Children: []Component{{ID: "x", Type: "html"}}}), ValidateOptions{}, "section needs 1-12 children with a type from the list (got 0)"},
+		{"section of unknown types", one(Component{ID: "s", Type: "section", Children: []Component{{ID: "x", Type: "canvas"}}}), ValidateOptions{}, "section needs 1-12 children with a type from the list (got 0)"},
 		// chart
 		{"chart kind", one(Component{ID: "c", Type: "chart", Summary: "x", Chart: &Chart{Kind: "radar", Series: chart("c").Chart.Series}}), ValidateOptions{}, `chart.kind "radar"`},
 		{"chart no series", one(Component{ID: "c", Type: "chart", Summary: "x", Chart: &Chart{Kind: "bar"}}), ValidateOptions{}, "chart.series needs"},
@@ -380,7 +380,8 @@ func TestModelFacingTextAvoidsInternalWords(t *testing.T) {
 	for name, text := range texts {
 		// artifactId is the shared JSON key of an image reference; its
 		// description says "image already in this chat".
-		lower := strings.ToLower(strings.ReplaceAll(text, "artifactId", ""))
+		// --hs-surface is a theme variable the html frame provides.
+		lower := strings.ToLower(strings.NewReplacer("artifactId", "", "--hs-surface", "").Replace(text))
 		// runbook is a binding kind (a JSON value); prose says routine.
 		for _, token := range []string{`"runbook"`, "runbook|", "kind:runbook", "kind: runbook"} {
 			lower = strings.ReplaceAll(lower, token, "")

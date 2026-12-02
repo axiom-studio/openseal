@@ -12,6 +12,7 @@
 package presentation
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -27,7 +28,10 @@ const (
 const (
 	MaxComponents   = 64        // every component, including nested ones
 	MaxDepth        = 3         // top-level components are depth 1
-	MaxSurfaceBytes = 64 * 1024 // encoded JSON
+	MaxSurfaceBytes = 64 * 1024 // encoded JSON, html block bodies not counted
+	// MaxStoredSurfaceBytes bounds a stored surface: MaxSurfaceBytes plus
+	// its html block bodies, of which JSON writes each byte as at most 6.
+	MaxStoredSurfaceBytes = MaxSurfaceBytes + 6*MaxHTMLTotalBytes
 )
 
 type State string
@@ -103,6 +107,8 @@ type Component struct {
 
 	Cards     *Cards     `json:"cards,omitempty"`
 	Converter *Converter `json:"converter,omitempty"`
+
+	HTML *HTML `json:"html,omitempty"`
 }
 
 type Tone string
@@ -125,8 +131,8 @@ const opaqueIDPattern = `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`
 // checks (binding scope, link provenance) belong to publish time and are
 // skipped here.
 func Decode(raw []byte) (*Surface, error) {
-	if len(raw) == 0 || len(raw) > MaxSurfaceBytes {
-		return nil, fmt.Errorf("presentation surface must be between 1 byte and %d bytes", MaxSurfaceBytes)
+	if len(raw) == 0 || len(raw) > MaxStoredSurfaceBytes {
+		return nil, fmt.Errorf("presentation surface must be between 1 byte and %d bytes", MaxStoredSurfaceBytes)
 	}
 	document, err := surfaceDocument(raw, true)
 	if err != nil {
@@ -161,7 +167,36 @@ func Encode(surface Surface) ([]byte, error) {
 	if _, err := Validate(context.Background(), surface, ValidateOptions{SkipHostChecks: true}); err != nil {
 		return nil, err
 	}
-	return json.Marshal(surface)
+	return encodeJSON(surface)
+}
+
+// encodeJSON encodes value without escaping <, > and &: html bodies keep
+// their size, and nothing reads a surface as HTML.
+func encodeJSON(value interface{}) ([]byte, error) {
+	var b bytes.Buffer
+	encoder := json.NewEncoder(&b)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+}
+
+// surfaceBytes is the size of surface's JSON without its html block
+// bodies, the size MaxSurfaceBytes bounds.
+func surfaceBytes(surface Surface) (int, error) {
+	encoded, err := encodeJSON(surface)
+	if err != nil {
+		return 0, err
+	}
+	size := len(encoded)
+	walk(surface.Components, func(component *Component, _ string, _ int) bool {
+		if component.HTML != nil {
+			size -= encodedHTMLBytes(component.HTML.HTML)
+		}
+		return true
+	})
+	return size, nil
 }
 
 // Find returns the component with id anywhere in the surface tree.
@@ -277,12 +312,12 @@ func Validate(ctx context.Context, surface Surface, opts ValidateOptions) ([]War
 	fail := func(path, format string, args ...interface{}) ([]Warning, error) {
 		return nil, &ValidationError{Path: path, Message: fmt.Sprintf(format, args...)}
 	}
-	encoded, err := json.Marshal(surface)
+	encoded, err := encodeJSON(surface)
 	if err != nil {
 		return fail("", "encode visual: %v", err)
 	}
-	if len(encoded) > MaxSurfaceBytes {
-		return fail("", "the visual is %d bytes of JSON; the limit is %d. Use fewer or smaller components", len(encoded), MaxSurfaceBytes)
+	if size, _ := surfaceBytes(surface); size > MaxSurfaceBytes {
+		return fail("", "the visual is %d bytes of JSON; the limit is %d. Use fewer or smaller components", size, MaxSurfaceBytes)
 	}
 	document, err := surfaceDocument(encoded, opts.SkipHostChecks)
 	if err != nil {
@@ -311,11 +346,19 @@ type componentFailure struct {
 func inspect(ctx context.Context, surface Surface, opts ValidateOptions) ([]Warning, []componentFailure) {
 	v := &validator{ctx: ctx, opts: opts, surface: surface, ids: map[string]*Component{}}
 	var failures []componentFailure
-	count := 0
+	count, htmlTotal := 0, 0
 	walk(surface.Components, func(component *Component, path string, depth int) bool {
 		count++
 		at, message := path, ""
+		if component.HTML != nil {
+			if size := len(component.HTML.HTML); size <= MaxHTMLBytes {
+				htmlTotal += size
+			}
+		}
 		switch {
+		case htmlTotal > MaxHTMLTotalBytes && component.HTML != nil:
+			message = ruleHTMLTotal
+			htmlTotal -= len(component.HTML.HTML)
 		case count > MaxComponents:
 			message = fmt.Sprintf("a visual can hold at most %d components including nested ones", MaxComponents)
 		case depth > MaxDepth:

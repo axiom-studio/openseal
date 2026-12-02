@@ -34,6 +34,12 @@ type typeSpec struct {
 	// knows as that type, through coerceScalar, before the payload is
 	// checked (Admit); nil when the schema states every type.
 	coerce func(payload map[string]interface{})
+	// body names the payload field a block's body fills verbatim: the body
+	// is not read as markdown, YAML or nested blocks, and has no text a
+	// channel can show, so PlainAnswer shows the block's title instead.
+	body string
+	// titleRequired types need a component title.
+	titleRequired bool
 	// sentence is the type's one-line purpose in the visual format.
 	sentence string
 }
@@ -104,7 +110,9 @@ var catalogue = map[string]typeSpec{
 	"map":             {payload: "map", validate: validateMap, rules: []string{ruleMapPins}, sentence: "Pins for 1-20 real places from find_place; tap a pin for its detail."},
 	"cards":           {payload: "cards", validate: validateCards, sentence: "1-8 things, each with an optional photo, one headline value, a line, a detail and a status chip (weather by city, stocks, people, plans)."},
 	"converter":       {payload: "converter", validate: validateConverter, sentence: "Two units and a rate; people type in either box and it converts both ways (currencies, km/mi, kg/lb)."},
-	"actions":         {payload: "actions", validate: validateActions, sentence: "Up to 4 buttons: respond sends a reply to you; approval and entity act on the bound item."},
+	"html": {payload: "html", body: "html", titleRequired: true, validate: validateHTML, coerce: coerceHTMLHeight, rules: []string{ruleHTMLSize, ruleHTMLTotal},
+		sentence: "A bespoke visual no other type can show (an interactive calculator, a custom diagram or layout); the body is self-contained HTML with inline CSS and JS, drawn in a sandbox without network."},
+	"actions": {payload: "actions", validate: validateActions, sentence: "Up to 4 buttons: respond sends a reply to you; approval and entity act on the bound item."},
 }
 
 // TypeNames lists every component type in the catalogue, sorted.

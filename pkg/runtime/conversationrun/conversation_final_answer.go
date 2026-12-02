@@ -395,7 +395,15 @@ func (h *conversationFinalHandler) repairedAnswer(ctx context.Context, run *mode
 
 // onlyBlocks reports a reply of visual blocks and nothing else.
 func onlyBlocks(reply string) bool {
-	return len(presentation.ParseAnswer(reply)) > 0 && strings.TrimSpace(presentation.PlainAnswer(reply)) == ""
+	blocks := presentation.ParseAnswer(reply)
+	last := 0
+	for _, block := range blocks {
+		if strings.TrimSpace(reply[last:block.Start]) != "" {
+			return false
+		}
+		last = block.End
+	}
+	return len(blocks) > 0 && strings.TrimSpace(reply[last:]) == ""
 }
 
 // answerWithRepairs swaps reply's blocks into the answer the last of

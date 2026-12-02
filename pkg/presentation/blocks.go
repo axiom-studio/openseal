@@ -39,6 +39,7 @@ const placeholderType = "visual"
 type Block struct {
 	ID     string
 	Type   string
+	Title  string
 	Start  int
 	End    int
 	Closed bool
@@ -111,6 +112,18 @@ func parseBlocks(answer string) []*blockNode {
 		line := strings.TrimRight(answer[offset:end], "\r\n")
 		start := offset
 		offset = end
+		// A raw body (html) is read as written up to its closing fence.
+		if len(stack) > 0 && catalogue[stack[len(stack)-1].typ].body != "" {
+			node := stack[len(stack)-1]
+			if match := fenceClose.FindStringSubmatch(line); match != nil && len(match[1]) >= node.fence {
+				stack = stack[:len(stack)-1]
+				node.closed, node.end = true, end
+				attach(node)
+			} else {
+				node.items = append(node.items, line)
+			}
+			continue
+		}
 		if code != "" {
 			if strings.HasPrefix(strings.TrimSpace(line), code) && strings.Trim(strings.TrimSpace(line), code[:1]) == "" {
 				code = ""
@@ -313,7 +326,8 @@ func ParseAnswer(answer string) []Block {
 	ids := blockIDs(nodes)
 	blocks := make([]Block, len(nodes))
 	for index, node := range nodes {
-		blocks[index] = Block{ID: ids[index], Type: node.typ, Start: node.start, End: node.end, Closed: node.closed}
+		title, _ := node.attrs["title"].(string)
+		blocks[index] = Block{ID: ids[index], Type: node.typ, Title: strings.TrimSpace(title), Start: node.start, End: node.end, Closed: node.closed}
 	}
 	return blocks
 }
@@ -495,6 +509,10 @@ func readBlock(answer string, node *blockNode, id string) (map[string]interface{
 			component["text"] = text
 		}
 		return component, nil
+	case spec.body != "":
+		if body := strings.Trim(node.body(answer), "\r\n"); strings.TrimSpace(body) != "" {
+			payload[spec.body] = body
+		}
 	default:
 		if err := readBody(node.typ, node.body(answer), component, payload); err != nil {
 			return nil, err
@@ -880,7 +898,8 @@ func numericCell(cell string) interface{} {
 
 // PlacedAnswer replaces each top-level block of answer with its placeholder
 // `::visual{#id}`, the form a posted message stores. The ids are the ones
-// ReadBlocks gives. Blocks in drop are removed with their line.
+// ReadBlocks gives. Blocks in drop are removed with their line. A block
+// PlainAnswer shows as its title keeps it: `::visual{#id title="…"}`.
 func PlacedAnswer(answer string, dropped map[string]bool) string {
 	blocks := ParseAnswer(answer)
 	var b strings.Builder
@@ -891,6 +910,10 @@ func PlacedAnswer(answer string, dropped map[string]bool) string {
 		if dropped[block.ID] || !block.Closed {
 			continue
 		}
+		if title := plainTitle(block); title != "" {
+			fmt.Fprintf(&b, "::%s{#%s title=%s}\n", placeholderType, block.ID, attributeValue(title))
+			continue
+		}
 		fmt.Fprintf(&b, "::%s{#%s}\n", placeholderType, block.ID)
 	}
 	b.WriteString(answer[last:])
@@ -899,7 +922,10 @@ func PlacedAnswer(answer string, dropped map[string]bool) string {
 
 // PlainAnswer is answer without its blocks or placeholders, and without
 // the stored files it shows (an image goes, a file link reads as its
-// label): the text for channels, notifications, copies and search.
+// label): the text for channels, notifications, copies and search. A block
+// whose body has no text to show (html) stands as its title, "[Title]".
+//
+// Placeholders that carry a title (PlacedAnswer) read as it too.
 func PlainAnswer(answer string) string {
 	blocks := ParseAnswer(answer)
 	var b strings.Builder
@@ -907,9 +933,21 @@ func PlainAnswer(answer string) string {
 	for _, block := range blocks {
 		b.WriteString(answer[last:block.Start])
 		last = block.End
+		if title := plainTitle(block); title != "" {
+			b.WriteString("[" + title + "]\n")
+		}
 	}
 	b.WriteString(answer[last:])
 	return collapseBlankLines(plainLinks(b.String()))
+}
+
+// plainTitle is the title a block stands as in plain text: that of a type
+// whose body has no text to show (html), also once it is a placeholder.
+func plainTitle(block Block) string {
+	if catalogue[block.Type].body != "" || block.Type == placeholderType {
+		return block.Title
+	}
+	return ""
 }
 
 var blankRun = regexp.MustCompile(`\n{3,}`)
