@@ -22,6 +22,11 @@ func HostToolCommandRef(toolEntryID string) string {
 	return "command:" + toolEntryID
 }
 
+// HostToolOperationVerifyConnection runs a service connection's verify
+// command in the chat's VM with the connection mounted, exactly like
+// run_command. Its request carries Arguments {command} and one connection.
+const HostToolOperationVerifyConnection = "verify_connection"
+
 // HostToolExecutor is the host half of the step host. StepHost carries the
 // same method next to ExecuteModelStep.
 type HostToolExecutor interface {
@@ -50,6 +55,20 @@ type HostToolRequest struct {
 	// VMTools are the governed actions code in the VM may call (seal tools /
 	// seal call). Set only for run_command. Empty means no nested bridge.
 	VMTools []HostVMTool `json:"vmTools,omitempty"`
+	// ActingUser is the person the Run acts for (Run.ActingUser), empty when
+	// none.
+	ActingUser string `json:"actingUser,omitempty"`
+	// Connections are the service connections the host mounts under
+	// /run/secrets for this command. Only run_command and verify_connection
+	// carry them.
+	Connections []HostToolConnection `json:"connections,omitempty"`
+}
+
+// HostToolConnection is one service connection a command mounts.
+type HostToolConnection struct {
+	ID     string   `json:"id"`     // ServiceConnection.ID
+	Name   string   `json:"name"`   // the directory under /run/secrets
+	Fields []string `json:"fields"` // the file names in it
 }
 
 // HostVMTool is one governed action as the VM lists it.
@@ -135,6 +154,9 @@ func (r HostToolRequest) Validate() error {
 	if err := r.Workspace.Validate(); err != nil {
 		return invalid("%s", err.Error())
 	}
+	if err := validateHostToolConnections(r); err != nil {
+		return invalid("%s", err.Error())
+	}
 	if r.Operation != workspace.OperationRunCommand {
 		if r.CommandRef != "" || len(r.VMTools) > 0 {
 			return invalid("commandRef and vmTools are only for %s", workspace.OperationRunCommand)
@@ -153,6 +175,34 @@ func (r HostToolRequest) Validate() error {
 			return invalid("vm tool %q is listed twice", tool.Name)
 		}
 		seen[tool.Name] = struct{}{}
+	}
+	return nil
+}
+
+// validateHostToolConnections checks Connections: only on run_command and
+// verify_connection (exactly one there), each a valid connection named once.
+func validateHostToolConnections(r HostToolRequest) error {
+	switch r.Operation {
+	case workspace.OperationRunCommand:
+	case HostToolOperationVerifyConnection:
+		if len(r.Connections) != 1 {
+			return errors.New("verify_connection needs exactly one connection")
+		}
+	default:
+		if len(r.Connections) > 0 {
+			return fmt.Errorf("connections are only for %s and %s", workspace.OperationRunCommand, HostToolOperationVerifyConnection)
+		}
+		return nil
+	}
+	seen := make(map[string]bool, len(r.Connections))
+	for _, connection := range r.Connections {
+		if !IsValidServiceConnectionID(connection.ID) || !IsValidServiceConnectionName(connection.Name) || len(connection.Fields) == 0 {
+			return errors.New("host tool connection needs an id, a name and fields")
+		}
+		if seen[connection.Name] {
+			return fmt.Errorf("connection %q is listed twice", connection.Name)
+		}
+		seen[connection.Name] = true
 	}
 	return nil
 }
