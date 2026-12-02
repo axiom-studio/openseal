@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/axiom-studio/openseal/pkg/models"
@@ -82,7 +83,10 @@ func (r *TurnRunner) conversationContextSections(ctx context.Context, in runtime
 	if err != nil {
 		return nil, err
 	}
-	tasks, err := r.runContextConversationTasks(ctx, in.Conversation, in.Trigger)
+	// The Run is never other work to the model: a background task that saw
+	// itself listed as running answered that its work was already under way.
+	active = slices.DeleteFunc(active, func(run runtimeconversation.AgentConversationActiveRun) bool { return run.ID == in.Run.ID })
+	tasks, err := r.runContextConversationTasks(ctx, in.Conversation, in.Trigger, in.Run.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +255,9 @@ func (r *TurnRunner) runContextObjectivesAndRunbooks(ctx context.Context, conver
 // trigger's person started in this conversation and thread, finished ones
 // included, so the model answers progress questions from their real status
 // (the old hosted conversationTasks snapshot, SPEC §6/F10).
-func (r *TurnRunner) runContextConversationTasks(ctx context.Context, conversation *models.Conversation, trigger *models.ChannelMessage) (string, error) {
+// runContextConversationTasks lists the person's tasks here other than the
+// one whose work Run is self.
+func (r *TurnRunner) runContextConversationTasks(ctx context.Context, conversation *models.Conversation, trigger *models.ChannelMessage, self string) (string, error) {
 	tasks, ok := r.portfolio.(runtimeconversation.TaskLister)
 	if !ok || r.portfolio == nil {
 		return "", nil
@@ -278,6 +284,9 @@ func (r *TurnRunner) runContextConversationTasks(ctx context.Context, conversati
 			continue
 		}
 		task, work := row.Task, row.WorkRun
+		if work.ID == self {
+			continue
+		}
 		if task.Scope != conversation.Scope || task.Owner != conversation.Owner || task.ConversationID != conversation.ID ||
 			thread != "" && task.ThreadRootID != thread || task.AuthenticatedActor != actor || !models.ConversationTaskMatchesWorkRun(task, work) {
 			continue

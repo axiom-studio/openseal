@@ -374,6 +374,33 @@ func runContextTestTask(t *testing.T, f *conversationtest.CatchUpFixture, trigge
 	return &models.ConversationTaskResult{Task: task, WorkRun: work}
 }
 
+// A background task's own work Run never sees itself as other running work:
+// one that did answered that its work was already under way and stopped.
+func TestRunContextLeavesOutTheRunsOwnTask(t *testing.T) {
+	conversationtest.ForCatchUpStores(t, models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "agent"}, func(t *testing.T, f *conversationtest.CatchUpFixture) {
+		trigger := f.Say("q1", "retry now")
+		run, session := f.Open("")
+		self := runContextTestTask(t, f, trigger, "retry", "Retry publishing", models.AgentRunStatusRunning, f.Now)
+		self.Task.WorkRunID, self.WorkRun.ID, self.WorkRun.RootRunID = run.ID, run.ID, run.ID
+		digest, err := models.ConversationTaskDigest(self.Task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		self.Task.RequestDigest = digest
+		other := runContextTestTask(t, f, trigger, "inbox", "Read the inbox", models.AgentRunStatusRunning, f.Now)
+		runner := catchUpNoteRunner(f)
+		runner.portfolio = &conversationTaskListStore{CatchUpStore: f.Store, rows: []*models.ConversationTaskResult{self, other}}
+
+		text := catchUpNote(f, runner, catchUpNoteInput(f, run, session, trigger)).Note.Text
+		if strings.Contains(text, self.Task.ID) || strings.Contains(text, "- run "+run.ID) {
+			t.Fatalf("the run sees itself: %q", text)
+		}
+		if !strings.Contains(text, "- task "+other.Task.ID) {
+			t.Fatalf("other tasks are gone: %q", text)
+		}
+	})
+}
+
 func TestRunContextListsRecentConversationTasks(t *testing.T) {
 	conversationtest.ForCatchUpStores(t, models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "agent"}, func(t *testing.T, f *conversationtest.CatchUpFixture) {
 		trigger := f.Say("q1", "How is the research going?")
