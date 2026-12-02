@@ -20,6 +20,10 @@ func (s *Store) GetServiceConnection(ctx context.Context, scope models.Scope, ow
 	return sqlstore.GetServiceConnection(ctx, s.db, "service_connections", scope, owner, id)
 }
 
+func (s *Store) FindServiceConnection(ctx context.Context, scope models.Scope, id string) (*models.ServiceConnection, error) {
+	return sqlstore.FindServiceConnection(ctx, s.db, "service_connections", scope, id)
+}
+
 func (s *Store) ListServiceConnections(ctx context.Context, scope models.Scope, owner models.ObjectiveOwner) ([]*models.ServiceConnection, error) {
 	return sqlstore.ListServiceConnections(ctx, s.db, "service_connections", scope, owner)
 }

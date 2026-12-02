@@ -275,6 +275,10 @@ type ServiceConnectionStore interface {
 	// GetServiceConnection returns ErrServiceConnectionNotFound when owner
 	// has no connection with the ID.
 	GetServiceConnection(ctx context.Context, scope Scope, owner ObjectiveOwner, id string) (*ServiceConnection, error)
+	// FindServiceConnection returns the connection with the ID in scope,
+	// whoever owns it, or ErrServiceConnectionNotFound. A host reads an app
+	// account's connection with it: the account names only the ID.
+	FindServiceConnection(ctx context.Context, scope Scope, id string) (*ServiceConnection, error)
 	// ListServiceConnections lists owner's connections by name.
 	ListServiceConnections(ctx context.Context, scope Scope, owner ObjectiveOwner) ([]*ServiceConnection, error)
 	// SaveServiceConnection creates c (expected 0) or replaces the revision
