@@ -41,6 +41,10 @@ var rubric = []struct {
 	{"Information you need from the user → %s.", []string{"form"}},
 	{"Likely next requests → %s chips.", []string{"choices"}},
 	{"Images already in this chat → %s.", []string{"image", "gallery"}},
+	{"A visual none of these can show (an interactive calculator, a custom diagram or layout) → %s: self-contained HTML with inline CSS and JS; " +
+		"no network, so no outside scripts, fonts or images (data: URLs or inline SVG); colour it with the theme variables " +
+		"--hs-bg, --hs-surface, --hs-text, --hs-muted, --hs-accent, --hs-border, --hs-font, --hs-mono, --hs-radius and set no page background, " +
+		"so it fits light and dark; under 200 KB.", []string{"html"}},
 }
 
 // VisualRubric returns the "when to show what" guidance for the current
@@ -87,7 +91,7 @@ func BlocksDescription() string {
 		"and any field of the type's payload whose value is one word, number or quoted text (kind=bar, label=\"Rent\"). " +
 		"The body: for a layout (section, grid, carousel) its child blocks, with markdown between them read as text children, " +
 		"using more colons on the layout than on its children (::::section … :::text … ::: … ::::); " +
-		"for tabs one :::tab{label=\"…\"} block per tab; for text, caption and divider the text itself; " +
+		"for tabs one :::tab{label=\"…\"} block per tab; for text, caption and divider the text itself; for html the HTML as written; " +
 		"for chart a markdown table whose first column is the point labels and each other column one series; " +
 		"for table a markdown table (add columns: in YAML above it for column kinds); " +
 		"for every other type the rest of its payload as YAML (lists and nested objects), " +
@@ -224,6 +228,10 @@ func componentTypeSchema(name string, component map[string]interface{}) map[stri
 	if spec.bindingRequired {
 		required = append(required, "binding")
 	}
+	if spec.titleRequired {
+		properties["title"] = filledText()
+		required = append(required, "title")
+	}
 	if spec.payload != "" {
 		properties[spec.payload] = payloadSchema(name)
 		if !spec.payloadOptional {
@@ -275,7 +283,7 @@ func payloadSchemas() map[string]map[string]interface{} {
 		"item": itemSchema(), "analogy": analogySchema(),
 		"agenda": agendaSchema(), "itinerary": itinerarySchema(), "place": placeSchema(), "breakdown": breakdownSchema(),
 		"progress": progressSchema(), "poll": pollSchema(), "explorer": explorerSchema(), "routine": routineSchema(),
-		"tasks": tasksSchema(), "agent": agentCardSchema(), "map": mapSchema(), "cards": cardsSchema(), "converter": converterSchema(),
+		"tasks": tasksSchema(), "agent": agentCardSchema(), "map": mapSchema(), "cards": cardsSchema(), "converter": converterSchema(), "html": htmlSchema(),
 		"grid": objectOf([]interface{}{"columns"}, map[string]interface{}{"columns": integer(minGridColumns, maxGridColumns)}),
 		"tabs": array(objectOf([]interface{}{"label", "children"}, map[string]interface{}{
 			"label": filledText(), "children": childrenSchema(componentRef(), 1, maxChildren),

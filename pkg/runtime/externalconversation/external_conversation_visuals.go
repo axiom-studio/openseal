@@ -64,7 +64,7 @@ func externalDeliveryVisuals(ctx context.Context, content models.ArtifactContent
 	result := make([]DeliveryVisual, 0, len(visuals))
 	leftOut := 0
 	for _, artifact := range visuals {
-		raw, err := readDeliveryArtifact(ctx, content, message.Scope, artifact, presentation.MaxSurfaceBytes)
+		raw, err := readDeliveryArtifact(ctx, content, message.Scope, artifact, presentation.MaxStoredSurfaceBytes)
 		if err != nil {
 			return nil, 0, err
 		}

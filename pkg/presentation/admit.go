@@ -126,8 +126,8 @@ func admit(ctx context.Context, document map[string]interface{}, opts ValidateOp
 		surface := visual.Surface(StateReady)
 		warnings, failures := inspect(ctx, surface, opts)
 		if len(failures) == 0 {
-			if encoded, err := json.Marshal(surface); err != nil || len(encoded) > MaxSurfaceBytes {
-				return nil, drops, nil, &ValidationError{Message: fmt.Sprintf("the visual is %d bytes of JSON; the limit is %d. Use fewer or smaller components", len(encoded), MaxSurfaceBytes)}
+			if size, err := surfaceBytes(surface); err != nil || size > MaxSurfaceBytes {
+				return nil, drops, nil, &ValidationError{Message: fmt.Sprintf("the visual is %d bytes of JSON; the limit is %d. Use fewer or smaller components", size, MaxSurfaceBytes)}
 			}
 			return &visual, drops, warnings, nil
 		}

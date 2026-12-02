@@ -126,7 +126,7 @@ func (s *Service) LoadSurface(ctx context.Context, scope models.Scope, artifactI
 		return nil, err
 	}
 	defer reader.Close()
-	raw, err := io.ReadAll(io.LimitReader(reader, presentation.MaxSurfaceBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(reader, presentation.MaxStoredSurfaceBytes+1))
 	if err != nil {
 		return nil, err
 	}

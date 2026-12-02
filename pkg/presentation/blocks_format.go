@@ -92,6 +92,13 @@ func formatNode(fields map[string]interface{}, fence int) string {
 		if text, ok := fields["text"].(string); ok {
 			body = append(body, text)
 		}
+	case spec.body != "":
+		payload, _ := fields[spec.payload].(map[string]interface{})
+		if text, ok := payload[spec.body].(string); ok {
+			body = append(body, text)
+		}
+		delete(payload, spec.body)
+		attrs = append(attrs, scalarAttributes(payload)...)
 	case spec.payload != "":
 		switch payload := fields[spec.payload].(type) {
 		case map[string]interface{}:
