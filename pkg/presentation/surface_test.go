@@ -355,7 +355,7 @@ func TestVisualExamplesAreValidAndClean(t *testing.T) {
 
 func TestVisualRubricOnlyNamesCatalogueTypes(t *testing.T) {
 	text := VisualRubric()
-	for _, name := range []string{"Most replies are just text", "Stay with text for", "`stat_row`", "`chart`", "`diagram`", "`table`", "Never restate",
+	for _, name := range []string{"Show structure visually", "Plain text is right for", "`stat_row`", "`chart`", "`diagram`", "`table`", "Never restate",
 		"`comparison`", "`steps`", "`timeline`", "`quiz`", "`checklist`", "`callout`", "`choices`", "`image`, `gallery`",
 		"`labeled_image`", "`quantity_visual`, `math`", "`quiz`, `flashcards`", "`definition`, `analogy`", "`recipe`", "`item`, `place`", "`before_after`, `draft`",
 		"`poll`", "`timeline`, `agenda`, `itinerary`", "`breakdown`", "`explorer`", "`progress`", "`routine`, `tasks`, `agent`",

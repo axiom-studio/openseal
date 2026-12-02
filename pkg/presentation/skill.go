@@ -51,9 +51,11 @@ var rubric = []struct {
 // catalogue. Hosts put it on the description of the answer's visual field.
 func VisualRubric() string {
 	var b strings.Builder
-	b.WriteString("Most replies are just text. Add a visual only when it makes the answer clearer or easier to act on than words would. " +
-		"Then lead with one or two sentences, show the visual, and add at most one short line.\n")
-	b.WriteString("When the content has shape:\n")
+	b.WriteString("Show structure visually. Whenever an answer has shape (numbers to compare, a trend, options side by side, steps or a timeline, " +
+		"places, a schedule, a status summary), show it with a block and explain it in prose around it: one or two sentences first, then the block, then what it means. " +
+		"Plain text is right for short conversational replies, a quick fact, feelings and nuanced advice, writing where the words are the deliverable " +
+		"(emails, stories), and whenever the person asks for text only; never force a visual on small talk.\n")
+	b.WriteString("Pick the block by the content's shape:\n")
 	for _, entry := range rubric {
 		var names []string
 		for _, name := range entry.types {
@@ -68,9 +70,6 @@ func VisualRubric() string {
 	b.WriteString("- Practice or progress they'll come back to (quizzing the same topic again, \"track my scores\", a leaderboard, \"how did I do last week\") → " +
 		"answer as usual, then add `choices` \"Make the app\" / \"Not now\"; don't fake tracking with cards.\n")
 	b.WriteString("- An interactive app only when the user explicitly wants to play or experiment and no card fits. Apps can report results back to you.\n")
-	b.WriteString("Stay with text for: conversation and small talk; feelings, worries and sensitive topics; nuanced advice, opinions and reasoning; " +
-		"writing where the words are the deliverable (emails, stories, essays); short facts and one-line answers; " +
-		"and whenever the user asked for text or you are in a quick back-and-forth.\n")
 	b.WriteString("Cite pages you fetched in the component's sources instead of a caption line; only real URLs from this chat.\n")
 	b.WriteString("Never restate in prose what the visual already shows.")
 	return b.String()
