@@ -116,7 +116,8 @@ func TestPromotionRebindsRunToChildSession(t *testing.T) {
 		if note.Type != models.SessionEntryNote || note.Note == nil || note.Note.Kind != models.NoteTaskPromoted || note.RunID != run.ID ||
 			note.SourceKey != models.TaskPromotedSourceKey(run.ID) || note.ID != models.SessionEntryID(chat.ID, models.TaskPromotedSourceKey(run.ID)) ||
 			note.Sequence != 3 || note.Note.Text != "Your work on message "+trigger.ID+" continues in background task "+accepted.Task.ID+
-			"; its result will be posted in this chat when it finishes." {
+			"; its result will be posted in this chat when it finishes. New messages from the person who asked for it, "+
+			"in this chat, go to that task while it runs." {
 			t.Fatalf("task_promoted note: %#v", note)
 		}
 		var data map[string]string

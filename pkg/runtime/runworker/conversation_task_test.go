@@ -16,7 +16,6 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/externalconversation/externalconversationtest"
 	"github.com/axiom-studio/openseal/pkg/runtime/kerneltest"
 	"github.com/axiom-studio/openseal/pkg/runtime/storetest"
-	"github.com/axiom-studio/openseal/pkg/skill"
 )
 
 func TestConversationTaskAdmissionConcurrentReplayAndProvenance(t *testing.T) {
@@ -224,7 +223,10 @@ func TestConversationTaskReportingPreservesOriginalReadersAndThread(t *testing.T
 	}
 }
 
-func TestConversationTaskLifecycleKeepsStatusForegroundAndCancelGoverned(t *testing.T) {
+// A task's person steers it with a new message; another person's status
+// question and own task start in the foreground, and that person's later
+// message steers only their own task.
+func TestConversationTaskLifecycleSteersOnlyThePersonsOwnTask(t *testing.T) {
 	store := kerneltest.NewStore(t)
 	source, turn, conversation, _ := settledWorkerTaskFixture(t, store)
 	first, err := conversationrun.NewConversationTaskService(store).Start(t.Context(), conversationruntest.TaskStartRequest(t, store, source, turn))
@@ -237,20 +239,32 @@ func TestConversationTaskLifecycleKeepsStatusForegroundAndCancelGoverned(t *test
 	}
 	conversations := runtimeconversation.NewService(store)
 	scheduler := conversationruntest.NewScheduler(t, store)
-	post := func(key, content string) *models.AgentRun {
+	post := func(sender, key, content string) *models.AgentRun {
 		t.Helper()
 		current, e := conversations.GetConversation(t.Context(), source.Scope, conversation.ID)
 		if e != nil {
 			t.Fatal(e)
 		}
-		message := conversationruntest.PostMessage(t, conversations, current, models.ConversationParticipantUser, models.MessageIntentQuestion, content, key)
-		scheduled, _, e := scheduler.ScheduleMessage(t.Context(), source.Scope, conversation.ID, message.ID)
+		posted, e := conversations.PostChannelMessage(t.Context(), runtimeconversation.PostChannelMessageRequest{
+			Scope: current.Scope, ConversationID: current.ID, ExpectedRevision: current.Revision,
+			Sender: models.ConversationParticipant{Type: models.ConversationParticipantUser, ID: sender}, Intent: models.MessageIntentQuestion,
+			Content: content, Audience: models.ConversationAudience{Kind: models.ConversationAudienceChannel}, IdempotencyKey: key,
+		})
+		if e != nil {
+			t.Fatal(e)
+		}
+		scheduled, _, e := scheduler.ScheduleMessage(t.Context(), source.Scope, conversation.ID, posted.Message.ID)
 		if e != nil {
 			t.Fatal(e)
 		}
 		return scheduled.Run
 	}
-	status := post("status", "How is the release review going?")
+	// PostMessage's user is the task's person.
+	steered := post("sender-user", "steer", "Check the changelog too.")
+	if steered.ID != held.ID || len(models.ConversationRunFollowUps(steered)) != 1 {
+		t.Fatalf("the person's message did not steer the task: %#v", steered)
+	}
+	status := post("colleague", "status", "How is the release review going?")
 	claimed, err := store.ClaimNextAgentRun(t.Context(), models.AgentRunClaim{Scope: source.Scope, Kind: models.RunKindConversation, WorkerID: "worker", Now: time.Now(), LeaseDuration: time.Minute, AgingInterval: time.Minute, MaxActiveForAgent: 4})
 	if err != nil || claimed == nil || claimed.ID != status.ID {
 		t.Fatalf("status could not enter foreground: %#v %v", claimed, err)
@@ -266,7 +280,7 @@ func TestConversationTaskLifecycleKeepsStatusForegroundAndCancelGoverned(t *test
 	if err != nil || still.Status != models.AgentRunStatusRunning || still.LeaseOwner != "background" {
 		t.Fatalf("status interrupted background: %#v %v", still, err)
 	}
-	secondSource := post("another-task", "Independently review the documentation too.")
+	secondSource := post("colleague", "another-task", "Independently review the documentation too.")
 	claimed, err = store.ClaimNextAgentRun(t.Context(), models.AgentRunClaim{Scope: source.Scope, Kind: models.RunKindConversation, WorkerID: "worker", Now: time.Now(), LeaseDuration: time.Minute, AgingInterval: time.Minute, MaxActiveForAgent: 4})
 	if err != nil || claimed == nil || claimed.ID != secondSource.ID {
 		t.Fatalf("second task source claim: %#v %v", claimed, err)
@@ -280,25 +294,15 @@ func TestConversationTaskLifecycleKeepsStatusForegroundAndCancelGoverned(t *test
 	if second.WorkRun.ID == held.ID || second.WorkRun.ConcurrencyKey == held.ConcurrencyKey {
 		t.Fatal("independent requests shared an execution lane")
 	}
-	cancelSource := post("cancel-task", "Stop only the documentation review.")
-	definition := agentrun.RunManagementSkill()
-	bound := &skill.BoundAction{Definition: definition, Binding: &skill.Binding{DeploymentID: "agent"}, Action: definition.Actions[models.RunActionCancel]}
-	validator, _ := agentrun.NewRunActionValidator(store)
-	args, _, err := validator.ResolveActionProposalArguments(t.Context(), agentrun.ActionProposalValidationInput{Run: cancelSource, Bound: bound, Arguments: map[string]interface{}{"runId": second.WorkRun.ID, "reason": "User requested cancellation"}})
-	if err != nil {
-		t.Fatal(err)
+	// A person's message steers their own most recent task, never another
+	// person's.
+	stop := post("colleague", "cancel-task", "Stop only the documentation review.")
+	if stop.ID != second.WorkRun.ID || len(models.ConversationRunFollowUps(stop)) != 1 {
+		t.Fatalf("the colleague's message did not reach their own task: %#v", stop)
 	}
-	if _, err := validator.ValidateActionProposal(t.Context(), agentrun.ActionProposalValidationInput{Run: cancelSource, Bound: bound, Arguments: args}); err != nil {
-		t.Fatal(err)
-	}
-	dispatcher, _ := agentrun.NewRunActionDispatcher(store, nil)
-	if _, err := dispatcher.DispatchAction(t.Context(), agentrun.ActionDispatchInput{Run: cancelSource, Bound: bound, Call: &models.ActionCall{Scope: source.Scope, Arguments: args}}); err != nil {
-		t.Fatal(err)
-	}
-	cancelled, _ := store.GetAgentRun(t.Context(), source.Scope, second.WorkRun.ID)
 	still, _ = store.GetAgentRun(t.Context(), source.Scope, held.ID)
-	if cancelled.Status != models.AgentRunStatusCanceled || still.Status != models.AgentRunStatusRunning {
-		t.Fatal("governed cancellation affected unrelated work")
+	if still.Status != models.AgentRunStatusRunning || len(models.ConversationRunFollowUps(still)) != 1 {
+		t.Fatal("the colleague's message reached another person's task")
 	}
 	// The work answers through the chat delivery; its summary is never
 	// posted by terminal reporting, which posts only the acknowledgment.

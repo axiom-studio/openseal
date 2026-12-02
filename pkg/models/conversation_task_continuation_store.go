@@ -143,7 +143,8 @@ const conversationTaskPromotionNoteWorker = "conversation-task-promotion"
 
 func conversationTaskPromotedText(messageID, taskID string) string {
 	return "Your work on message " + messageID + " continues in background task " + taskID +
-		"; its result will be posted in this chat when it finishes."
+		"; its result will be posted in this chat when it finishes. New messages from the person who asked for it, " +
+		"in this chat, go to that task while it runs."
 }
 
 // buildConversationTaskPromotionFork forks the chat session at its leaf for
@@ -249,7 +250,7 @@ func BuildConversationTaskContinuation(req ConversationTaskPromotionRequest, run
 	task := &ConversationTask{ID: id, Mode: ConversationTaskModeContinuation, ForegroundDeadline: &deadline, Scope: run.Scope, Owner: run.Owner,
 		ConversationID: conversation.ID, SourceMessageID: message.ID, ThreadRootID: thread, SourceRunID: run.ID, WorkRunID: run.ID,
 		AuthenticatedActor: actor, TargetAgentID: run.AssignedAgentID, TaskKey: conversationTaskContinuationKey, Goal: goal,
-		Acknowledgment: "I’m continuing this in a background task. You can keep chatting while I work.", Revision: 1, CreatedAt: now}
+		Acknowledgment: "I’m continuing this in a background task. Anything you add here while I work goes to it.", Revision: 1, CreatedAt: now}
 	var err error
 	task.RequestDigest, err = ConversationTaskDigest(task)
 	if err != nil {
