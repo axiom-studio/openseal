@@ -105,8 +105,9 @@ func TestEngineExposesCanonicalSkillBindingManagement(t *testing.T) {
 }
 
 // Retiring a Skill must reach every binding to it, so a retired Agent's
-// binding can still be deleted; it can no longer be changed or added to.
-func TestRetiredAgentBindingCanOnlyBeDeleted(t *testing.T) {
+// binding can still be disabled or deleted; it can no longer be changed or
+// added to.
+func TestRetiredAgentBindingCanOnlyBeNarrowed(t *testing.T) {
 	engine, err := New()
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +140,10 @@ func TestRetiredAgentBindingCanOnlyBeDeleted(t *testing.T) {
 	if _, err := engine.UpsertOwnerSkillBinding(ctx, owner, UpsertSkillBindingRequest{Binding: binding("other"), Actor: actor, Reason: "assign"}); err == nil {
 		t.Fatal("a retired Agent was given a new binding")
 	}
-	if _, err := engine.DeleteOwnerSkillBinding(ctx, owner, DeleteSkillBindingRequest{Scope: scope, DeploymentID: "agent", BindingID: "reader", ExpectedRevision: 1, Actor: actor, Reason: "Skill retired"}); err != nil {
+	if _, err := engine.DisableOwnerSkillBinding(ctx, owner, DisableSkillBindingRequest{Scope: scope, DeploymentID: "agent", BindingID: "reader", ExpectedRevision: 1, Actor: actor, Reason: "revoke for inactive deployment"}); err != nil {
+		t.Fatalf("disable on a retired Agent: %v", err)
+	}
+	if _, err := engine.DeleteOwnerSkillBinding(ctx, owner, DeleteSkillBindingRequest{Scope: scope, DeploymentID: "agent", BindingID: "reader", ExpectedRevision: 2, Actor: actor, Reason: "Skill retired"}); err != nil {
 		t.Fatalf("delete on a retired Agent: %v", err)
 	}
 }
