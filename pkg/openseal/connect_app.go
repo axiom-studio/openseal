@@ -67,6 +67,13 @@ type ConnectAppResolution struct {
 // sibling card's run) resumes. A per_person card is resolved by the person it
 // is for; any other card by a manager of its umbrella.
 func (e *Engine) ResolveConnectAppRequest(ctx context.Context, scope models.Scope, owner ObjectiveOwner, id string, expected int64, resolver InteractionResolver, dismiss bool) (*ConnectAppResolution, error) {
+	return e.settleConnectAppRequest(ctx, scope, owner, id, expected, resolver, dismiss, nil)
+}
+
+// settleConnectAppRequest settles a connect card. A service card is resolved
+// only with the host's evidence of the saved account; any other card by the
+// app being connected for the requesting Run.
+func (e *Engine) settleConnectAppRequest(ctx context.Context, scope models.Scope, owner ObjectiveOwner, id string, expected int64, resolver InteractionResolver, dismiss bool, evidence *ServiceAccountEvidence) (*ConnectAppResolution, error) {
 	actor, err := resolver.actor()
 	if err != nil {
 		return nil, err
@@ -75,7 +82,7 @@ func (e *Engine) ResolveConnectAppRequest(ctx context.Context, scope models.Scop
 	if err != nil {
 		return nil, err
 	}
-	if r.Kind != models.SkillSetupKindConnectApp || r.App == nil {
+	if r.Kind != models.SkillSetupKindConnectApp || r.App == nil || (evidence != nil) != (r.App.Service != nil && !dismiss) {
 		return nil, models.ErrInvalidSkillSetup
 	}
 	if err := authorizeSkillSetupInteraction(resolver, r, dismiss); err != nil {
@@ -91,14 +98,11 @@ func (e *Engine) ResolveConnectAppRequest(ctx context.Context, scope models.Scop
 			return nil, models.ErrSkillSetupConflict
 		}
 		if !dismiss {
-			binding, toolNames, lookupErr := e.connectedAppFor(ctx, r)
-			if lookupErr != nil {
-				return nil, lookupErr
+			bindingID, bindingRevision, toolNames, resolveErr := e.connectAppResolution(ctx, r, evidence)
+			if resolveErr != nil {
+				return nil, resolveErr
 			}
-			if binding == nil {
-				return nil, ErrConnectAppNotConnected
-			}
-			r.ResolvedBindingID, r.ResolvedBindingRevision, tools = binding.ID, binding.Revision, toolNames
+			r.ResolvedBindingID, r.ResolvedBindingRevision, tools = bindingID, bindingRevision, toolNames
 		}
 		r.Status, r.ResolvedBy = want, actor
 		r.Revision++
@@ -108,7 +112,9 @@ func (e *Engine) ResolveConnectAppRequest(ctx context.Context, scope models.Scop
 		}
 	} else if r.Status != want {
 		return nil, models.ErrSkillSetupConflict
-	} else if !dismiss {
+	} else if evidence != nil && (r.ResolvedBindingID != evidence.AccountID || r.ResolvedBindingRevision != evidence.AccountRevision) {
+		return nil, models.ErrSkillSetupConflict
+	} else if !dismiss && r.App.Service == nil {
 		// A retry after a failed resume still names the tools.
 		if _, toolNames, lookupErr := e.connectedAppFor(ctx, r); lookupErr == nil {
 			tools = toolNames
@@ -131,11 +137,35 @@ func (e *Engine) ResolveConnectAppRequest(ctx context.Context, scope models.Scop
 	return &ConnectAppResolution{Request: r, Continued: continued}, nil
 }
 
+// connectAppResolution is the binding a pending card is resolved with: the
+// host's saved account for a service card, else the app's connection for the
+// requesting Run, with its model tool names.
+func (e *Engine) connectAppResolution(ctx context.Context, r *SkillSetupRequest, evidence *ServiceAccountEvidence) (string, int64, []string, error) {
+	if r.App.Service != nil {
+		if err := e.markServiceConnectionUnverified(ctx, r); err != nil {
+			return "", 0, nil, err
+		}
+		return evidence.AccountID, evidence.AccountRevision, nil, nil
+	}
+	binding, tools, err := e.connectedAppFor(ctx, r)
+	if err != nil {
+		return "", 0, nil, err
+	}
+	if binding == nil {
+		return "", 0, nil, ErrConnectAppNotConnected
+	}
+	return binding.ID, binding.Revision, tools, nil
+}
+
 // connectedAppFor returns the connection of the request's umbrella for its
 // app, as the person the request is for uses it, with the connection's model
 // tool names. A Skill app's connection is the umbrella's binding of it with
-// every account available for the request's person (or its run's).
+// every account available for the request's person (or its run's). A
+// service has none here: its card is resolved with the host's evidence.
 func (e *Engine) connectedAppFor(ctx context.Context, r *SkillSetupRequest) (*skill.Binding, []string, error) {
+	if r.App.Service != nil {
+		return nil, nil, nil
+	}
 	// A builder's request for another Agent reads that Agent's connections.
 	agentID := r.AgentID
 	if r.Targeted() {
@@ -172,8 +202,10 @@ func (e *Engine) connectedAppFor(ctx context.Context, r *SkillSetupRequest) (*sk
 // finished connecting it in Settings or from the card. It returns the
 // resolved ones; a failure leaves a card for the next reconciliation.
 func (e *Engine) ReconcileConnectAppRequests(ctx context.Context, scope models.Scope) ([]*ConnectAppResolution, error) {
+	// A service card needs the host's evidence of the saved account, which
+	// reconciliation does not have.
 	matches, err := e.pendingSkillSetupRequests(ctx, scope, func(request *models.SkillSetupRequest) bool {
-		return request.Kind == models.SkillSetupKindConnectApp && request.App != nil
+		return request.Kind == models.SkillSetupKindConnectApp && request.App != nil && request.App.Service == nil
 	})
 	if err != nil {
 		return nil, err
