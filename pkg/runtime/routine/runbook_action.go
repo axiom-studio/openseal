@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	RunbookManagementSkillVersion = "1.10.0"
+	RunbookManagementSkillVersion = "1.11.0"
 	RunbookActionStart            = "start"
 	RunbookActionReplaceSchedule  = "replace_schedule"
 	RunbookManagementEndpoint     = "kernel://runbooks"
