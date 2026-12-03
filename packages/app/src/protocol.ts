@@ -92,9 +92,33 @@ export interface Methods {
 }
 export type Method = keyof Methods;
 
+/** The colour scheme a theme is drawn in. */
+export type ThemeScheme = "light" | "dark";
+
+/**
+ * The look of the place the app is shown in: the space's own colours, type
+ * and shapes, light or dark. The host sends it when the frame loads and
+ * whenever the look or light/dark changes; the component kit applies it to
+ * the page, so kit components and an app's CSS using `var(--seal-*)` follow.
+ */
+export interface ThemeChange {
+  scheme: ThemeScheme;
+  /** Resolved values of the kit's tokens, by CSS custom property name, e.g. { "--seal-primary": "#111418" }. Only `--seal-*` names apply. */
+  tokens: Record<string, string>;
+  fonts: {
+    /** font-family stacks for body text, headings and code. */
+    body?: string;
+    display?: string;
+    mono?: string;
+    /** A https://fonts.googleapis.com/ stylesheet that loads those faces. */
+    stylesheet?: string;
+  };
+}
+
 export interface Events {
   "run.updated": RunState;
   "db.changed": DbChange;
+  "theme.changed": ThemeChange;
 }
 export type EventName = keyof Events;
 
@@ -145,7 +169,7 @@ export function isResponseMessage(value: unknown): value is ResponseMessage {
 
 export function isEventMessage(value: unknown): value is EventMessage {
   return object(value) && value.kind === "openseal-app-event" && value.version === PROTOCOL_VERSION &&
-    (value.event === "run.updated" || value.event === "db.changed") && object(value.data);
+    (value.event === "run.updated" || value.event === "db.changed" || value.event === "theme.changed") && object(value.data);
 }
 
 export function isRequestMessage(value: unknown): value is RequestMessage {

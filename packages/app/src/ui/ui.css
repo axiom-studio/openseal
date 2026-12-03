@@ -3,8 +3,10 @@
  *
  * Every value is a --seal-* variable on :root, so an app's own CSS can use
  * them too. Dark mode follows the system unless the host sets
- * data-theme="light" or data-theme="dark" on <html>. Class names start with
- * sui- and the kit styles nothing outside them.
+ * data-theme="light" or data-theme="dark" on <html>. Inside OpenSeal the
+ * host sends the space's look and theme.ts puts its values on <html>, over
+ * these defaults. Class names start with sui- and the kit styles nothing
+ * outside them.
  */
 
 :root {
@@ -46,6 +48,9 @@
   --seal-chart-4: #8a5cc2;
   --seal-chart-5: #c99a06;
 
+  --seal-card: var(--seal-surface);
+  --seal-card-border: 0;
+  --seal-card-shadow: none;
   --seal-card-radius: 26px;
   --seal-tile-radius: 18px;
   --seal-chip-radius: 20px;
@@ -116,9 +121,9 @@
 .sui-section-body[data-layout="grid"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
 
 /* ── Card ── */
-.sui-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 16px 18px; border-radius: var(--seal-card-radius); background-color: var(--seal-surface); background-image: var(--seal-card-image); color: var(--seal-text); overflow-wrap: anywhere; }
+.sui-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 16px 18px; border: var(--seal-card-border); border-radius: var(--seal-card-radius); background-color: var(--seal-card); background-image: var(--seal-card-image); box-shadow: var(--seal-card-shadow); color: var(--seal-text); overflow-wrap: anywhere; }
 .sui-card[data-interactive] { cursor: pointer; transition: background-color 120ms ease, box-shadow 120ms ease; }
-.sui-card[data-interactive]:hover { background-color: color-mix(in srgb, var(--seal-primary) 7%, var(--seal-surface)); }
+.sui-card[data-interactive]:hover { background-color: color-mix(in srgb, var(--seal-primary) 7%, var(--seal-card)); }
 .sui-card-title { font-weight: 700; font-size: 15px; line-height: 1.35; }
 .sui-card-subtitle { color: var(--seal-muted); font-size: 13px; }
 .sui-card-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; color: var(--seal-muted); font-size: 12px; }
@@ -173,7 +178,7 @@ button.sui-chip:hover { background: var(--seal-surface); }
 .sui-stat-note[data-trend="up"] { color: var(--seal-success); }
 .sui-stat-note[data-trend="down"] { color: var(--seal-danger); }
 
-.sui-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 40px 24px; border-radius: var(--seal-card-radius); background-color: var(--seal-surface); background-image: var(--seal-card-image); text-align: center; }
+.sui-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 40px 24px; border: var(--seal-card-border); border-radius: var(--seal-card-radius); background-color: var(--seal-card); background-image: var(--seal-card-image); box-shadow: var(--seal-card-shadow); text-align: center; }
 .sui-empty-icon { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 6px; border-radius: 16px; background: var(--seal-canvas); color: var(--seal-primary); }
 .sui-empty-icon > svg { width: 24px; height: 24px; }
 .sui-empty-title { font-family: var(--seal-display); font-weight: var(--seal-display-weight); font-size: 20px; line-height: 1.3; }

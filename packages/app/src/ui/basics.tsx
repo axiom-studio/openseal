@@ -1,6 +1,7 @@
 /** Layout and small building blocks: Page, Header, Section, Card, Stat, Badge, Chip, Button, Empty. */
 import { type ReactNode, useEffect, useId } from "react";
 import { type Anchored, anchorFor } from "./anchor.ts";
+import { loadDefaultFonts } from "./theme.ts";
 
 /** The anchor a component renders: the given one, or one made from its id or label. */
 export function useAnchor(kind: string, anchor: string | undefined, name?: string | number): string {
@@ -12,18 +13,9 @@ export function classes(...names: Array<string | false | null | undefined>): str
   return names.filter(Boolean).join(" ");
 }
 
-const FONTS_URL = "https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,700&display=swap";
-
-/** Loads the kit's fonts once, when a Page first renders. */
+/** Loads the kit's default faces when a Page first renders, unless the host sent the look's own. */
 function useKitFonts(): void {
-  useEffect(() => {
-    if (typeof document === "undefined" || document.getElementById("sui-fonts")) return;
-    const link = document.createElement("link");
-    link.id = "sui-fonts";
-    link.rel = "stylesheet";
-    link.href = FONTS_URL;
-    document.head.appendChild(link);
-  }, []);
+  useEffect(() => { if (typeof document !== "undefined") loadDefaultFonts(); }, []);
 }
 
 export interface PageProps extends Anchored {

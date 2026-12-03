@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { anchorFor, childAnchor, slug } from "./anchor.ts";
 import { groupItems, isMove } from "./board-columns.ts";
 import { compactNumber, labelIndexes, linePath, niceTicks, scale, valueRange } from "./chart-scale.ts";
+import { themeTokens } from "./theme.ts";
 
 test("anchors prefer the given name, then the id or label, then the position", () => {
   assert.equal(anchorFor("card", "lead-card", "x", ":r1:"), "lead-card");
@@ -44,4 +45,12 @@ test("chart paths break at missing values and labels never crowd", () => {
   assert.equal(compactNumber(12_500), "12.5k");
   assert.equal(compactNumber(2_000_000), "2M");
   assert.equal(compactNumber(0.125), "0.13");
+});
+
+test("a host theme sets only --seal-* tokens and the fonts", () => {
+  assert.deepEqual(themeTokens({
+    scheme: "dark",
+    tokens: { "--seal-primary": " #111418 ", "--look-primary": "#000", "color": "red", "--seal-card-image": "", "--seal-long": "x".repeat(401) },
+    fonts: { body: "\"IBM Plex Sans\", sans-serif", display: "", stylesheet: "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans" },
+  }), { "--seal-primary": "#111418", "--seal-font": "\"IBM Plex Sans\", sans-serif" });
 });

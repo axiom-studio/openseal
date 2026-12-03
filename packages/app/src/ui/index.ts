@@ -4,7 +4,13 @@
  * a self-hosted app also imports "@openseal/app/ui/styles.css". See UI.md.
  *
  *   import { Page, Header, Board, Sheet } from "@openseal/app/ui";
+ *
+ * Inside a host's frame the kit follows the host's look (theme.ts).
  */
+import { followHostTheme } from "./theme.ts";
+
+followHostTheme();
+
 export type { Anchored } from "./anchor.ts";
 export { Badge, Button, Card, Chip, Empty, Header, Page, Section, Stat } from "./basics.tsx";
 export type { BadgeProps, ButtonProps, CardProps, ChipProps, EmptyProps, HeaderProps, PageProps, SectionProps, StatProps, Tone } from "./basics.tsx";
