@@ -25,7 +25,7 @@ func TestBuiltinAttachmentReadIsReferenceOnly(t *testing.T) {
 
 func TestBuiltinMakingActionsStayBounded(t *testing.T) {
 	d := SkillDefinition()
-	for _, name := range []string{GenerateImage, GenerateVideo, SaveApp, PublishApp, AppDB} {
+	for _, name := range []string{GenerateImage, GenerateVideo, SaveApp, PublishApp, Database} {
 		a, ok := d.Actions[name]
 		if !ok || a.InputSchema["additionalProperties"] != false || a.Retry.MaxAttempts != 1 || string(a.Idempotency) != "required" {
 			t.Fatalf("%s must have a closed input and no automatic retry", name)
@@ -54,9 +54,9 @@ func TestAppDatabaseAndPictureStyleActions(t *testing.T) {
 			t.Fatalf("%s is still in the built-in Skill", gone)
 		}
 	}
-	database := d.Actions[AppDB]
-	if !strings.Contains(database.Description, "at most 200 rows") || string(database.SideEffect) != "write" || !strings.Contains(d.Prompt.Instructions, "app_db") {
-		t.Fatalf("app_db = %#v", database)
+	database := d.Actions[Database]
+	if !strings.Contains(database.Description, "at most 200 rows") || string(database.SideEffect) != "write" || !strings.Contains(d.Prompt.Instructions, "database") {
+		t.Fatalf("database = %#v", database)
 	}
 	style := d.Actions[SetImageStyle]
 	if !strings.HasPrefix(style.Description, "Remember the picture style this user asked for") || style.InputSchema["additionalProperties"] != false || style.Retry.MaxAttempts != 1 {

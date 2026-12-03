@@ -13,20 +13,20 @@ const (
 	PublishedAppArtifactType = "published_app"
 	// AppIDPattern matches host-assigned app identifiers.
 	AppIDPattern = `^app-[a-f0-9]{64}$`
-	// MaximumAppDBRows is the most rows one app_db query returns; the result
+	// MaximumDatabaseRows is the most rows one database query returns; the result
 	// says when more matched.
-	MaximumAppDBRows = 200
-	// MaximumAppDBSQLBytes bounds the SQL text of one app_db call.
-	MaximumAppDBSQLBytes = 64 * 1024
-	// MaximumAppDBParams bounds the bound parameters of one app_db call.
-	MaximumAppDBParams = 100
+	MaximumDatabaseRows = 200
+	// MaximumDatabaseSQLBytes bounds the SQL text of one database call.
+	MaximumDatabaseSQLBytes = 64 * 1024
+	// MaximumDatabaseParams bounds the bound parameters of one database call.
+	MaximumDatabaseParams = 100
 )
 
-// Operations of app_db.
+// Operations of database.
 const (
-	AppDBQuery  = "query"
-	AppDBExec   = "exec"
-	AppDBSchema = "schema"
+	DatabaseQuery  = "query"
+	DatabaseExec   = "exec"
+	DatabaseSchema = "schema"
 )
 
 func appActions() map[string]skill.Action {
@@ -44,7 +44,7 @@ func appActions() map[string]skill.Action {
 			}),
 			SideEffect: skill.SideEffectWrite, Risk: skill.RiskLevelWrite, Idempotency: skill.IdempotencyRequired,
 			Retry: skill.ActionRetryPolicy{MaxAttempts: 1}, EmittedArtifactTypes: []string{AppArtifactType}},
-		AppDB: appDBAction(),
+		Database: databaseAction(),
 		PublishApp: {Name: PublishApp,
 			Description:  "Publish the last saved version of the app in a directory at a stable public internet address. Later saves stay private until it is published again. Only when the user asks for a public link.",
 			InputSchema:  object([]interface{}{"path"}, map[string]interface{}{"path": appPath}),
@@ -54,10 +54,10 @@ func appActions() map[string]skill.Action {
 	}
 }
 
-// appDBAction reads and writes an app's database: the one SQLite database of
+// databaseAction reads and writes an app's database: the one SQLite database of
 // the app for the person the run is for. The host scopes it to apps this run
 // may use and records every statement in the call.
-func appDBAction() skill.Action {
+func databaseAction() skill.Action {
 	value := map[string]interface{}{"type": []interface{}{"string", "number", "boolean", "null"}}
 	column := object([]interface{}{"name", "type", "notNull", "primaryKey"}, map[string]interface{}{
 		"name": map[string]interface{}{"type": "string"}, "type": map[string]interface{}{"type": "string"},
@@ -66,21 +66,21 @@ func appDBAction() skill.Action {
 	table := object([]interface{}{"name", "columns"}, map[string]interface{}{
 		"name": map[string]interface{}{"type": "string"}, "columns": map[string]interface{}{"type": "array", "items": column},
 	})
-	return skill.Action{Name: AppDB,
+	return skill.Action{Name: Database,
 		Description: "Read and write an app's database (SQLite). Each person who uses an app has their own database; this works on the one for the person you are working for. Tables come from the app's schema.sql, applied by save_app. " +
-			"operation query runs one SELECT and returns at most " + strconv.Itoa(MaximumAppDBRows) + " rows (truncated says more matched; filter, aggregate or page with LIMIT/OFFSET in SQL). " +
+			"operation query runs one SELECT and returns at most " + strconv.Itoa(MaximumDatabaseRows) + " rows (truncated says more matched; filter, aggregate or page with LIMIT/OFFSET in SQL). " +
 			"operation exec runs one or more statements (INSERT, UPDATE, DELETE, INSERT ... ON CONFLICT DO UPDATE) in one transaction: all apply or none; the app updates as soon as it commits. " +
 			"operation schema lists the tables and their columns. Bind values with ? and params instead of writing them into the SQL; params work only with a single statement. Never change tables here: change schema.sql with a new migration and save_app.",
 		InputSchema: object([]interface{}{"appId", "operation"}, map[string]interface{}{
 			"appId":     map[string]interface{}{"type": "string", "pattern": AppIDPattern, "description": "The app's id, as save_app returned it."},
-			"operation": map[string]interface{}{"type": "string", "enum": []interface{}{AppDBQuery, AppDBExec, AppDBSchema}},
-			"sql":       map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumAppDBSQLBytes, "description": "Required for query and exec."},
-			"params":    map[string]interface{}{"type": "array", "maxItems": MaximumAppDBParams, "items": value, "description": "Values for the ? placeholders, in order."},
+			"operation": map[string]interface{}{"type": "string", "enum": []interface{}{DatabaseQuery, DatabaseExec, DatabaseSchema}},
+			"sql":       map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumDatabaseSQLBytes, "description": "Required for query and exec."},
+			"params":    map[string]interface{}{"type": "array", "maxItems": MaximumDatabaseParams, "items": value, "description": "Values for the ? placeholders, in order."},
 		}),
 		OutputSchema: object([]interface{}{"operation"}, map[string]interface{}{
-			"operation": map[string]interface{}{"type": "string", "enum": []interface{}{AppDBQuery, AppDBExec, AppDBSchema}},
+			"operation": map[string]interface{}{"type": "string", "enum": []interface{}{DatabaseQuery, DatabaseExec, DatabaseSchema}},
 			"columns":   map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "query: column names, in the order of each row's values."},
-			"rows":      map[string]interface{}{"type": "array", "maxItems": MaximumAppDBRows, "items": map[string]interface{}{"type": "array", "items": value}},
+			"rows":      map[string]interface{}{"type": "array", "maxItems": MaximumDatabaseRows, "items": map[string]interface{}{"type": "array", "items": value}},
 			"truncated": map[string]interface{}{"type": "boolean", "description": "query: more rows matched than were returned."},
 			"changes":   map[string]interface{}{"type": "integer", "minimum": 0, "description": "exec: rows inserted, updated or deleted."},
 			"tables":    map[string]interface{}{"type": "array", "items": table},

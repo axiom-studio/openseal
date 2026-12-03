@@ -24,7 +24,7 @@ import (
 func activationGoal(a *models.RunbookActivation, o *models.Objective) string {
 	if a.Task != nil {
 		if a.Task.AppID != "" {
-			return a.Task.Goal + "\n\nThis routine keeps app " + a.Task.AppID + " up to date: write its results as rows in the app's database with app_db (operation exec, appId " + a.Task.AppID + "), checking its tables with operation schema first; the app shows new rows as soon as they are written."
+			return a.Task.Goal + "\n\nThis routine keeps app " + a.Task.AppID + " up to date: write its results as rows in the app's database with the database tool (operation exec, appId " + a.Task.AppID + "), checking its tables with operation schema first; the app shows new rows as soon as they are written."
 		}
 		return a.Task.Goal
 	}
@@ -122,7 +122,7 @@ func prepareActivationReporting(ctx context.Context, store models.ConversationSt
 func scheduledTaskCreateAction() skill.Action {
 	return skill.Action{Name: models.RunbookActionCreateTask, Description: "Create and activate a routine when the user wants future, repeated or event-driven work. The current Agent executes the supplied goal with its authorized tools on each occurrence and posts results to this chat. This creates a real routine, not a sleeping chat reply. Tool access and approval requirements still apply on each run." +
 		" To start the work when something happens rather than on a clock, call event_sources first and pass trigger.event with a source from it; prefer an event over a frequent schedule whenever a source exists. Put conditions in filter rather than in goal. Use maximumOccurrences 1 for a one-time follow-up such as 'tell me when Ana replies'. In goal, say what to do with the event; the event itself is given to each run." +
-		" To keep an app's data fresh, pass its appId; each occurrence then writes its results as rows in that app's database with app_db." +
+		" To keep an app's data fresh, pass its appId; each occurrence then writes its results as rows in that app's database with the database tool." +
 		" The user always approves a brief before the routine is created: always pass brief with a one-sentence summary of what it does and when, deliverTo naming where results go, and grants listing only the actions its runs need to perform without asking (for example web search or page reads and an email to the user). Runs ask in this chat before any other side effect, and actions that always ask, such as paying, cannot be granted." +
 		" To grant a connected app's tool, use that tool's own exact action name from your tools, for example mcp.<connection>.<tool>; the generic action connected tools run through (such as openseal.mcp.call) cannot be granted." +
 		" Each run's result is posted automatically as a new message in the chat or Slack conversation the routine was created from, so never grant a send action to deliver results there. To post to any other channel, grant that sending action (for example skill-slack.slack-send-message) with toDestinations naming each channel, and name it in the label, for example \"Post to #ai-news\"; runs then post there without asking, and anywhere else asks first." +
