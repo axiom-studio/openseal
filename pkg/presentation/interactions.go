@@ -572,6 +572,96 @@ func CardResponseText(component Component, actionID, itemKey string, values, out
 	return fmt.Sprintf("Card response (%s %q): %s", component.Type, name, values)
 }
 
+// CardPress is the short receipt of an interaction that a host shows in
+// place of the answer text ("Chose Pro", "Answered B: Paris", "Submitted 4
+// fields", "Voted Thai"), with the grade of a quiz ("correct" or
+// "incorrect") and, for a form, the submitted fields. values and outcome
+// are the stored JSON of the interaction.
+func CardPress(component Component, actionID string, values, outcome json.RawMessage) (label, result string, fields json.RawMessage) {
+	var decoded map[string]interface{}
+	_ = json.Unmarshal(values, &decoded)
+	switch component.Type {
+	case "form":
+		count := len(decoded)
+		noun := "fields"
+		if count == 1 {
+			noun = "field"
+		}
+		label = fmt.Sprintf("Submitted %d %s", count, noun)
+		if count > 0 {
+			fields = values
+		}
+	case "actions":
+		for _, action := range component.Actions {
+			if action.ID == actionID {
+				label = action.Label
+			}
+		}
+	case "choices":
+		if id, _ := decoded["chipId"].(string); component.Choices != nil {
+			for _, chip := range component.Choices.Chips {
+				if chip.ID == id {
+					label = "Chose " + chip.Label
+				}
+			}
+		}
+	case "comparison":
+		if id, _ := decoded["optionId"].(string); component.Comparison != nil {
+			for _, option := range component.Comparison.Options {
+				if option.ID == id {
+					label = "Picked " + option.Name
+				}
+			}
+		}
+	case "quiz":
+		if selected, err := QuizSelection(decoded); err == nil && component.Quiz != nil {
+			var keys, texts []string
+			for index, option := range component.Quiz.Options {
+				for _, id := range selected {
+					if option.ID == id {
+						keys, texts = append(keys, string(rune('A'+index%26))), append(texts, option.Label)
+					}
+				}
+			}
+			label = "Answered " + strings.Join(keys, ", ") + ": " + strings.Join(texts, ", ")
+			var grade QuizOutcome
+			if len(outcome) > 0 && json.Unmarshal(outcome, &grade) == nil {
+				result = "incorrect"
+				if grade.Correct {
+					result = "correct"
+				}
+			}
+		}
+	case "poll":
+		if ids, ok := PollVote(values); ok && component.Poll != nil {
+			var picked []string
+			for _, option := range component.Poll.Options {
+				if contains(ids, option.ID) {
+					picked = append(picked, option.Label)
+				}
+			}
+			label = "Voted " + strings.Join(picked, ", ")
+		}
+	case "flashcards":
+		label = "Finished the cards"
+		var tally FlashcardsTally
+		if actionID == FlashcardsDone && len(outcome) > 0 && json.Unmarshal(outcome, &tally) == nil {
+			label = "Finished: " + tally.text()
+		}
+	case "draft":
+		label = DraftResponses[fmt.Sprint(decoded["response"])]
+	case "explorer":
+		label = "Shared the result"
+	}
+	if label = strings.Join(strings.Fields(label), " "); label == "" {
+		label = "Answered"
+	}
+	return shorten(label, MaxCardPressLabel), result, fields
+}
+
+// MaxCardPressLabel bounds the characters of a CardPress label.
+const MaxCardPressLabel = 60
+
 // MaxCardStateLabels bounds the item labels CardStateLine names.
 const MaxCardStateLabels = 5
 

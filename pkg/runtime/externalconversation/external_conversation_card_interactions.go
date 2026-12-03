@@ -154,7 +154,7 @@ func (w *InboxWorker) applyCardInteraction(ctx context.Context, item *models.Ext
 	if recorded.Answer == "" {
 		return w.complete(ctx, item, conversation.ID, "", "")
 	}
-	request := cards.AnswerRequest(ctx, conversation, card, recorded.Answer, recorded.Interaction)
+	request := cards.AnswerRequest(ctx, conversation, card, recorded.Answer, recorded.Press, recorded.Interaction)
 	source := activity.NewExternalMessageSource(endpoint, item.Event)
 	source.ParticipantDisplayName = models.ExternalSourceLabel(participant.DisplayName, 160)
 	request.SenderDisplayName, request.ExternalSource = participant.DisplayName, source

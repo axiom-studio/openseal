@@ -114,13 +114,30 @@ func TestChoiceIsRecordedAndPostedAsThePersonsAnswer(t *testing.T) {
 	if recorded.Replayed || recorded.Interaction.ActorID != "7" || !strings.Contains(recorded.Answer, "Thai") {
 		t.Fatalf("recorded = %#v", recorded)
 	}
-	request := f.service.AnswerRequest(t.Context(), f.conversation, f.card, recorded.Answer, recorded.Interaction)
+	request := f.service.AnswerRequest(t.Context(), f.conversation, f.card, recorded.Answer, recorded.Press, recorded.Interaction)
 	commit, err := f.service.PostAnswer(t.Context(), runtimeconversation.NewService(f.store), f.conversation, request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if commit.Message.Sender != f.person || commit.Message.Content != recorded.Answer || !commit.Message.RequiresResponse {
 		t.Fatalf("answer = %#v", commit.Message)
+	}
+	press := commit.Message.Press
+	if press == nil || press.Kind != models.MessagePressVisual || press.SourceID != "visual-1" || press.SourceTitle != "Dinner" || press.Label != "Chose Thai" {
+		t.Fatalf("press = %#v", press)
+	}
+}
+
+func TestQuizAnswerPressCarriesItsGrade(t *testing.T) {
+	f := newCardFixture(t)
+
+	recorded, err := f.answer(t, f.request("check", "answer-1", map[string]interface{}{"selected": []interface{}{"p"}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if press := recorded.Press; press == nil || press.Label != "Answered B: Pizza" || press.Result != models.MessagePressIncorrect {
+		t.Fatalf("press = %#v", press)
 	}
 }
 

@@ -254,6 +254,7 @@ func CloneChannelMessage(in *ChannelMessage) *ChannelMessage {
 		out.SelectedOptionIDs = nil
 	}
 	out.BuilderParameters = cloneAgentBuilderParameters(in.BuilderParameters)
+	out.Press = CloneMessagePress(in.Press)
 	out.Reactions = CloneMessageReactions(in.Reactions)
 	return &out
 }

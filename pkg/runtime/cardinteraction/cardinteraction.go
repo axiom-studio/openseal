@@ -92,6 +92,8 @@ type Prepared struct {
 	Rule      presentation.InteractionRule
 	values    json.RawMessage
 	outcome   json.RawMessage
+	// title names the visual on the answer's press receipt.
+	title string
 }
 
 // MayWakeAgent reports whether recording it can post an answer for the
@@ -101,11 +103,13 @@ func (p *Prepared) MayWakeAgent() bool {
 }
 
 // Recorded is a stored interaction. Answer is the text to post as the
-// person's message when it wakes the Agent, empty otherwise.
+// person's message when it wakes the Agent, empty otherwise, and Press its
+// receipt (what was pressed in which visual).
 type Recorded struct {
 	Interaction *models.SurfaceInteraction
 	Replayed    bool
 	Answer      string
+	Press       *models.MessagePress
 }
 
 // LoadSurface reads one version of a visual. A missing version, or an
@@ -177,7 +181,11 @@ func (s *Service) Prepare(ctx context.Context, req Request) (*Prepared, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Prepared{request: req, Component: *component, Rule: rule, values: encodedValues, outcome: outcome}, nil
+	title := strings.TrimSpace(surface.Title)
+	if title == "" {
+		title = strings.TrimSpace(component.Title)
+	}
+	return &Prepared{request: req, Component: *component, Rule: rule, values: encodedValues, outcome: outcome, title: title}, nil
 }
 
 // Record stores a prepared interaction. A single-use interaction answered
@@ -211,14 +219,18 @@ func (s *Service) Record(ctx context.Context, prepared *Prepared) (*Recorded, er
 	}
 	if notify {
 		result.Answer = presentation.CardResponseText(prepared.Component, interaction.ActionID, interaction.ItemKey, interaction.Values, interaction.Outcome)
+		label, grade, fields := presentation.CardPress(prepared.Component, interaction.ActionID, interaction.Values, interaction.Outcome)
+		result.Press = &models.MessagePress{Kind: models.MessagePressVisual, SourceID: interaction.SurfaceArtifactID, SourceTitle: prepared.title,
+			Label: label, Values: fields, Result: models.MessagePressResult(grade)}
 	}
 	return result, nil
 }
 
 // AnswerRequest is the message that posts an interaction as the person's
-// answer, with content as its text, so the Agent wakes with it as typed
-// data. It replies in the card's thread when the card is in one.
-func (s *Service) AnswerRequest(ctx context.Context, current *models.Conversation, card *models.ChannelMessage, content string, interaction *models.SurfaceInteraction) runtimeconversation.PostChannelMessageRequest {
+// answer, with content as its text and press as its receipt, so the Agent
+// wakes with it as typed data. It replies in the card's thread when the
+// card is in one.
+func (s *Service) AnswerRequest(ctx context.Context, current *models.Conversation, card *models.ChannelMessage, content string, press *models.MessagePress, interaction *models.SurfaceInteraction) runtimeconversation.PostChannelMessageRequest {
 	replyTo := ""
 	if root := strings.TrimSpace(card.ThreadRootID); root != "" {
 		if rootMessage, err := s.conversations.GetChannelMessage(ctx, current.Scope, current.ID, root); err == nil && rootMessage.StartsThread {
@@ -230,6 +242,7 @@ func (s *Service) AnswerRequest(ctx context.Context, current *models.Conversatio
 		Sender:           models.ConversationParticipant{Type: interaction.ActorType, ID: interaction.ActorID},
 		Intent:           models.MessageIntentAnswer,
 		Content:          content,
+		Press:            press,
 		Audience:         models.ConversationAudience{Kind: models.ConversationAudienceChannel},
 		ReplyToMessageID: replyTo, RequiresResponse: true,
 		References:     []models.ConversationReference{{Kind: models.ConversationReferenceArtifact, ID: interaction.SurfaceArtifactID, Version: interaction.SurfaceVersion}},

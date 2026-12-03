@@ -398,6 +398,8 @@ type (
 	ChannelMessageQuote                 = models.ChannelMessageQuote
 	AgentBuilderParameters              = models.AgentBuilderParameters
 	AgentBuilderDraftProfile            = models.AgentBuilderDraftProfile
+	MessagePress                        = models.MessagePress
+	MessagePressKind                    = models.MessagePressKind
 	MessageReaction                     = models.MessageReaction
 	MessageReactionRecord               = models.MessageReactionRecord
 	MessageReactionRequest              = conversation.MessageReactionRequest

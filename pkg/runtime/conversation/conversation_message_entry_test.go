@@ -73,6 +73,47 @@ func TestMessageHeaderExactFormat(t *testing.T) {
 	})
 }
 
+func TestPressedMessageNamesItsSourceForTheAgent(t *testing.T) {
+	at := time.Date(2026, 12, 3, 18, 37, 0, 0, time.UTC)
+	user := models.ConversationParticipant{Type: models.ConversationParticipantUser, ID: "u_7"}
+	message := &models.ChannelMessage{ID: "m_1", Sender: user, SenderDisplayName: "Maya", CreatedAt: at, Content: "Rebuild the board now.",
+		Press:      &models.MessagePress{Kind: models.MessagePressApp, SourceID: "app-1", SourceTitle: "NSE Stock Board", Label: "Rebuild now", Values: json.RawMessage(`{"symbol":"TCS"}`)},
+		References: []models.ConversationReference{{Kind: models.ConversationReferenceArtifact, ID: "app-1", Version: 1}}}
+	want := "[Maya (user u_7) · m_1 · 2026-12-03 18:37 UTC]\nRebuild the board now.\nInputs: {\"symbol\":\"TCS\"}\n" +
+		"(Sent from the app \u201cNSE Stock Board\u201d: pressed \u201cRebuild now\u201d.)"
+	if got := renderConversationMessageBody(message, conversationAttributionUser, nil); got != want {
+		t.Fatalf("body\n got %q\nwant %q", got, want)
+	}
+	message.Content, message.Press = "Card response (quiz \"Capitals\"): picked \"Sydney\" (incorrect)",
+		&models.MessagePress{Kind: models.MessagePressVisual, SourceID: "visual-1", Label: "Answered A: Sydney", Result: models.MessagePressIncorrect}
+	if got := renderConversationMessageBody(message, conversationAttributionUser, nil); !strings.HasSuffix(got, "\n(Sent from the visual: pressed \u201cAnswered A: Sydney\u201d, incorrect.)") {
+		t.Fatalf("visual press: %q", got)
+	}
+}
+
+func TestMessagePressValidation(t *testing.T) {
+	valid := models.MessagePress{Kind: models.MessagePressApp, SourceID: "app-1", Label: "Rebuild now", Values: json.RawMessage(`{"a":1}`)}
+	if err := valid.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, press := range map[string]models.MessagePress{
+		"kind":   {Kind: "button", SourceID: "app-1", Label: "x"},
+		"source": {Kind: models.MessagePressApp, Label: "x"},
+		"label":  {Kind: models.MessagePressApp, SourceID: "app-1"},
+		"lines":  {Kind: models.MessagePressApp, SourceID: "app-1", Label: "a\nb"},
+		"values": {Kind: models.MessagePressApp, SourceID: "app-1", Label: "x", Values: json.RawMessage(`[1]`)},
+		"result": {Kind: models.MessagePressVisual, SourceID: "v", Label: "x", Result: "maybe"},
+	} {
+		if err := press.Validate(); err == nil {
+			t.Errorf("%s: accepted %#v", name, press)
+		}
+	}
+	normalized := models.NormalizeMessagePress(&models.MessagePress{Kind: " app ", SourceID: "app-1", SourceTitle: " NSE  Board ", Label: "Rebuild\n now", Values: json.RawMessage(`{ "a" : 1 }`)})
+	if normalized.SourceTitle != "NSE Board" || normalized.Label != "Rebuild now" || string(normalized.Values) != `{"a":1}` || normalized.Validate() != nil {
+		t.Fatalf("normalized = %#v", normalized)
+	}
+}
+
 // attachmentFixture stores artifacts whose content is served by ref.
 type attachmentFixture struct {
 	t       *testing.T
