@@ -15,7 +15,16 @@ export interface RunRequest {
   message: string;
   /** Typed inputs, such as form values. */
   values?: Record<string, Json>;
+  /**
+   * What the person pressed, in a few words ("Rebuild now", "Add 3 items"),
+   * at most MAXIMUM_RUN_LABEL_LENGTH characters. The chat shows the request
+   * as a small row with this label; without one it shortens the message.
+   */
+  label?: string;
 }
+
+/** At most 60 characters in a run request's label. */
+export const MAXIMUM_RUN_LABEL_LENGTH = 60;
 
 export type RunStatus = "queued" | "running" | "waiting" | "completed" | "failed" | "canceled";
 

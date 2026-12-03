@@ -41,6 +41,19 @@ test("runAgent starts a run and resolves when an update finishes it", async () =
   assert.deepEqual(requests, ["run.start"]);
 });
 
+test("runAgent sends a trimmed label and refuses a long one", async () => {
+  const sent: unknown[] = [];
+  const fake = fakeTransport((method, params) => {
+    sent.push(params);
+    return { runId: "run-3", status: "completed" };
+  });
+  useTransport(fake.transport, { pollMs: 10_000 });
+  await runAgent({ message: "Rebuild the board now.", label: " Rebuild now " });
+  assert.deepEqual(sent, [{ message: "Rebuild the board now.", label: "Rebuild now" }]);
+  await assert.rejects(runAgent({ message: "Go", label: "x".repeat(61) }), /at most 60 characters/);
+  assert.equal(sent.length, 1);
+});
+
 test("runAgent polls when no update event arrives", async () => {
   let reads = 0;
   const fake = fakeTransport(method => {
