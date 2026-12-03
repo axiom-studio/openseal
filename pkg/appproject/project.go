@@ -3,6 +3,10 @@
 // at relative paths; src/App.tsx exports the default component the host
 // renders. Each saved revision stores the whole project, so any revision can
 // be previewed, published, downloaded or restored on its own.
+//
+// An app that keeps data has a database per person who uses it; its schema
+// is the project's schema.sql, a list of numbered migrations (see
+// SchemaFile).
 package appproject
 
 import (
@@ -118,8 +122,11 @@ func CleanPath(raw string) (string, error) {
 			}
 		}
 	}
-	if !extensions[path.Ext(clean)] {
-		return "", fmt.Errorf("%q has an unsupported type; use .ts, .tsx, .css, .json, .svg, .md or .txt", raw)
+	if path.Ext(clean) == ".sql" && clean != SchemaFile {
+		return "", fmt.Errorf("%q: the only SQL file an app may have is %s at the top of the project", raw, SchemaFile)
+	}
+	if !extensions[path.Ext(clean)] && clean != SchemaFile {
+		return "", fmt.Errorf("%q has an unsupported type; use .ts, .tsx, .css, .json, .svg, .md, .txt or %s", raw, SchemaFile)
 	}
 	return clean, nil
 }
@@ -175,6 +182,11 @@ func (p Project) Validate() error {
 		}
 		if path.Ext(name) == ".json" && !json.Valid([]byte(content)) {
 			reasons = append(reasons, name+" is not valid JSON")
+		}
+		if name == SchemaFile {
+			if _, err := ParseSchema(content); err != nil {
+				reasons = append(reasons, err.(*ValidationError).Reasons...)
+			}
 		}
 		total += len(content)
 	}
