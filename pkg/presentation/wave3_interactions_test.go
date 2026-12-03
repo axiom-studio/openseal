@@ -203,3 +203,27 @@ func TestExplorerShare(t *testing.T) {
 		t.Fatal("poll shared")
 	}
 }
+
+func TestCardPress(t *testing.T) {
+	form := Component{ID: "trip", Type: "form"}
+	choices := Component{ID: "plan", Type: "choices", Choices: &Choices{Chips: []Chip{{ID: "free", Label: "Free"}, {ID: "pro", Label: "Pro"}}}}
+	for _, tc := range []struct {
+		name               string
+		component          Component
+		actionID           string
+		values, outcome    string
+		label, result, raw string
+	}{
+		{"form", form, "", `{"from":"Bengaluru","to":"Lisbon"}`, "", "Submitted 2 fields", "", `{"from":"Bengaluru","to":"Lisbon"}`},
+		{"choice", choices, "", `{"chipId":"pro"}`, "", "Chose Pro", "", ""},
+		{"poll", pollOf(false, "thai", "pizza"), PollVoteAction, `{"optionIds":["pizza"]}`, "", "Voted Pizza", "", ""},
+		{"unknown", Component{ID: "x", Type: "explorer"}, ExplorerShareAction, `{}`, "", "Shared the result", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			label, result, raw := CardPress(tc.component, tc.actionID, json.RawMessage(tc.values), json.RawMessage(tc.outcome))
+			if label != tc.label || result != tc.result || string(raw) != tc.raw {
+				t.Fatalf("got %q %q %s", label, result, raw)
+			}
+		})
+	}
+}

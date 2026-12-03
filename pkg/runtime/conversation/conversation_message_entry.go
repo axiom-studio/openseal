@@ -144,6 +144,7 @@ func renderConversationMessageBody(message *models.ChannelMessage, attribution s
 		lines = append(lines, conversationMessageNoText)
 	}
 	lines = append(lines, renderAgentBuilderParameters(message.BuilderParameters)...)
+	lines = append(lines, renderMessagePress(message.Press)...)
 	var names, comments []string
 	for _, file := range attached {
 		if file.Anchor != nil {
@@ -224,6 +225,29 @@ func nonEmptyStrings(values []string) []string {
 		}
 	}
 	return out
+}
+
+// renderMessagePress is the model's view of a message sent by pressing
+// something in an app or a visual: the values it sent, then where it came
+// from and what was pressed, e.g. `Inputs: {"symbol":"TCS"}` and
+// `(Sent from the app “NSE Stock Board”: pressed “Rebuild now”.)`.
+func renderMessagePress(press *models.MessagePress) []string {
+	if press == nil {
+		return nil
+	}
+	var lines []string
+	if len(press.Values) > 0 {
+		lines = append(lines, "Inputs: "+string(press.Values))
+	}
+	where := "the " + string(press.Kind)
+	if press.SourceTitle != "" {
+		where += " \u201c" + press.SourceTitle + "\u201d"
+	}
+	line := "(Sent from " + where + ": pressed \u201c" + press.Label + "\u201d"
+	if press.Result != "" {
+		line += ", " + string(press.Result)
+	}
+	return append(lines, line+".)")
 }
 
 // renderAgentBuilderParameters is the model's view of a builder message's form

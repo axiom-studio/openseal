@@ -134,6 +134,15 @@ func AppReportText(appTitle string, report AppReport) string {
 }
 
 // shorten cuts text to at most limit runes, ending in "…" when cut.
+// AppReportLabel is the short receipt of a report a host shows in place of
+// its text: the summary when the app sent one, else "Sent a result".
+func AppReportLabel(report AppReport) string {
+	if summary := strings.Join(strings.Fields(report.Summary), " "); summary != "" {
+		return shorten(summary, MaxCardPressLabel)
+	}
+	return "Sent a result"
+}
+
 func shorten(text string, limit int) string {
 	if utf8.RuneCountInString(text) <= limit {
 		return text

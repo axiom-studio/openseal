@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -366,7 +367,11 @@ type ChannelMessage struct {
 	// BuilderParameters are the form fields (kind, name, model, migrated
 	// draft) a person's message in an agent builder conversation carries.
 	// They are never written into Content.
-	BuilderParameters    *AgentBuilderParameters   `json:"builderParameters,omitempty"`
+	BuilderParameters *AgentBuilderParameters `json:"builderParameters,omitempty"`
+	// Press marks a person's message sent by pressing something in an app or
+	// a visual: hosts show it as a compact receipt, the Agent reads it as a
+	// line under Content.
+	Press                *MessagePress             `json:"press,omitempty"`
 	BroadcastToChannel   bool                      `json:"broadcastToChannel,omitempty"`
 	Mentions             []ConversationParticipant `json:"mentions,omitempty"`
 	References           []ConversationReference   `json:"references,omitempty"`
@@ -688,6 +693,19 @@ func (m *ChannelMessage) Validate() error {
 		}
 		if err := m.BuilderParameters.Validate(); err != nil {
 			return err
+		}
+	}
+	if m.Press != nil {
+		if m.Sender.Type != ConversationParticipantUser {
+			return fmt.Errorf("%w: only a person's message can carry a press", ErrInvalidConversation)
+		}
+		if err := m.Press.Validate(); err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(m.References, func(reference ConversationReference) bool {
+			return reference.Kind == ConversationReferenceArtifact && reference.ID == m.Press.SourceID
+		}) {
+			return fmt.Errorf("%w: a press names an artifact the message references", ErrInvalidConversation)
 		}
 	}
 	if strings.TrimSpace(m.Content) == "" && (m.BuilderParameters == nil || m.BuilderParameters.empty()) {

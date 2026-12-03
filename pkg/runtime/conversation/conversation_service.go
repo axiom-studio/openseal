@@ -73,6 +73,8 @@ type PostChannelMessageRequest struct {
 	// BuilderParameters are the form fields of a person's message in an agent
 	// builder conversation (D7). Content may then be empty.
 	BuilderParameters *models.AgentBuilderParameters
+	// Press marks a person's message sent from an app or a visual.
+	Press *models.MessagePress
 	// RoutingReason is set by a routed Team member's answer.
 	RoutingReason  string
 	IdempotencyKey string
@@ -322,6 +324,7 @@ func (s *Service) PostChannelMessage(ctx context.Context, req PostChannelMessage
 		StartsThread: req.StartThread, ThreadRootID: threadRootID, ReplyToMessageID: strings.TrimSpace(req.ReplyToMessageID), Quote: quote, BroadcastToChannel: req.BroadcastToChannel,
 		Question: models.CloneChannelQuestion(req.Question), SelectedOptionIDs: selectedOptionIDs(req.SelectedOptionIDs),
 		BuilderParameters: models.NormalizeAgentBuilderParameters(req.BuilderParameters),
+		Press:             models.NormalizeMessagePress(req.Press),
 		Mentions:          models.CloneConversationParticipants(req.Mentions),
 		References:        models.CloneConversationReferences(req.References), RequiresResponse: req.RequiresResponse, ResponseMode: req.ResponseMode,
 		ResolvesMessageID: strings.TrimSpace(req.ResolvesMessageID), SupersedesMessageID: strings.TrimSpace(req.SupersedesMessageID),
@@ -890,6 +893,7 @@ func sameChannelMessageRequest(existing *models.ChannelMessage, req PostChannelM
 		existing.RoutingReason == strings.TrimSpace(req.RoutingReason) &&
 		reflect.DeepEqual(existing.Question, req.Question) && slices.Equal(existing.SelectedOptionIDs, selectedOptionIDs(req.SelectedOptionIDs)) &&
 		reflect.DeepEqual(existing.BuilderParameters, models.NormalizeAgentBuilderParameters(req.BuilderParameters)) &&
+		reflect.DeepEqual(existing.Press, models.NormalizeMessagePress(req.Press)) &&
 		existing.RequiresResponse == req.RequiresResponse && existing.ResolvesMessageID == strings.TrimSpace(req.ResolvesMessageID) &&
 		existing.SupersedesMessageID == strings.TrimSpace(req.SupersedesMessageID)
 }
