@@ -124,12 +124,58 @@ export interface ThemeChange {
   };
 }
 
+/**
+ * Whether the Agent's live browser is running in this chat. Sent when an app
+ * first places a browser slot and whenever a browser session starts or ends.
+ */
+export interface BrowserState {
+  active: boolean;
+  /** The Agent's name, for words such as "The browser opens here when Rover starts it". */
+  agent: string;
+}
+
 export interface Events {
   "run.updated": RunState;
   "db.changed": DbChange;
   "theme.changed": ThemeChange;
+  "browser.changed": BrowserState;
 }
 export type EventName = keyof Events;
+
+/** A box in the app's page, in CSS pixels relative to the app frame's viewport. */
+export interface SlotRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Where the app wants the Agent's live browser drawn. The host draws its own
+ * viewer over that box, outside the app's frame: the app never receives the
+ * stream. Sent when the box mounts, moves or resizes, and with rect null when
+ * it leaves the page.
+ */
+export interface BrowserSlot {
+  /** Names the box within the app; one app may place several, the host shows the browser in one. */
+  id: string;
+  rect: SlotRect | null;
+  /** Whether any of the box is on screen. */
+  visible: boolean;
+}
+
+/** One-way messages from the app to the host; the host never answers them. */
+export interface Notices {
+  "browser.slot": BrowserSlot;
+}
+export type NoticeName = keyof Notices;
+
+export interface NoticeMessage<N extends NoticeName = NoticeName> {
+  kind: "openseal-app-notice";
+  version: typeof PROTOCOL_VERSION;
+  notice: N;
+  data: Notices[N];
+}
 
 export interface RequestMessage<M extends Method = Method> {
   kind: "openseal-app-request";
@@ -178,7 +224,12 @@ export function isResponseMessage(value: unknown): value is ResponseMessage {
 
 export function isEventMessage(value: unknown): value is EventMessage {
   return object(value) && value.kind === "openseal-app-event" && value.version === PROTOCOL_VERSION &&
-    (value.event === "run.updated" || value.event === "db.changed" || value.event === "theme.changed") && object(value.data);
+    (value.event === "run.updated" || value.event === "db.changed" || value.event === "theme.changed" || value.event === "browser.changed") && object(value.data);
+}
+
+export function isNoticeMessage(value: unknown): value is NoticeMessage {
+  return object(value) && value.kind === "openseal-app-notice" && value.version === PROTOCOL_VERSION &&
+    value.notice === "browser.slot" && object(value.data);
 }
 
 export function isRequestMessage(value: unknown): value is RequestMessage {

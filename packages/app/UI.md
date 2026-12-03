@@ -51,6 +51,7 @@ colours, fonts, corners and light or dark. The kit's components and every
 | `Empty` | `title`, `body?`, `icon?`, `action?` |
 | `Markdown` | `children`: text with Markdown (paragraphs, `#` headings, `-` and `1.` lists, `**bold**`, `*italic*`, `` `code` ``, `[links](https://…)`); HTML stays text, links open in a new tab |
 | `Note` | `title?` (a short label such as "Answer"), `children` (text renders as Markdown) |
+| `LiveBrowser` | `minHeight?` (pixels, default 360), `aspect?` (width ÷ height, default 16 / 10), `label?` |
 
 `tone` is `"neutral" | "primary" | "accent" | "success" | "warning" | "danger"`.
 Items, rows and entries need an `id`. Props are typed: a misspelt field, a
@@ -119,6 +120,22 @@ fills it.
   : <Board … />}
 ```
 
+**Watching the Agent work: LiveBrowser next to what it works on.** When you
+use the live browser for something the app shows (filling a form for a
+record, checking out an order), put `LiveBrowser` right beside that thing,
+such as in the record's Sheet under the button that asks you. The person
+watches the browser there, can take control, and approves your next step
+(such as Submit) under it. Until a browser runs it says "The browser opens
+here when … starts it". Use one per screen; the browser shows in the one on
+screen.
+
+```tsx
+<Sheet open={open !== null} onClose={() => setOpen(null)} title={open?.title ?? ""} id={open?.id}
+  actions={<Button variant="primary" busy={running} onClick={() => start({ message: `Fill the application form for ${open!.title}.`, values: { id: open!.id }, label: "Fill the form" })}>Fill the form</Button>}>
+  <Section title="Apply — fill the form"><LiveBrowser label="Your application" /></Section>
+</Sheet>
+```
+
 ## Behaviour
 
 - Board cards, table rows and timeline entries open with a click, Enter or
@@ -128,6 +145,10 @@ fills it.
   a click outside, and returns focus where it was.
 - Dragging between Board columns works with a mouse; on touch screens offer
   the move in the Sheet as well.
+- `LiveBrowser` is an empty box to the app: HelloSeal draws the browser over
+  it, outside the app, so the app never sees the page or what the person
+  types. It follows the box as it scrolls, resizes or slides in a Sheet.
+  Outside OpenSeal it stays empty.
 
 ## Tokens
 
