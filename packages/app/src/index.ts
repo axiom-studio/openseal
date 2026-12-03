@@ -1,7 +1,9 @@
 /**
  * @openseal/app: what an OpenSeal app imports to work with its Agent.
  *
- *   import { runAgent, getData } from "@openseal/app";
+ *   import { db, runAgent } from "@openseal/app";
+ *   const open = await db.query("SELECT id, title FROM item WHERE done = ?", [0]);
+ *   await db.exec("UPDATE item SET done = 1 WHERE id = ?", [open[0].id]);
  *   const run = await runAgent({ message: "Research NVDA", values: { ticker: "NVDA" } });
  *   const result = await run.done();
  *   await postInteraction({ score: 8, of: 10 }, { summary: "Scored 8 out of 10" });
@@ -9,11 +11,13 @@
  * Inside the chat's canvas it talks to the host page. A downloaded app calls
  * configure() once with the OpenSeal address and its app key.
  */
-import { type DataSnapshot, type Interaction, type Json, type RunRequest, type RunState, TERMINAL_STATUSES, interactionRequestProblem } from "./protocol.ts";
+import {
+  type ExecResult, type Interaction, type Json, type Row, type RunRequest, type RunState, type SqlValue, TERMINAL_STATUSES, interactionRequestProblem,
+} from "./protocol.ts";
 import { type HostWindow, type HttpOptions, OpenSealAppError, type Transport, frameTransport, httpTransport } from "./transport.ts";
 
-export type { AppErrorCode, DataSnapshot, Interaction, Json, RunRequest, RunState, RunStatus } from "./protocol.ts";
-export { MAXIMUM_INTERACTION_SUMMARY_LENGTH, MAXIMUM_INTERACTION_VALUES_BYTES } from "./protocol.ts";
+export type { AppErrorCode, ExecResult, Interaction, Json, Row, RunRequest, RunState, RunStatus, SqlValue } from "./protocol.ts";
+export { MAXIMUM_INTERACTION_SUMMARY_LENGTH, MAXIMUM_INTERACTION_VALUES_BYTES, MAXIMUM_QUERY_ROWS } from "./protocol.ts";
 export { OpenSealAppError } from "./transport.ts";
 export type { HttpOptions } from "./transport.ts";
 
@@ -82,7 +86,12 @@ export async function runAgent(request: RunRequest): Promise<Run> {
     throw new OpenSealAppError("invalid_request", "runAgent needs a message describing the request.");
   }
   const channel = current();
-  let state = await channel.request("run.start", { message: request.message.trim(), ...(request.values ? { values: request.values } : {}) });
+  return follow(channel, await channel.request("run.start", { message: request.message.trim(), ...(request.values ? { values: request.values } : {}) }));
+}
+
+/** Follows a started run through pushed updates, polling as well for missed ones. */
+function follow(channel: Transport, first: RunState): Run {
+  let state = first;
   const listeners = new Set<(state: RunState) => void>();
   let settle: ((state: RunState) => void) | undefined;
   const finished = new Promise<RunState>(resolve => { settle = resolve; });
@@ -110,32 +119,76 @@ export async function runAgent(request: RunRequest): Promise<Run> {
   };
 }
 
-/** Read a named dataset, or null when it has not been produced yet. */
-export async function getData<T = Json>(name: string): Promise<DataSnapshot<T> | null> {
-  return await current().request("data.get", { name }) as DataSnapshot<T> | null;
-}
+const sqlRequest = (sql: string, params: SqlValue[]) => {
+  if (typeof sql !== "string" || !sql.trim()) throw new OpenSealAppError("invalid_request", "A database request needs SQL.");
+  if (!Array.isArray(params) || params.some(value => value !== null && !["number", "string", "boolean"].includes(typeof value))) {
+    throw new OpenSealAppError("invalid_request", "SQL params must be an array of strings, numbers, booleans or null.");
+  }
+  return { sql, ...(params.length ? { params } : {}) };
+};
 
-/** Watch a dataset; the listener gets each newer snapshot. Returns an unsubscribe function. */
-export function watchData<T = Json>(name: string, listener: (snapshot: DataSnapshot<T>) => void): () => void {
+/**
+ * The app's database: SQLite, one per person who uses the app, with the
+ * tables in the app's schema.sql. The app's Agent and routines read and write
+ * the same database. Bind values with ? placeholders and params.
+ */
+export const db = {
+  /** Rows of one SELECT, keyed by column name. A query matching more than MAXIMUM_QUERY_ROWS rows fails; add LIMIT. */
+  async query<T extends Row = Row>(sql: string, params: SqlValue[] = []): Promise<T[]> {
+    const request = sqlRequest(sql, params);
+    return (await current().request("db.query", request)).rows as T[];
+  },
+  /** Run one or more statements in one transaction: all apply or none. Watched queries re-run once it commits. */
+  async exec(sql: string, params: SqlValue[] = []): Promise<ExecResult> {
+    const request = sqlRequest(sql, params);
+    return await current().request("db.exec", request);
+  },
+};
+
+/**
+ * Run a query now and again after every change to the database; the
+ * listener gets each result. Returns an unsubscribe function.
+ */
+export function watchQuery<T extends Row = Row>(sql: string, params: SqlValue[], listener: (rows: T[]) => void, onError?: (error: Error) => void): () => void {
+  const request = sqlRequest(sql, params);
   const channel = current();
-  let latest = "";
   let active = true;
+  let latest = 0;
   let stopped: () => void = () => undefined;
   const stopping = new Promise<void>(resolve => { stopped = resolve; });
-  const deliver = (snapshot: DataSnapshot | null) => {
-    if (!active || !snapshot || snapshot.name !== name || snapshot.updatedAt <= latest) return;
-    latest = snapshot.updatedAt;
-    listener(snapshot as DataSnapshot<T>);
+  const refresh = async () => {
+    const ticket = ++latest;
+    try {
+      const { rows } = await channel.request("db.query", request);
+      // Only the newest query's answer counts, whatever order answers arrive in.
+      if (active && ticket === latest) listener(rows as T[]);
+    } catch (cause) {
+      if (active && ticket === latest) onError?.(cause instanceof Error ? cause : new Error(String(cause)));
+    }
   };
-  const stop = channel.subscribe("data.updated", deliver);
-  void (async () => {
+  const stop = channel.subscribe("db.changed", () => { void refresh(); });
+  void refresh();
+  if (!channel.live) void (async () => {
     while (active) {
-      try { deliver(await channel.request("data.get", { name })); } catch { /* try again on the next tick */ }
       await sleep(Math.max(pollMs, 5_000), stopping);
+      if (active) await refresh();
     }
   })();
   return () => { active = false; stopped(); stop(); };
 }
+
+/**
+ * The app's routines. An app may start only routines made for it, by the
+ * name they were given.
+ */
+export const routine = {
+  /** Start a routine now. Resolves with its run, which updates like one from runAgent. */
+  async run(name: string): Promise<Run> {
+    if (typeof name !== "string" || !name.trim()) throw new OpenSealAppError("invalid_request", "routine.run needs the routine's name.");
+    const channel = current();
+    return follow(channel, await channel.request("routine.run", { name: name.trim() }));
+  },
+};
 
 /**
  * Report a result to the Agent, such as a finished quiz's score. The Agent
