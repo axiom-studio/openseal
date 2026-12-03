@@ -12,6 +12,24 @@ Wrap the app in `Page`. Use the components for structure and add your own
 TSX and CSS for anything they lack, using the `--seal-*` variables (below) so
 it matches.
 
+## Look
+
+Inside OpenSeal the app takes the look of the space it is shown in: its
+colours, fonts, corners and light or dark. The kit's components and every
+`var(--seal-*)` follow it, and change with it. So:
+
+- Colour, type and surfaces come only from kit components and `--seal-*`
+  variables. Never hard-code a colour (`#2a72b5`, `rgb(…)`, `white`), a font
+  family or a Google Fonts import: they break in other looks and in dark.
+- No accent side stripes (a coloured `border-left` or inset shadow on a box,
+  row or card) and no tinted callout boxes (an accent-washed panel with a
+  stripe or icon). Selected things use a fill, colour or weight change. To set
+  text apart, use `Note`.
+- Text you, the Agent, write (an answer, summary, explanation, a run's
+  `state.summary`, a row's notes) goes through `Markdown` or `Note`, never
+  straight into JSX: printed raw, `**bold**` and `- ` bullets show as symbols.
+- No glows, gradient blobs, coloured shadows or an icon in every box.
+
 ## Components
 
 | Component | Key props |
@@ -31,6 +49,8 @@ it matches.
 | `Chip` | `children`, `icon?`, `selected?`, `onClick?`, `disabled?` |
 | `Button` | `children` or `icon` + `label`, `variant?: "primary" \| "soft" \| "ghost"`, `size?: "small" \| "medium"`, `onClick?`, `type?`, `disabled?`, `busy?` |
 | `Empty` | `title`, `body?`, `icon?`, `action?` |
+| `Markdown` | `children`: text with Markdown (paragraphs, `#` headings, `-` and `1.` lists, `**bold**`, `*italic*`, `` `code` ``, `[links](https://…)`); HTML stays text, links open in a new tab |
+| `Note` | `title?` (a short label such as "Answer"), `children` (text renders as Markdown) |
 
 `tone` is `"neutral" | "primary" | "accent" | "success" | "warning" | "danger"`.
 Items, rows and entries need an `id`. Props are typed: a misspelt field, a
@@ -74,6 +94,14 @@ the records themselves; a row or entry opens its Sheet.
 </Section>
 ```
 
+**The Agent's words: Note or Markdown.** An answer from `useRun`, or notes
+kept in a row, shown as formatted text on the card surface.
+
+```tsx
+{state?.status === "completed" && state.summary && <Note title="Answer">{state.summary}</Note>}
+<Sheet …><Markdown>{open?.notes ?? ""}</Markdown></Sheet>
+```
+
 **Empty state: Empty.** Say what will appear and offer the one action that
 fills it.
 
@@ -96,17 +124,20 @@ fills it.
 ## Tokens
 
 All colours, fonts and shapes are CSS variables on `:root`, light and dark.
-Dark follows the system unless the host sets `data-theme="light"` or
-`data-theme="dark"` on `<html>`.
+Inside OpenSeal the host sets them from the space's look and sets
+`data-theme="light"` or `data-theme="dark"` on `<html>`; elsewhere they are
+HelloSeal's default look and dark follows the system.
 
 | Variable | Use |
 | --- | --- |
-| `--seal-font`, `--seal-display`, `--seal-mono` | body text (Nunito Sans), headings and names (Fredoka), code |
+| `--seal-font`, `--seal-display`, `--seal-mono`, `--seal-display-weight` | body text, headings and names, code; the heading weight |
 | `--seal-primary`, `--seal-primary-hover`, `--seal-on-primary` | the main action and selected things |
 | `--seal-accent`, `--seal-accent-soft`, `--seal-link` | the person's accent, links |
 | `--seal-canvas`, `--seal-backdrop`, `--seal-surface`, `--seal-incoming`, `--seal-elevated` | page, behind panels, cards, quiet fills, floating panels |
 | `--seal-text`, `--seal-muted`, `--seal-divider`, `--seal-edge` | text, secondary text, lines |
 | `--seal-success`, `--seal-warning`, `--seal-danger` and `-soft` | states |
 | `--seal-chart-1` … `--seal-chart-5` | series colours |
+| `--seal-card`, `--seal-card-border`, `--seal-card-shadow` | a card's fill, border and shadow (use all three together) |
+| `--seal-send`, `--seal-on-send` | the look's send colour and the text on it |
 | `--seal-card-radius`, `--seal-tile-radius`, `--seal-chip-radius`, `--seal-float-radius`, `--seal-chip-border` | shapes |
 | `--seal-card-image`, `--seal-float-shadow`, `--seal-shadow`, `--seal-control` | card texture, shadows, control height |

@@ -20,6 +20,8 @@ export type { BoardColumn, Item, StringKeys } from "./board-columns.ts";
 export { Chart } from "./Chart.tsx";
 export type { ChartProps, ChartSeries } from "./Chart.tsx";
 export type { LabelKeys, NumberKeys } from "./chart-scale.ts";
+export { Markdown, Note } from "./Markdown.tsx";
+export type { MarkdownProps, NoteProps } from "./Markdown.tsx";
 export { Sheet } from "./Sheet.tsx";
 export type { SheetProps } from "./Sheet.tsx";
 export { Table } from "./Table.tsx";
