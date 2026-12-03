@@ -5,7 +5,7 @@
  * the OpenSeal API over HTTPS. The version lets either side refuse a message
  * it does not understand rather than guess.
  */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -32,13 +32,31 @@ export interface RunState {
   failure?: string;
 }
 
-/** A named dataset the app reads, kept fresh by a routine or by runs. */
-export interface DataSnapshot<T = Json> {
-  name: string;
-  value: T;
-  /** When the data was last refreshed (ISO 8601). */
-  updatedAt: string;
+/**
+ * A value bound to a ? placeholder or read from a column. The app's database
+ * is SQLite: booleans are stored as 1 and 0.
+ */
+export type SqlValue = null | number | string | boolean;
+/** One row of a query, keyed by column name. */
+export type Row = Record<string, SqlValue>;
+
+/** The most rows one db.query returns; a query that matches more fails, so add LIMIT. */
+export const MAXIMUM_QUERY_ROWS = 1000;
+
+export interface SqlRequest {
+  sql: string;
+  /** Values for the ? placeholders, in order. */
+  params?: SqlValue[];
 }
+
+export interface QueryResult { rows: Row[] }
+export interface ExecResult {
+  /** Rows inserted, updated or deleted. */
+  changes: number;
+}
+
+/** Sent after any write to this app's database, by the app, its Agent or a routine. */
+export type DbChange = Record<string, never>;
 
 /** At most 4 KB of JSON in a reported result's values. */
 export const MAXIMUM_INTERACTION_VALUES_BYTES = 4 * 1024;
@@ -66,14 +84,17 @@ export interface Methods {
   "run.start": { params: RunRequest; result: RunState };
   "run.get": { params: { runId: string }; result: RunState };
   "run.cancel": { params: { runId: string }; result: RunState };
-  "data.get": { params: { name: string }; result: DataSnapshot | null };
+  "db.query": { params: SqlRequest; result: QueryResult };
+  "db.exec": { params: SqlRequest; result: ExecResult };
+  /** Start one of this app's routines by name; only routines made for this app. */
+  "routine.run": { params: { name: string }; result: RunState };
   "interaction.post": { params: InteractionRequest; result: Interaction };
 }
 export type Method = keyof Methods;
 
 export interface Events {
   "run.updated": RunState;
-  "data.updated": DataSnapshot;
+  "db.changed": DbChange;
 }
 export type EventName = keyof Events;
 
@@ -104,10 +125,10 @@ export interface EventMessage<E extends EventName = EventName> {
 /** Reasons a request can fail, so apps can react without parsing prose. */
 export type AppErrorCode =
   | "not_available" // no OpenSeal host or API reachable
-  | "not_allowed" // this app may not do that (e.g. runs are off when published)
+  | "not_allowed" // this app may not do that (e.g. runs are off when published, or a routine of another app)
   | "limit_reached" // a rate or credit limit stopped the request
   | "not_found"
-  | "invalid_request"
+  | "invalid_request" // including SQL the database refused, with its message
   | "unavailable"; // a temporary failure; retrying later may succeed
 
 export interface AppErrorShape {
@@ -124,7 +145,7 @@ export function isResponseMessage(value: unknown): value is ResponseMessage {
 
 export function isEventMessage(value: unknown): value is EventMessage {
   return object(value) && value.kind === "openseal-app-event" && value.version === PROTOCOL_VERSION &&
-    (value.event === "run.updated" || value.event === "data.updated") && object(value.data);
+    (value.event === "run.updated" || value.event === "db.changed") && object(value.data);
 }
 
 export function isRequestMessage(value: unknown): value is RequestMessage {
