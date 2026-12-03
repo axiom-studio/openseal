@@ -94,6 +94,14 @@ the records themselves; a row or entry opens its Sheet.
 </Section>
 ```
 
+**Asking the Agent: Button + label.** A button that starts a run passes its
+own text as the run's `label`, so the chat shows the press as one small row
+("NSE Stock Board · Rebuild now") rather than the whole request.
+
+```tsx
+<Button variant="primary" busy={running} onClick={() => start({ message: "Rebuild the board from today's prices.", label: "Rebuild now" })}>Rebuild now</Button>
+```
+
 **The Agent's words: Note or Markdown.** An answer from `useRun`, or notes
 kept in a row, shown as formatted text on the card surface.
 

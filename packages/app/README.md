@@ -11,7 +11,7 @@ export default function App() {
   const { start, running } = useRun();
   const { rows } = useQuery<{ id: number; title: string }>("SELECT id, title FROM item WHERE done = 0 ORDER BY id");
   return <>
-    <button disabled={running} onClick={() => start({ message: "Find new items", values: { limit: 10 } })}>Find more</button>
+    <button disabled={running} onClick={() => start({ message: "Find new items", values: { limit: 10 }, label: "Find more" })}>Find more</button>
     {rows.map(row => <p key={row.id} onClick={() => db.exec("UPDATE item SET done = 1 WHERE id = ?", [row.id])}>{row.title}</p>)}
   </>;
 }
@@ -19,6 +19,13 @@ export default function App() {
 
 Without React: `runAgent`, `db.query`, `db.exec`, `watchQuery` and
 `routine.run` from `@openseal/app`.
+
+A run request is `{ message, values?, label? }`. `message` is the plain
+sentence the Agent reads; `values` are typed inputs; `label` names what the
+person pressed in a few words (at most 60 characters, usually the button's
+text). The chat shows the request as one small row, the app's name and the
+label, that opens to the full message and values; without a label it shows
+the start of the message.
 
 ## The app's database
 

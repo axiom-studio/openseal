@@ -12,12 +12,12 @@
  * configure() once with the OpenSeal address and its app key.
  */
 import {
-  type ExecResult, type Interaction, type Json, type Row, type RunRequest, type RunState, type SqlValue, TERMINAL_STATUSES, interactionRequestProblem,
+  type ExecResult, type Interaction, type Json, MAXIMUM_RUN_LABEL_LENGTH, type Row, type RunRequest, type RunState, type SqlValue, TERMINAL_STATUSES, interactionRequestProblem,
 } from "./protocol.ts";
 import { type HostWindow, type HttpOptions, OpenSealAppError, type Transport, frameTransport, httpTransport } from "./transport.ts";
 
 export type { AppErrorCode, ExecResult, Interaction, Json, Row, RunRequest, RunState, RunStatus, SqlValue, ThemeChange, ThemeScheme } from "./protocol.ts";
-export { MAXIMUM_INTERACTION_SUMMARY_LENGTH, MAXIMUM_INTERACTION_VALUES_BYTES, MAXIMUM_QUERY_ROWS } from "./protocol.ts";
+export { MAXIMUM_INTERACTION_SUMMARY_LENGTH, MAXIMUM_INTERACTION_VALUES_BYTES, MAXIMUM_QUERY_ROWS, MAXIMUM_RUN_LABEL_LENGTH } from "./protocol.ts";
 export { OpenSealAppError } from "./transport.ts";
 export type { HttpOptions } from "./transport.ts";
 
@@ -85,8 +85,12 @@ export async function runAgent(request: RunRequest): Promise<Run> {
   if (!request || typeof request.message !== "string" || !request.message.trim()) {
     throw new OpenSealAppError("invalid_request", "runAgent needs a message describing the request.");
   }
+  const label = typeof request.label === "string" ? request.label.trim() : "";
+  if (request.label !== undefined && (typeof request.label !== "string" || [...label].length > MAXIMUM_RUN_LABEL_LENGTH)) {
+    throw new OpenSealAppError("invalid_request", `A run label is text of at most ${MAXIMUM_RUN_LABEL_LENGTH} characters.`);
+  }
   const channel = current();
-  return follow(channel, await channel.request("run.start", { message: request.message.trim(), ...(request.values ? { values: request.values } : {}) }));
+  return follow(channel, await channel.request("run.start", { message: request.message.trim(), ...(request.values ? { values: request.values } : {}), ...(label ? { label } : {}) }));
 }
 
 /** Follows a started run through pushed updates, polling as well for missed ones. */
