@@ -45,3 +45,11 @@ const (
 	TeamActionCreateTeam       = "create_team"
 	TeamManagementEndpoint     = "kernel://teams"
 )
+
+// IsSupportedTeamManagementSkillVersion reports a version of openseal.teams
+// whose update_profile action the kernel still runs. Bindings of the versions
+// before update_member (2.1.0) and before create_team (2.0.0) keep matching
+// it until the host reconcile upgrades them.
+func IsSupportedTeamManagementSkillVersion(version string) bool {
+	return version == TeamManagementSkillVersion || version == "2.2.0" || version == "2.1.0" || version == "2.0.0"
+}

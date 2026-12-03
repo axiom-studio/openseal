@@ -58,11 +58,11 @@ func TestBundledSkillVersionsForAgentBuilder(t *testing.T) {
 		}
 	}
 	for _, version := range []string{"2.0.0", "2.1.0", "2.2.0", "2.3.0"} {
-		if !collaboration.IsSupportedTeamManagementSkillVersion(version) {
+		if !models.IsSupportedTeamManagementSkillVersion(version) {
 			t.Fatalf("openseal.teams %s must run", version)
 		}
 	}
-	if IsSupportedAgentManagementSkillVersion("1.8.0") || collaboration.IsSupportedTeamManagementSkillVersion("2.4.0") {
+	if IsSupportedAgentManagementSkillVersion("1.8.0") || models.IsSupportedTeamManagementSkillVersion("2.4.0") {
 		t.Fatal("an unreleased version must not be supported")
 	}
 }
