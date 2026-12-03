@@ -9,10 +9,10 @@ import (
 	"github.com/axiom-studio/openseal/pkg/skill"
 )
 
-// Earlier bindings keep matching update_profile in hosts until the reconcile
-// upgrades them; update_member exists only in 2.2.0 and later.
-func TestTeamMemberActionIsOnlyInTheCurrentContract(t *testing.T) {
-	for version, want := range map[string]bool{"2.3.0": true, "2.2.0": true, "2.1.0": false, "2.0.0": false, "1.0.0": false} {
+// A binding held on an older supported version still runs update_member;
+// whether that version has the action is up to its bound definition.
+func TestTeamMemberActionRunsAtEverySupportedVersion(t *testing.T) {
+	for version, want := range map[string]bool{"2.3.0": true, "2.2.0": true, "2.1.0": true, "2.0.0": true, "1.0.0": false} {
 		if got := models.IsSupportedTeamManagementSkillVersion(version); got != (version != "1.0.0") {
 			t.Errorf("IsSupportedTeamManagementSkillVersion(%s) = %v", version, got)
 		}

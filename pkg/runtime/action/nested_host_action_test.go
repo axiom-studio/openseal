@@ -456,3 +456,14 @@ func TestNestedHostOnlyActionOfAStoredBindingIsRefused(t *testing.T) {
 		t.Fatalf("host-only action of a stored binding err = %v", err)
 	}
 }
+
+// A kernel action whose bound version no kernel dispatcher runs says it waits
+// for an update instead of naming the transport.
+func TestBoundActionToolTransportExplainsAHeldKernelVersion(t *testing.T) {
+	bound := &skill.BoundAction{Definition: &skill.Definition{ID: "openseal.agents", Version: "1.1.0", Name: "Agent management",
+		Transport: skill.TransportReference{Kind: "kernel", Endpoint: "kernel://agents"}}, Action: skill.Action{Name: "list_agents"}}
+	_, err := action.BoundActionToolTransport(bound)
+	if err == nil || err.Error() != "Agent management 1.1.0 is waiting for an update; ask an admin to approve it" {
+		t.Fatalf("err = %v", err)
+	}
+}

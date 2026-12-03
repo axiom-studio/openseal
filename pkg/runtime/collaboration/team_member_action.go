@@ -332,7 +332,9 @@ func teamMemberActionResult(deployment *kernelteam.Deployment, activation *workf
 	return result
 }
 
+// isTeamMemberAction matches update_member at every supported version; the
+// bound definition decides whether that version has the action at all.
 func isTeamMemberAction(bound *skill.BoundAction) bool {
 	return bound != nil && bound.Definition != nil && bound.Definition.ID == models.TeamManagementSkillID &&
-		(bound.Definition.Version == models.TeamManagementSkillVersion || bound.Definition.Version == "2.2.0") && bound.Action.Name == models.TeamActionUpdateMember
+		models.IsSupportedTeamManagementSkillVersion(bound.Definition.Version) && bound.Action.Name == models.TeamActionUpdateMember
 }
