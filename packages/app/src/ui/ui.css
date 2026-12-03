@@ -189,6 +189,13 @@ button.sui-chip:hover { background: var(--seal-surface); }
 .sui-empty-body { max-width: 46ch; color: var(--seal-muted); }
 .sui-empty-action { margin-top: 10px; }
 
+/* ── LiveBrowser: an empty box the host draws the Agent's browser over. ── */
+.sui-browser { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; }
+.sui-browser-label { color: var(--seal-muted); font-size: 13px; font-weight: 600; }
+.sui-browser-slot { display: grid; place-items: center; width: 100%; box-sizing: border-box; padding: 24px; border-radius: var(--seal-tile-radius); background: var(--seal-surface); }
+.sui-browser-slot[data-active] { background: var(--seal-incoming); }
+.sui-browser-empty { max-width: 36ch; margin: 0; color: var(--seal-muted); font-size: 14px; text-align: center; }
+
 /* ── Markdown, Note: text the Agent wrote. A Note is the card surface; never a side stripe or tinted box. ── */
 .sui-markdown { display: flex; flex-direction: column; gap: 10px; min-width: 0; color: var(--seal-text); overflow-wrap: anywhere; }
 .sui-markdown :is(p, ul, ol, h3, h4, pre) { margin: 0; }

@@ -4,6 +4,7 @@ import { anchorFor, childAnchor, slug } from "./anchor.ts";
 import { groupItems, isMove } from "./board-columns.ts";
 import { compactNumber, labelIndexes, linePath, niceTicks, scale, valueRange } from "./chart-scale.ts";
 import { parseInline, parseMarkdown, safeHref } from "./markdown.ts";
+import { slotFor } from "./browser-slot.ts";
 import { themeTokens } from "./theme.ts";
 
 test("anchors prefer the given name, then the id or label, then the position", () => {
@@ -78,4 +79,12 @@ test("a host theme sets only --seal-* tokens and the fonts", () => {
     tokens: { "--seal-primary": " #111418 ", "--look-primary": "#000", "color": "red", "--seal-card-image": "", "--seal-long": "x".repeat(401) },
     fonts: { body: "\"IBM Plex Sans\", sans-serif", display: "", stylesheet: "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans" },
   }), { "--seal-primary": "#111418", "--seal-font": "\"IBM Plex Sans\", sans-serif" });
+});
+
+test("a browser slot is whole pixels and visible only when on screen", () => {
+  const viewport = { width: 800, height: 600 };
+  assert.deepEqual(slotFor("b", { x: 10.4, y: 20.6, width: 300.2, height: 200 }, viewport), { id: "b", rect: { x: 10, y: 21, width: 300, height: 200 }, visible: true });
+  assert.equal(slotFor("b", { x: 0, y: 0, width: 0, height: 0 }, viewport).visible, false);
+  assert.equal(slotFor("b", { x: 0, y: 700, width: 300, height: 200 }, viewport).visible, false);
+  assert.equal(slotFor("b", { x: 0, y: -199, width: 300, height: 200 }, viewport).visible, true);
 });
