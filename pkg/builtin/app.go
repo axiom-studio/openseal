@@ -1,6 +1,10 @@
 package builtin
 
-import "github.com/axiom-studio/openseal/pkg/skill"
+import (
+	"strconv"
+
+	"github.com/axiom-studio/openseal/pkg/skill"
+)
 
 // Artifact types an app emits: the private, editable project and the public
 // snapshot made by publish_app.
@@ -9,13 +13,20 @@ const (
 	PublishedAppArtifactType = "published_app"
 	// AppIDPattern matches host-assigned app identifiers.
 	AppIDPattern = `^app-[a-f0-9]{64}$`
-	// AppDataArtifactType is one named dataset an app reads; each save is a
-	// new version, so its history is kept.
-	AppDataArtifactType = "app_data"
-	// AppDataNamePattern matches dataset names an app reads with getData.
-	AppDataNamePattern = `^[A-Za-z0-9_.-]{1,64}$`
-	// MaximumAppDataBytes bounds one dataset snapshot.
-	MaximumAppDataBytes = 1024 * 1024
+	// MaximumAppDBRows is the most rows one app_db query returns; the result
+	// says when more matched.
+	MaximumAppDBRows = 200
+	// MaximumAppDBSQLBytes bounds the SQL text of one app_db call.
+	MaximumAppDBSQLBytes = 64 * 1024
+	// MaximumAppDBParams bounds the bound parameters of one app_db call.
+	MaximumAppDBParams = 100
+)
+
+// Operations of app_db.
+const (
+	AppDBQuery  = "query"
+	AppDBExec   = "exec"
+	AppDBSchema = "schema"
 )
 
 func appActions() map[string]skill.Action {
@@ -33,30 +44,7 @@ func appActions() map[string]skill.Action {
 			}),
 			SideEffect: skill.SideEffectWrite, Risk: skill.RiskLevelWrite, Idempotency: skill.IdempotencyRequired,
 			Retry: skill.ActionRetryPolicy{MaxAttempts: 1}, EmittedArtifactTypes: []string{AppArtifactType}},
-		SaveAppData: {Name: SaveAppData,
-			Description: "Save one named dataset for an app, such as pipeline_by_stage. The app reads the latest snapshot with useData or getData and shows when it was updated. Each save keeps the previous snapshots as history. value is any JSON up to 1 MB.",
-			InputSchema: object([]interface{}{"path", "name", "value"}, map[string]interface{}{
-				"path":  appPath,
-				"name":  map[string]interface{}{"type": "string", "pattern": AppDataNamePattern},
-				"value": map[string]interface{}{"description": "JSON value: object, array, string, number, boolean or null."},
-			}),
-			OutputSchema: object([]interface{}{"artifactRefs", "name", "updatedAt"}, map[string]interface{}{
-				"artifactRefs": artifactRefs, "name": map[string]interface{}{"type": "string"}, "updatedAt": map[string]interface{}{"type": "string"},
-			}),
-			SideEffect: skill.SideEffectWrite, Risk: skill.RiskLevelWrite, Idempotency: skill.IdempotencyRequired,
-			Retry: skill.ActionRetryPolicy{MaxAttempts: 1}, EmittedArtifactTypes: []string{AppDataArtifactType}},
-		ReadAppData: {Name: ReadAppData,
-			Description: "Read a dataset you saved for one of your apps in this chat.",
-			InputSchema: object([]interface{}{"app", "name"}, map[string]interface{}{
-				"app":  map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 1024, "description": "The app's directory, such as apps/tracker, or its appId."},
-				"name": map[string]interface{}{"type": "string", "pattern": AppDataNamePattern},
-			}),
-			OutputSchema: object([]interface{}{"name", "value", "version", "updatedAt"}, map[string]interface{}{
-				"name": map[string]interface{}{"type": "string"}, "value": map[string]interface{}{"description": "The saved JSON value."},
-				"version": map[string]interface{}{"type": "integer", "minimum": 1}, "updatedAt": map[string]interface{}{"type": "string"},
-			}),
-			SideEffect: skill.SideEffectRead, Risk: skill.RiskLevelRead, Idempotency: skill.IdempotencySupported,
-			Retry: skill.ActionRetryPolicy{MaxAttempts: 1}},
+		AppDB: appDBAction(),
 		PublishApp: {Name: PublishApp,
 			Description:  "Publish the last saved version of the app in a directory at a stable public internet address. Later saves stay private until it is published again. Only when the user asks for a public link.",
 			InputSchema:  object([]interface{}{"path"}, map[string]interface{}{"path": appPath}),
@@ -64,4 +52,39 @@ func appActions() map[string]skill.Action {
 			SideEffect:   skill.SideEffectExternal, Risk: skill.RiskLevelExternal, Idempotency: skill.IdempotencyRequired,
 			Retry: skill.ActionRetryPolicy{MaxAttempts: 1}, EmittedArtifactTypes: []string{PublishedAppArtifactType}},
 	}
+}
+
+// appDBAction reads and writes an app's database: the one SQLite database of
+// the app for the person the run is for. The host scopes it to apps this run
+// may use and records every statement in the call.
+func appDBAction() skill.Action {
+	value := map[string]interface{}{"type": []interface{}{"string", "number", "boolean", "null"}}
+	column := object([]interface{}{"name", "type", "notNull", "primaryKey"}, map[string]interface{}{
+		"name": map[string]interface{}{"type": "string"}, "type": map[string]interface{}{"type": "string"},
+		"notNull": map[string]interface{}{"type": "boolean"}, "primaryKey": map[string]interface{}{"type": "boolean"},
+	})
+	table := object([]interface{}{"name", "columns"}, map[string]interface{}{
+		"name": map[string]interface{}{"type": "string"}, "columns": map[string]interface{}{"type": "array", "items": column},
+	})
+	return skill.Action{Name: AppDB,
+		Description: "Read and write an app's database (SQLite). Each person who uses an app has their own database; this works on the one for the person you are working for. Tables come from the app's schema.sql, applied by save_app. " +
+			"operation query runs one SELECT and returns at most " + strconv.Itoa(MaximumAppDBRows) + " rows (truncated says more matched; filter, aggregate or page with LIMIT/OFFSET in SQL). " +
+			"operation exec runs one or more statements (INSERT, UPDATE, DELETE, INSERT ... ON CONFLICT DO UPDATE) in one transaction: all apply or none; the app updates as soon as it commits. " +
+			"operation schema lists the tables and their columns. Bind values with ? and params instead of writing them into the SQL; params work only with a single statement. Never change tables here: change schema.sql with a new migration and save_app.",
+		InputSchema: object([]interface{}{"appId", "operation"}, map[string]interface{}{
+			"appId":     map[string]interface{}{"type": "string", "pattern": AppIDPattern, "description": "The app's id, as save_app returned it."},
+			"operation": map[string]interface{}{"type": "string", "enum": []interface{}{AppDBQuery, AppDBExec, AppDBSchema}},
+			"sql":       map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumAppDBSQLBytes, "description": "Required for query and exec."},
+			"params":    map[string]interface{}{"type": "array", "maxItems": MaximumAppDBParams, "items": value, "description": "Values for the ? placeholders, in order."},
+		}),
+		OutputSchema: object([]interface{}{"operation"}, map[string]interface{}{
+			"operation": map[string]interface{}{"type": "string", "enum": []interface{}{AppDBQuery, AppDBExec, AppDBSchema}},
+			"columns":   map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "query: column names, in the order of each row's values."},
+			"rows":      map[string]interface{}{"type": "array", "maxItems": MaximumAppDBRows, "items": map[string]interface{}{"type": "array", "items": value}},
+			"truncated": map[string]interface{}{"type": "boolean", "description": "query: more rows matched than were returned."},
+			"changes":   map[string]interface{}{"type": "integer", "minimum": 0, "description": "exec: rows inserted, updated or deleted."},
+			"tables":    map[string]interface{}{"type": "array", "items": table},
+		}),
+		SideEffect: skill.SideEffectWrite, Risk: skill.RiskLevelWrite, Idempotency: skill.IdempotencyRequired,
+		Retry: skill.ActionRetryPolicy{MaxAttempts: 1}}
 }
