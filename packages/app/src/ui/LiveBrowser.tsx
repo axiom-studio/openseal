@@ -7,7 +7,7 @@
 import { useEffect, useId, useRef, useSyncExternalStore } from "react";
 import type { Anchored } from "./anchor.ts";
 import { useAnchor } from "./basics.tsx";
-import { INACTIVE, SETTLE_FRAMES, browserState, hostWindow, slotFor, subscribe, tellHost } from "./browser-slot.ts";
+import { INACTIVE, SETTLE_FRAMES, browserState, hostWindow, clippingBoxes, slotFor, subscribe, tellHost } from "./browser-slot.ts";
 
 export interface LiveBrowserProps extends Anchored {
   /** The smallest height in pixels. Default 360. */
@@ -31,7 +31,7 @@ export function LiveBrowser({ minHeight = 360, aspect = 16 / 10, label, anchor }
     let last = "", frame = 0, still = 0;
     const measure = () => {
       const rect = element.getBoundingClientRect();
-      const slot = slotFor(id, { x: rect.left, y: rect.top, width: rect.width, height: rect.height }, { width: window.innerWidth, height: window.innerHeight });
+      const slot = slotFor(id, { x: rect.left, y: rect.top, width: rect.width, height: rect.height }, clippingBoxes(element), { width: window.innerWidth, height: window.innerHeight });
       const key = JSON.stringify(slot);
       if (key === last) return false;
       last = key;

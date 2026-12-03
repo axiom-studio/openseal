@@ -160,6 +160,12 @@ export interface BrowserSlot {
   /** Names the box within the app; one app may place several, the host shows the browser in one. */
   id: string;
   rect: SlotRect | null;
+  /**
+   * The part of the box that shows, in the same coordinates: the box cut by
+   * every ancestor that clips or scrolls its content and by the viewport.
+   * The host draws only this part. Absent means the whole rect.
+   */
+  clip?: SlotRect;
   /** Whether any of the box is on screen. */
   visible: boolean;
 }
