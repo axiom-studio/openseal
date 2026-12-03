@@ -63,7 +63,7 @@ request fails with `not_allowed`.
 ## Components
 
 `@openseal/app/ui` has components in HelloSeal's look (Page, Board, Sheet,
-Table, Chart and more) and its colours as CSS variables. Inside
+Table, Chart, Markdown and more) and its colours as CSS variables. Inside
 OpenSeal's canvas they follow the look of the space the app is shown in
 (the host's `theme.changed` event). See [UI.md](UI.md).
 

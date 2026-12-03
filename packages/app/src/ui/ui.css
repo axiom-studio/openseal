@@ -185,6 +185,22 @@ button.sui-chip:hover { background: var(--seal-surface); }
 .sui-empty-body { max-width: 46ch; color: var(--seal-muted); }
 .sui-empty-action { margin-top: 10px; }
 
+/* ── Markdown, Note: text the Agent wrote. A Note is the card surface; never a side stripe or tinted box. ── */
+.sui-markdown { display: flex; flex-direction: column; gap: 10px; min-width: 0; color: var(--seal-text); overflow-wrap: anywhere; }
+.sui-markdown :is(p, ul, ol, h3, h4, pre) { margin: 0; }
+.sui-markdown :is(ul, ol) { display: flex; flex-direction: column; gap: 4px; padding-inline-start: 1.4em; }
+.sui-markdown li::marker { color: var(--seal-muted); }
+.sui-markdown h3 { font-family: var(--seal-display); font-weight: var(--seal-display-weight); font-size: 17px; line-height: 1.3; }
+.sui-markdown h4 { font-size: 15px; font-weight: 700; line-height: 1.35; }
+.sui-markdown strong { font-weight: 700; }
+.sui-markdown a { color: var(--seal-link); text-decoration: underline; text-underline-offset: 2px; }
+.sui-markdown code { padding: 1px 5px; border-radius: 6px; background: var(--seal-incoming); font-family: var(--seal-mono); font-size: .9em; }
+.sui-markdown pre { padding: 12px 14px; border-radius: var(--seal-tile-radius); background: var(--seal-incoming); overflow-x: auto; }
+.sui-markdown pre code { padding: 0; background: none; }
+
+.sui-note { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 16px 18px; border: var(--seal-card-border); border-radius: var(--seal-card-radius); background: var(--seal-card); box-shadow: var(--seal-card-shadow); color: var(--seal-text); }
+.sui-note-title { color: var(--seal-muted); font-size: 13px; font-weight: 700; }
+
 /* ── Tabs ── */
 .sui-tabs { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .sui-tab-list { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { anchorFor, childAnchor, slug } from "./anchor.ts";
 import { groupItems, isMove } from "./board-columns.ts";
 import { compactNumber, labelIndexes, linePath, niceTicks, scale, valueRange } from "./chart-scale.ts";
+import { parseInline, parseMarkdown, safeHref } from "./markdown.ts";
 import { themeTokens } from "./theme.ts";
 
 test("anchors prefer the given name, then the id or label, then the position", () => {
@@ -45,6 +46,30 @@ test("chart paths break at missing values and labels never crowd", () => {
   assert.equal(compactNumber(12_500), "12.5k");
   assert.equal(compactNumber(2_000_000), "2M");
   assert.equal(compactNumber(0.125), "0.13");
+});
+
+test("markdown reads an Agent's answer into paragraphs, lists and inline marks", () => {
+  const blocks = parseMarkdown("### Answer\nThree **strong** fits:\n- First *one*\n  continued\n- Second with `code`\n\n1. a\n2. b\n\n<b>raw</b> stays text");
+  assert.deepEqual(blocks.map(block => block.type), ["heading", "paragraph", "list", "list", "paragraph"]);
+  assert.deepEqual(blocks[1], { type: "paragraph", children: [{ type: "text", text: "Three " }, { type: "strong", children: [{ type: "text", text: "strong" }] }, { type: "text", text: " fits:" }] });
+  const list = blocks[2];
+  assert.ok(list.type === "list" && !list.ordered && list.items.length === 2);
+  assert.deepEqual(list.items[0], [{ type: "text", text: "First " }, { type: "em", children: [{ type: "text", text: "one" }] }, { type: "text", text: " continued" }]);
+  assert.deepEqual(list.items[1][1], { type: "code", text: "code" });
+  assert.ok(blocks[3].type === "list" && blocks[3].ordered && blocks[3].start === 1);
+  assert.deepEqual(blocks[4], { type: "paragraph", children: [{ type: "text", text: "<b>raw</b> stays text" }] });
+  assert.deepEqual(parseMarkdown("```\n**not bold**\n```"), [{ type: "code", text: "**not bold**" }]);
+});
+
+test("markdown links open only web and mail addresses", () => {
+  assert.deepEqual(parseInline("[site](https://example.com) and [bad](javascript:void)"), [
+    { type: "link", href: "https://example.com", children: [{ type: "text", text: "site" }] },
+    { type: "text", text: " and bad" },
+  ]);
+  assert.equal(safeHref("mailto:a@b.c"), "mailto:a@b.c");
+  assert.equal(safeHref("data:text/html,x"), undefined);
+  assert.deepEqual(parseInline("see https://example.com/a."), [{ type: "text", text: "see " }, { type: "link", href: "https://example.com/a", children: [{ type: "text", text: "https://example.com/a" }] }, { type: "text", text: "." }]);
+  assert.deepEqual(parseInline("snake_case_name stays"), [{ type: "text", text: "snake_case_name stays" }]);
 });
 
 test("a host theme sets only --seal-* tokens and the fonts", () => {
