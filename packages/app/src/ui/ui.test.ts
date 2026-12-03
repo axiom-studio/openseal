@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { anchorFor, childAnchor, slug } from "./anchor.ts";
+import { groupItems, isMove } from "./board-columns.ts";
+import { compactNumber, labelIndexes, linePath, niceTicks, scale, valueRange } from "./chart-scale.ts";
+
+test("anchors prefer the given name, then the id or label, then the position", () => {
+  assert.equal(anchorFor("card", "lead-card", "x", ":r1:"), "lead-card");
+  assert.equal(anchorFor("card", undefined, "Ünïcode  Title!", ":r1:"), "card-unicode-title");
+  assert.equal(anchorFor("stat", undefined, 42, ":r1:"), "stat-42");
+  assert.equal(anchorFor("board", undefined, undefined, ":r1:"), "board-r1");
+  assert.equal(anchorFor("board", undefined, "!!", ""), "board-0");
+  assert.equal(childAnchor("board-r1/column-open", "card", "Item 7"), "board-r1/column-open/card-item-7");
+  assert.ok(slug("x".repeat(100)).length <= 48);
+});
+
+test("a board groups items by column and keeps unknown ones apart", () => {
+  const columns = [{ id: "new", title: "New" }, { id: "done", title: "Done" }];
+  const items = [{ id: 1, state: "new" }, { id: 2, state: "done" }, { id: 3, state: "new" }, { id: 4, state: "lost" }];
+  const { byColumn, unplaced } = groupItems(columns, items, "state");
+  assert.deepEqual(byColumn.get("new")?.map(item => item.id), [1, 3]);
+  assert.deepEqual(byColumn.get("done")?.map(item => item.id), [2]);
+  assert.deepEqual(unplaced.map(item => item.id), [4]);
+  assert.equal(isMove(items[0], "state", "new"), false);
+  assert.equal(isMove(items[0], "state", "done"), true);
+});
+
+test("chart ticks are round and cover the values", () => {
+  assert.deepEqual(niceTicks(0, 87), [0, 25, 50, 75, 100]);
+  assert.deepEqual(niceTicks(3.1, 3.9), [3, 3.2, 3.4, 3.6, 3.8, 4]);
+  assert.deepEqual(niceTicks(5, 5), [2, 4, 6, 8]);
+  assert.deepEqual(valueRange([4, 9, Number.NaN], true), [0, 9]);
+  assert.deepEqual(valueRange([4, 9], false), [4, 9]);
+  assert.deepEqual(valueRange([], false), [0, 1]);
+});
+
+test("chart paths break at missing values and labels never crowd", () => {
+  const y = scale([0, 10], [100, 0]);
+  assert.equal(y(5), 50);
+  assert.equal(linePath([[0, y(0)], [10, y(10)], null, [30, 5]]), "M0,100L10,0M30,5");
+  assert.deepEqual(labelIndexes(5, 10), [0, 1, 2, 3, 4]);
+  assert.deepEqual(labelIndexes(30, 6), [0, 5, 10, 15, 20, 25, 29]);
+  assert.deepEqual(labelIndexes(0, 6), []);
+  assert.equal(compactNumber(12_500), "12.5k");
+  assert.equal(compactNumber(2_000_000), "2M");
+  assert.equal(compactNumber(0.125), "0.13");
+});

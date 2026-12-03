@@ -31,6 +31,11 @@ await postInteraction({ score: 8, of: 10, topic: "times tables" }, { summary: "S
 most 200 characters. Only an app in its own chat can report; elsewhere the
 request fails with `not_allowed`.
 
+## Components
+
+`@openseal/app/ui` has components in HelloSeal's look (Page, Board, Sheet,
+Table, Chart and more) and its colours as CSS variables. See [UI.md](UI.md).
+
 ## Where it runs
 
 - **In OpenSeal's canvas** nothing needs configuring. The app runs in a
