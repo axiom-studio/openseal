@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { getData, postInteraction, runAgent, useTransport, watchData } from "./index.ts";
+import { db, postInteraction, routine, runAgent, useTransport, watchQuery } from "./index.ts";
 import { PROTOCOL_VERSION, type RequestMessage, type RunState, interactionRequestProblem } from "./protocol.ts";
 import { OpenSealAppError, type HostWindow, type Transport, frameTransport, httpTransport } from "./transport.ts";
 
 afterEach(() => useTransport(undefined));
 
-function fakeTransport(handler: (method: string, params: any) => unknown) {
+function fakeTransport(handler: (method: string, params: any) => unknown, live = true) {
   const listeners = new Map<string, Set<(data: any) => void>>();
   const transport: Transport = {
+    live,
     request: async (method, params) => handler(method, params) as any,
     subscribe(event, listener) {
       const set = listeners.get(event) || new Set();
@@ -59,21 +60,73 @@ test("runAgent rejects an empty message before contacting OpenSeal", async () =>
 });
 
 test("calls outside OpenSeal explain how to configure", async () => {
-  await assert.rejects(getData("x"), (error: unknown) => error instanceof OpenSealAppError && error.code === "not_available");
+  await assert.rejects(db.query("SELECT 1"), (error: unknown) => error instanceof OpenSealAppError && error.code === "not_available");
 });
 
-test("watchData delivers only newer snapshots of the named dataset", async () => {
-  const fake = fakeTransport(() => ({ name: "pipeline", value: [1], updatedAt: "2026-10-15T08:00:00Z" }));
-  useTransport(fake.transport, { pollMs: 10_000 });
-  const values: unknown[] = [];
-  const stop = watchData("pipeline", snapshot => values.push(snapshot.value));
+test("db.query and db.exec send SQL with params and return rows and changes", async () => {
+  const sent: unknown[] = [];
+  useTransport(fakeTransport((method, params) => {
+    sent.push([method, params]);
+    return method === "db.query" ? { rows: [{ id: 1, title: "a" }] } : { changes: 2 };
+  }).transport);
+  assert.deepEqual(await db.query<{ id: number; title: string }>("SELECT id, title FROM item WHERE done = ?", [false]), [{ id: 1, title: "a" }]);
+  assert.deepEqual(await db.exec("DELETE FROM item; DELETE FROM tag;"), { changes: 2 });
+  assert.deepEqual(sent, [
+    ["db.query", { sql: "SELECT id, title FROM item WHERE done = ?", params: [false] }],
+    ["db.exec", { sql: "DELETE FROM item; DELETE FROM tag;" }],
+  ]);
+});
+
+test("db refuses empty SQL and non-scalar params before contacting OpenSeal", async () => {
+  useTransport(fakeTransport(() => { throw new Error("should not be called"); }).transport);
+  const invalid = (error: unknown) => error instanceof OpenSealAppError && error.code === "invalid_request";
+  await assert.rejects(db.query("  "), invalid);
+  await assert.rejects(db.exec("INSERT INTO item VALUES (?)", [{ a: 1 } as never]), invalid);
+  await assert.rejects(db.query("SELECT ?", "x" as never), invalid);
+});
+
+test("watchQuery re-runs on db.changed and keeps only the newest answer", async () => {
+  let calls = 0;
+  const answers: Array<(rows: unknown) => void> = [];
+  const fake = fakeTransport(() => { calls += 1; return new Promise(resolve => answers.push(resolve)); });
+  useTransport(fake.transport, { pollMs: 1 });
+  const seen: unknown[] = [];
+  const stop = watchQuery("SELECT count(*) AS n FROM item", [], rows => seen.push(rows));
+  answers[0]({ rows: [{ n: 1 }] });
   await new Promise(resolve => setTimeout(resolve, 5));
-  fake.emit("data.updated", { name: "other", value: [9], updatedAt: "2026-10-15T09:00:00Z" });
-  fake.emit("data.updated", { name: "pipeline", value: [0], updatedAt: "2026-10-15T07:00:00Z" });
-  fake.emit("data.updated", { name: "pipeline", value: [2], updatedAt: "2026-10-15T09:00:00Z" });
+  fake.emit("db.changed", {});
+  fake.emit("db.changed", {});
+  answers[2]({ rows: [{ n: 3 }] });
+  answers[1]({ rows: [{ n: 2 }] });
+  await new Promise(resolve => setTimeout(resolve, 5));
   stop();
-  fake.emit("data.updated", { name: "pipeline", value: [3], updatedAt: "2026-10-15T10:00:00Z" });
-  assert.deepEqual(values, [[1], [2]]);
+  fake.emit("db.changed", {});
+  assert.deepEqual(seen, [[{ n: 1 }], [{ n: 3 }]]);
+  assert.equal(calls, 3, "a live host pushes changes, so nothing polls");
+});
+
+test("watchQuery polls when the host pushes no events", async () => {
+  let calls = 0;
+  useTransport(fakeTransport(() => ({ rows: [{ n: ++calls }] }), false).transport, { pollMs: 1 });
+  const seen: unknown[] = [];
+  const stop = watchQuery("SELECT 1 AS n", [], rows => seen.push(rows));
+  await new Promise(resolve => setTimeout(resolve, 5));
+  stop();
+  assert.deepEqual(seen, [[{ n: 1 }]], "polling waits at least five seconds between queries");
+});
+
+test("routine.run starts a routine by name and follows its run", async () => {
+  const sent: unknown[] = [];
+  const fake = fakeTransport((method, params) => {
+    sent.push([method, params]);
+    return { runId: "run-7", status: "queued" };
+  });
+  useTransport(fake.transport, { pollMs: 10_000 });
+  const run = await routine.run(" refresh ");
+  fake.emit("run.updated", { runId: "run-7", status: "completed", summary: "Added 3 rows" });
+  assert.equal((await run.done()).summary, "Added 3 rows");
+  assert.deepEqual(sent, [["routine.run", { name: "refresh" }]]);
+  await assert.rejects(routine.run(" "), (error: unknown) => error instanceof OpenSealAppError && error.code === "invalid_request");
 });
 
 function fakeWindow() {
@@ -88,15 +141,26 @@ function fakeWindow() {
 test("frame transport sends versioned requests and accepts replies only from the parent", async () => {
   const host = fakeWindow();
   const transport = frameTransport(host.win, 1_000);
-  const pending = transport.request("data.get", { name: "pipeline" });
+  const pending = transport.request("db.query", { sql: "SELECT 1 AS n" });
   const [message] = host.posted;
   assert.equal(message.kind, "openseal-app-request");
-  assert.equal(message.version, PROTOCOL_VERSION);
-  assert.deepEqual(message.params, { name: "pipeline" });
+  assert.equal(message.version, 2);
+  assert.equal(PROTOCOL_VERSION, 2);
+  assert.deepEqual(message.params, { sql: "SELECT 1 AS n" });
   host.deliver({}, { kind: "openseal-app-response", version: PROTOCOL_VERSION, id: message.id, ok: true, result: "forged" });
-  host.deliver(host.parent, { kind: "openseal-app-response", version: 99, id: message.id, ok: true, result: "wrong version" });
-  host.deliver(host.parent, { kind: "openseal-app-response", version: PROTOCOL_VERSION, id: message.id, ok: true, result: { name: "pipeline", value: 1, updatedAt: "t" } });
-  assert.deepEqual(await pending, { name: "pipeline", value: 1, updatedAt: "t" });
+  host.deliver(host.parent, { kind: "openseal-app-response", version: 1, id: message.id, ok: true, result: "wrong version" });
+  host.deliver(host.parent, { kind: "openseal-app-response", version: PROTOCOL_VERSION, id: message.id, ok: true, result: { rows: [{ n: 1 }] } });
+  assert.deepEqual(await pending, { rows: [{ n: 1 }] });
+});
+
+test("frame transport delivers db.changed and drops the removed data.updated event", () => {
+  const host = fakeWindow();
+  const transport = frameTransport(host.win, 1_000);
+  const events: string[] = [];
+  transport.subscribe("db.changed", () => events.push("db.changed"));
+  host.deliver(host.parent, { kind: "openseal-app-event", version: PROTOCOL_VERSION, event: "data.updated", data: {} });
+  host.deliver(host.parent, { kind: "openseal-app-event", version: PROTOCOL_VERSION, event: "db.changed", data: {} });
+  assert.deepEqual(events, ["db.changed"]);
 });
 
 test("frame transport turns host refusals into typed errors and times out", async () => {
@@ -112,7 +176,8 @@ test("http transport sends the app key and maps status codes", async () => {
   const calls: Array<{ url: string; init: RequestInit }> = [];
   const responses = [
     new Response(JSON.stringify({ runId: "run-9", status: "queued" }), { status: 200 }),
-    new Response("", { status: 404 }),
+    new Response(JSON.stringify({ rows: [{ n: 1 }] }), { status: 200 }),
+    new Response(JSON.stringify({ runId: "run-10", status: "queued" }), { status: 200 }),
     new Response(JSON.stringify({ error: { message: "Daily credit limit reached." } }), { status: 429 }),
   ];
   const transport = httpTransport({ baseUrl: "https://seal.example/api/apps/v1/", appId: "app-1", appKey: "key-123",
@@ -120,7 +185,12 @@ test("http transport sends the app key and maps status codes", async () => {
   assert.deepEqual(await transport.request("run.start", { message: "Go" }), { runId: "run-9", status: "queued" });
   assert.equal(calls[0].url, "https://seal.example/api/apps/v1/apps/app-1/runs");
   assert.equal((calls[0].init.headers as Record<string, string>).authorization, "Bearer key-123");
-  assert.equal(await transport.request("data.get", { name: "missing" }), null);
+  assert.deepEqual(await transport.request("db.query", { sql: "SELECT ? AS n", params: [1] }), { rows: [{ n: 1 }] });
+  assert.equal(calls[1].url, "https://seal.example/api/apps/v1/apps/app-1/db/query");
+  assert.equal(calls[1].init.method, "POST");
+  assert.equal(calls[1].init.body, JSON.stringify({ sql: "SELECT ? AS n", params: [1] }));
+  await transport.request("routine.run", { name: "daily refresh" });
+  assert.equal(calls[2].url, "https://seal.example/api/apps/v1/apps/app-1/routines/daily%20refresh/runs");
   await assert.rejects(transport.request("run.get", { runId: "run-9" }), (error: unknown) => error instanceof OpenSealAppError && error.code === "limit_reached" && error.message === "Daily credit limit reached.");
 });
 

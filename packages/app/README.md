@@ -1,23 +1,52 @@
 # @openseal/app
 
-What an OpenSeal app imports to work with its Agent: start runs, follow their
-progress, and read data that a routine keeps fresh.
+What an OpenSeal app imports to work with its Agent: start runs and routines,
+follow their progress, and read and write the app's database.
 
 ```tsx
-import { useData, useRun } from "@openseal/app/react";
+import { db } from "@openseal/app";
+import { useQuery, useRun } from "@openseal/app/react";
 
 export default function App() {
-  const { start, state, running } = useRun();
-  const pipeline = useData<{ stage: string; value: number }[]>("pipeline_by_stage");
+  const { start, running } = useRun();
+  const { rows } = useQuery<{ id: number; title: string }>("SELECT id, title FROM item WHERE done = 0 ORDER BY id");
   return <>
-    <button disabled={running} onClick={() => start({ message: "Research NVDA vs AMD", values: { ticker: "NVDA", compare: "AMD" } })}>Run</button>
-    {state?.status === "completed" && <p>{state.summary}</p>}
-    {pipeline.data?.map(row => <p key={row.stage}>{row.stage}: {row.value}</p>)}
+    <button disabled={running} onClick={() => start({ message: "Find new items", values: { limit: 10 } })}>Find more</button>
+    {rows.map(row => <p key={row.id} onClick={() => db.exec("UPDATE item SET done = 1 WHERE id = ?", [row.id])}>{row.title}</p>)}
   </>;
 }
 ```
 
-Without React: `runAgent`, `getData` and `watchData` from `@openseal/app`.
+Without React: `runAgent`, `db.query`, `db.exec`, `watchQuery` and
+`routine.run` from `@openseal/app`.
+
+## The app's database
+
+Each app has a SQLite database for every person who uses it. Its tables come
+from `schema.sql` at the top of the app's project, as numbered migrations:
+
+```sql
+-- migration: 1
+CREATE TABLE item (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
+
+-- migration: 2
+CREATE INDEX item_done ON item(done);
+```
+
+The host applies new migrations when the app is saved; a saved migration is
+never edited, so a change is always the next migration.
+
+- `db.query(sql, params)` resolves with the rows of one `SELECT`, each keyed
+  by column name. A query matching more than `MAXIMUM_QUERY_ROWS` (1,000)
+  rows fails; add `LIMIT`.
+- `db.exec(sql, params)` runs one or more statements in one transaction and
+  resolves with `{ changes }`. `params` binds the `?` placeholders of a single
+  statement.
+- After any write, by the app, its Agent or a routine, the host sends
+  `db.changed`; `useQuery` and `watchQuery` run their query again.
+- `routine.run(name)` starts one of the app's own routines now and resolves
+  with its run, like `runAgent`. Routines made for other apps are refused
+  with `not_allowed`.
 
 An app can also report a result to its Agent, which reads it in the chat and
 answers:
@@ -38,14 +67,16 @@ request fails with `not_allowed`.
   (`src/protocol.ts`); the host checks every request against the app's
   permissions. A request from the app appears in the chat as the user's turn.
 - **Downloaded and self-hosted**, call `configure({ baseUrl, appId, appKey })`
-  once. The app key can only start this app's Agent and read this app's data,
-  is subject to its limits, and can be revoked in OpenSeal at any time.
+  once. The app key can only start this app's Agent and routines and use
+  this app's database, is subject to its limits, and can be revoked in
+  OpenSeal at any time. Without pushed events, watched queries re-run every
+  few seconds.
 
 ## Errors
 
 Every failure is an `OpenSealAppError` with a `code`: `not_available`,
-`not_allowed`, `limit_reached`, `not_found`, `invalid_request` or
-`unavailable`.
+`not_allowed`, `limit_reached`, `not_found`, `invalid_request` (including
+SQL the database refused, with its message) or `unavailable`.
 
 ## Develop
 
