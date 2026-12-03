@@ -46,7 +46,7 @@ func TestProfileImageActionIsBoundedSelfOnlyWrite(t *testing.T) {
 
 func TestAppDatabaseAndPictureStyleActions(t *testing.T) {
 	d := SkillDefinition()
-	if d.Version != "2.9.0" {
+	if d.Version != "2.10.0" {
 		t.Fatalf("version = %s", d.Version)
 	}
 	for _, gone := range []string{"save_app_data", "read_app_data"} {
