@@ -16,6 +16,8 @@ type Listener<E extends EventName> = (data: Events[E]) => void;
 
 /** How requests reach OpenSeal. Apps never use this directly. */
 export interface Transport {
+  /** Whether the host pushes events; without them, watchers poll. */
+  readonly live: boolean;
   request<M extends Method>(method: M, params: Methods[M]["params"]): Promise<Methods[M]["result"]>;
   subscribe<E extends EventName>(event: E, listener: Listener<E>): () => void;
 }
@@ -53,6 +55,7 @@ export function frameTransport(win: HostWindow, timeoutMs = 30_000): Transport {
     }
   });
   return {
+    live: true,
     request(method, params) {
       const id = nextId();
       const message: RequestMessage = { kind: "openseal-app-request", version: PROTOCOL_VERSION, id, method, params };
@@ -79,10 +82,10 @@ export interface HttpOptions {
   baseUrl: string;
   /** The app's id, as shown in its download. */
   appId: string;
-  /** A revocable key that can run only this app's Agent and read its data. */
+  /** A revocable key that can run only this app's Agent and routines and use its database. */
   appKey: string;
   fetch?: typeof fetch;
-  /** How often to check a run or dataset for changes while subscribed. */
+  /** How often to check a run or a watched query for changes. */
   pollMs?: number;
 }
 
@@ -107,7 +110,6 @@ export function httpTransport(options: HttpOptions): Transport {
     } catch {
       throw new OpenSealAppError("not_available", "OpenSeal could not be reached.");
     }
-    if (response.status === 404 && path.startsWith("/data/")) return null;
     if (!response.ok) {
       let message = "The request failed.";
       try { message = (await response.json())?.error?.message || message; } catch { /* keep the generic message */ }
@@ -116,19 +118,22 @@ export function httpTransport(options: HttpOptions): Transport {
     return response.json();
   };
   const transport: Transport = {
+    live: false,
     request(method, params) {
       const p = params as Record<string, string>;
       switch (method) {
         case "run.start": return send("POST", "/runs", params);
         case "run.get": return send("GET", `/runs/${encodeURIComponent(p.runId)}`);
         case "run.cancel": return send("POST", `/runs/${encodeURIComponent(p.runId)}/cancel`);
-        case "data.get": return send("GET", `/data/${encodeURIComponent(p.name)}`);
+        case "db.query": return send("POST", "/db/query", params);
+        case "db.exec": return send("POST", "/db/exec", params);
+        case "routine.run": return send("POST", `/routines/${encodeURIComponent(p.name)}/runs`);
         case "interaction.post": return Promise.reject(new OpenSealAppError("not_allowed", "Only an app in its chat can report results to its Agent."));
         default: return Promise.reject(new OpenSealAppError("invalid_request", `Unknown request ${String(method)}.`));
       }
     },
     subscribe() {
-      // Exported apps observe changes by polling through the public API helpers.
+      // Exported apps get no pushed events; runs and watched queries poll.
       return () => undefined;
     },
   };

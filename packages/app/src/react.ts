@@ -2,10 +2,10 @@
  * React helpers for apps. Most apps need only these two:
  *
  *   const { start, state, running } = useRun();
- *   const pipeline = useData<Stage[]>("pipeline_by_stage");
+ *   const { rows } = useQuery<{ status: string; count: number }>("SELECT status, count(*) AS count FROM item GROUP BY status");
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type DataSnapshot, type Json, type Run, type RunRequest, type RunState, getData, runAgent, watchData } from "./index.ts";
+import { type Row, type Run, type RunRequest, type RunState, type SqlValue, runAgent, watchQuery } from "./index.ts";
 
 export function useRun() {
   const [state, setState] = useState<RunState | null>(null);
@@ -32,17 +32,26 @@ export function useRun() {
   return { start, cancel, state, running, error };
 }
 
-export function useData<T = Json>(name: string) {
-  const [snapshot, setSnapshot] = useState<DataSnapshot<T> | null>(null);
+/**
+ * Rows of a query on the app's database, kept current: it re-runs whenever
+ * the app, its Agent or a routine writes to the database.
+ */
+export function useQuery<T extends Row = Row>(sql: string, params: SqlValue[] = []) {
+  const [rows, setRows] = useState<T[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
+  const key = JSON.stringify(params);
   useEffect(() => {
-    let active = true;
     setLoading(true);
-    getData<T>(name).then(value => { if (active) { setSnapshot(value); setLoading(false); } },
-      cause => { if (active) { setError(cause instanceof Error ? cause : new Error(String(cause))); setLoading(false); } });
-    const stop = watchData<T>(name, value => { if (active) setSnapshot(value); });
-    return () => { active = false; stop(); };
-  }, [name]);
-  return { data: snapshot?.value ?? null, updatedAt: snapshot?.updatedAt ?? null, loading, error };
+    try {
+      return watchQuery<T>(sql, JSON.parse(key) as SqlValue[],
+        next => { setRows(next); setError(null); setLoading(false); },
+        cause => { setError(cause); setLoading(false); });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause : new Error(String(cause)));
+      setLoading(false);
+      return undefined;
+    }
+  }, [sql, key]);
+  return { rows, loading, error };
 }
