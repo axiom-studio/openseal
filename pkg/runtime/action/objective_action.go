@@ -367,8 +367,11 @@ func objectiveActionAlreadyApplied(objective *models.Objective, args objectiveUp
 		(args.Constraints == nil || reflect.DeepEqual(objective.Constraints, args.Constraints)) && (args.SuccessCriteria == nil || reflect.DeepEqual(objective.SuccessCriteria, args.SuccessCriteria))
 }
 
+// isObjectiveAction matches openseal.objectives at any version: a binding
+// keeps its version while an upgrade waits for approval, and the kernel serves
+// every version.
 func isObjectiveAction(bound *skill.BoundAction) bool {
-	if bound == nil || bound.Definition == nil || bound.Definition.ID != models.ObjectiveManagementSkillID || bound.Definition.Version != ObjectiveManagementSkillVersion {
+	if bound == nil || bound.Definition == nil || bound.Definition.ID != models.ObjectiveManagementSkillID {
 		return false
 	}
 	switch bound.Action.Name {

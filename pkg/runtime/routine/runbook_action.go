@@ -533,9 +533,11 @@ func resolveRunbookStart(ctx context.Context, store RunbookActionStore, run *mod
 	return args, activation, objective, nil
 }
 
+// isRunbookAction matches openseal.runbooks at any version. A binding keeps
+// its version while an upgrade waits for operator approval, and the kernel is
+// the only implementation of every version, so it serves them all.
 func isRunbookAction(bound *skill.BoundAction) bool {
 	return bound != nil && bound.Definition != nil && bound.Definition.ID == models.RunbookManagementSkillID &&
-		(bound.Definition.Version == RunbookManagementSkillVersion || bound.Definition.Version == "1.9.0") &&
 		slices.Contains(runbookManagementActions, bound.Action.Name)
 }
 

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/axiom-studio/openseal/pkg/models"
+	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/routine"
 	"github.com/axiom-studio/openseal/pkg/runtime/routine/routinetest"
 )
@@ -91,5 +92,23 @@ func TestEventSourcesListsConnections(t *testing.T) {
 		if err != nil || got != check.want {
 			t.Fatalf("SourceExists(%s, %s, %s, %v)=%v, %v", check.kind, check.sourceRef, check.owner.ID, check.channels, got, err)
 		}
+	}
+}
+
+// A binding keeps an older openseal.runbooks version while its upgrade waits
+// for approval; the kernel still runs its actions.
+func TestRunbookActionsRunAtAnOlderBoundVersion(t *testing.T) {
+	f := routinetest.NewEventRoutine(t, true)
+	bound := *f.BoundAction(t, routine.RunbookActionEventSources)
+	older := *bound.Definition
+	older.Version = "1.0.0"
+	bound.Definition = &older
+	result, err := f.Dispatcher.DispatchAction(t.Context(), agentrun.ActionDispatchInput{Run: f.Run, Bound: &bound,
+		Call: &models.ActionCall{ID: "older", Scope: f.Run.Scope, RunID: f.Run.ID, DeploymentID: f.Run.AssignedAgentID, IdempotencyKey: "older"}, Arguments: map[string]interface{}{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := result["sources"]; !ok {
+		t.Fatalf("result=%#v", result)
 	}
 }
