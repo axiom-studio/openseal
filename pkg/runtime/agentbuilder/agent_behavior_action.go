@@ -610,11 +610,13 @@ func agentBehaviorActionResult(
 	}
 }
 
-// isAgentBuilderAction matches the builder actions. They run only on the
-// current contract; an older binding gets them after its upgrade.
+// isAgentBuilderAction matches the builder actions at every supported
+// version. A binding keeps its version while an upgrade waits for approval;
+// its arguments are already checked against that version's schema, and every
+// version since 1.5.0 takes input the current implementation accepts.
 func isAgentBuilderAction(bound *skill.BoundAction) bool {
 	if bound == nil || bound.Definition == nil || bound.Definition.ID != models.AgentManagementSkillID ||
-		bound.Definition.Version != models.AgentManagementSkillVersion {
+		!models.IsSupportedAgentManagementSkillVersion(bound.Definition.Version) {
 		return false
 	}
 	switch bound.Action.Name {

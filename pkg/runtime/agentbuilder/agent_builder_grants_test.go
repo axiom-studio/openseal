@@ -11,7 +11,10 @@ import (
 	"github.com/axiom-studio/openseal/pkg/skill"
 )
 
-func TestAgentBuilderActionsExistOnlyInCurrentContract(t *testing.T) {
+// A binding held on an older version while its upgrade waits (run e43d6432:
+// list_agents at 1.6.0) still runs the builder actions; a version the kernel
+// no longer supports does not.
+func TestAgentBuilderActionsRunAtEverySupportedVersion(t *testing.T) {
 	definition := models.AgentManagementSkill()
 	if definition.Version != "1.7.0" {
 		t.Fatalf("version = %s", definition.Version)
@@ -24,10 +27,12 @@ func TestAgentBuilderActionsExistOnlyInCurrentContract(t *testing.T) {
 		if !isAgentBuilderAction(&skill.BoundAction{Definition: definition, Action: action}) {
 			t.Fatalf("%s is not a builder action at %s", name, definition.Version)
 		}
-		older := models.AgentManagementSkill()
-		older.Version = "1.5.0"
-		if isAgentBuilderAction(&skill.BoundAction{Definition: older, Action: action}) {
-			t.Fatalf("%s matched the 1.5.0 contract", name)
+		for version, want := range map[string]bool{"1.6.0": true, "1.5.0": true, "1.1.0": false} {
+			older := models.AgentManagementSkill()
+			older.Version = version
+			if got := isAgentBuilderAction(&skill.BoundAction{Definition: older, Action: action}); got != want {
+				t.Fatalf("%s at %s matched = %v", name, version, got)
+			}
 		}
 		if models.IsAgentManagementAction(&skill.BoundAction{Definition: definition, Action: action}) {
 			t.Fatalf("%s reached the self-only behavior dispatcher", name)

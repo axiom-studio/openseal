@@ -315,6 +315,11 @@ func BoundActionToolTransport(bound *skill.BoundAction) (string, error) {
 		transport = *bound.Action.Transport
 	}
 	endpoint := strings.TrimSpace(transport.Endpoint)
+	// A kernel action reaches the tool path only when no kernel dispatcher
+	// runs its bound version: an older contract whose upgrade still waits.
+	if transport.Kind == "kernel" {
+		return "", fmt.Errorf("%s %s is waiting for an update; ask an admin to approve it", bound.Definition.Name, bound.Definition.Version)
+	}
 	if transport.Kind != "tool" || endpoint == "" {
 		return "", fmt.Errorf("unsupported tool transport %q", transport.Kind)
 	}

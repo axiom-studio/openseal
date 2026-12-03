@@ -80,11 +80,11 @@ type teamCreateArguments struct {
 	Rationale   string   `json:"rationale"`
 }
 
-// isTeamCreateAction reports openseal.teams create_team. Only the current
-// version has it.
+// isTeamCreateAction reports openseal.teams create_team at every supported
+// version that has it, so a binding held on an older version still runs it.
 func isTeamCreateAction(bound *skill.BoundAction) bool {
 	return bound != nil && bound.Definition != nil && bound.Definition.ID == models.TeamManagementSkillID &&
-		bound.Definition.Version == models.TeamManagementSkillVersion && bound.Action.Name == models.TeamActionCreateTeam
+		models.IsSupportedTeamManagementSkillVersion(bound.Definition.Version) && bound.Action.Name == models.TeamActionCreateTeam
 }
 
 // TeamCreateActionValidator checks create_team before a card exists and
