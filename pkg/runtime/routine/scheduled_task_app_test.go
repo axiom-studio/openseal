@@ -47,7 +47,7 @@ func TestScheduledTaskKeepsOnlyItsChatsAppUpToDate(t *testing.T) {
 				t.Fatalf("own app: task=%#v err=%v", task, err)
 			}
 			goal := routine.ActivationGoal(&models.RunbookActivation{Task: task}, nil)
-			if !strings.Contains(goal, ours) || !strings.Contains(goal, "app_db") {
+			if !strings.Contains(goal, ours) || !strings.Contains(goal, "database") {
 				t.Fatalf("occurrence goal does not name the app: %q", goal)
 			}
 			for _, foreign := range []string{"app-" + strings.Repeat("2", 64), "app-" + strings.Repeat("3", 64), "app-" + strings.Repeat("4", 64), "app-" + strings.Repeat("5", 64), "site-1"} {

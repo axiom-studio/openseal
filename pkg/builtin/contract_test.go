@@ -64,15 +64,15 @@ func TestFileToolContractsTakePathsAndRejectForeignInput(t *testing.T) {
 		{"save app without a path", SaveApp, map[string]interface{}{"title": "Tracker"}, false},
 		{"save app with foreign field", SaveApp, map[string]interface{}{"path": "apps/tracker", "provider": "caller-chosen"}, false},
 		{"publish", PublishApp, map[string]interface{}{"path": "apps/tracker"}, true},
-		{"query", AppDB, map[string]interface{}{"appId": appID, "operation": "query", "sql": "SELECT * FROM item WHERE done = ?", "params": []interface{}{0}}, true},
-		{"exec", AppDB, map[string]interface{}{"appId": appID, "operation": "exec", "sql": "INSERT INTO item (title) VALUES ('a'); INSERT INTO item (title) VALUES ('b');"}, true},
-		{"exec with mixed params", AppDB, map[string]interface{}{"appId": appID, "operation": "exec", "sql": "INSERT INTO item VALUES (?, ?, ?, ?)", "params": []interface{}{"a", 1.5, true, nil}}, true},
-		{"schema", AppDB, map[string]interface{}{"appId": appID, "operation": "schema"}, true},
-		{"database by path", AppDB, map[string]interface{}{"appId": "apps/tracker", "operation": "schema"}, false},
-		{"unknown operation", AppDB, map[string]interface{}{"appId": appID, "operation": "drop"}, false},
-		{"object param", AppDB, map[string]interface{}{"appId": appID, "operation": "query", "sql": "SELECT ?", "params": []interface{}{map[string]interface{}{"a": 1}}}, false},
-		{"too much sql", AppDB, map[string]interface{}{"appId": appID, "operation": "exec", "sql": strings.Repeat("a", MaximumAppDBSQLBytes+1)}, false},
-		{"database of another person", AppDB, map[string]interface{}{"appId": appID, "operation": "schema", "owner": "someone"}, false},
+		{"query", Database, map[string]interface{}{"appId": appID, "operation": "query", "sql": "SELECT * FROM item WHERE done = ?", "params": []interface{}{0}}, true},
+		{"exec", Database, map[string]interface{}{"appId": appID, "operation": "exec", "sql": "INSERT INTO item (title) VALUES ('a'); INSERT INTO item (title) VALUES ('b');"}, true},
+		{"exec with mixed params", Database, map[string]interface{}{"appId": appID, "operation": "exec", "sql": "INSERT INTO item VALUES (?, ?, ?, ?)", "params": []interface{}{"a", 1.5, true, nil}}, true},
+		{"schema", Database, map[string]interface{}{"appId": appID, "operation": "schema"}, true},
+		{"database by path", Database, map[string]interface{}{"appId": "apps/tracker", "operation": "schema"}, false},
+		{"unknown operation", Database, map[string]interface{}{"appId": appID, "operation": "drop"}, false},
+		{"object param", Database, map[string]interface{}{"appId": appID, "operation": "query", "sql": "SELECT ?", "params": []interface{}{map[string]interface{}{"a": 1}}}, false},
+		{"too much sql", Database, map[string]interface{}{"appId": appID, "operation": "exec", "sql": strings.Repeat("a", MaximumDatabaseSQLBytes+1)}, false},
+		{"database of another person", Database, map[string]interface{}{"appId": appID, "operation": "schema", "owner": "someone"}, false},
 		{"image", GenerateImage, map[string]interface{}{"prompt": "a seal", "path": "images/seal.png"}, true},
 		{"image with a style", GenerateImage, map[string]interface{}{"prompt": "a seal", "style": "cartoon"}, true},
 		{"video", GenerateVideo, map[string]interface{}{"prompt": "a seal surfing", "seconds": 6, "aspectRatio": "9:16", "image": "images/seal.png", "path": "media/seal.mp4"}, true},
@@ -130,10 +130,10 @@ func TestBuiltinHasNoPresentTool(t *testing.T) {
 	}
 }
 
-func TestAppDBResultsFitItsOutputContract(t *testing.T) {
+func TestDatabaseResultsFitItsOutputContract(t *testing.T) {
 	catalog, definition := builtinContractCatalog(t)
-	bound := &skill.BoundAction{Definition: definition, Binding: &skill.Binding{}, Action: definition.Actions[AppDB]}
-	rows := make([]interface{}, MaximumAppDBRows)
+	bound := &skill.BoundAction{Definition: definition, Binding: &skill.Binding{}, Action: definition.Actions[Database]}
+	rows := make([]interface{}, MaximumDatabaseRows)
 	for i := range rows {
 		rows[i] = []interface{}{i, "title", nil}
 	}
@@ -144,7 +144,7 @@ func TestAppDBResultsFitItsOutputContract(t *testing.T) {
 			map[string]interface{}{"name": "id", "type": "INTEGER", "notNull": false, "primaryKey": true}}}}},
 	} {
 		if err := catalog.ValidateOutput(t.Context(), bound, output); err != nil {
-			t.Fatalf("valid app_db result rejected: %v", err)
+			t.Fatalf("valid database result rejected: %v", err)
 		}
 	}
 	for _, output := range []map[string]interface{}{
@@ -153,7 +153,7 @@ func TestAppDBResultsFitItsOutputContract(t *testing.T) {
 		{"changes": 1},
 	} {
 		if err := catalog.ValidateOutput(t.Context(), bound, output); err == nil {
-			t.Fatalf("invalid app_db result accepted: %#v", output)
+			t.Fatalf("invalid database result accepted: %#v", output)
 		}
 	}
 }
