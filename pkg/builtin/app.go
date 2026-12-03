@@ -34,7 +34,8 @@ func appActions() map[string]skill.Action {
 	return map[string]skill.Action{
 		SaveApp: {Name: SaveApp,
 			Description: "Build the app in a directory of this chat's files (its src/App.tsx exports the default App component); link the directory in your answer to show it live. Each save is a new version the person can view, undo, download and publish. Build errors come back so you can fix the files and save again. " +
-				"Build screens from the @openseal/app/ui components (Page, Header, Section, Board, Card, Sheet, Tabs, Table, Timeline, Chart, Stat, Badge, Chip, Button, Empty), with plain CSS only for what the kit lacks, using its --seal-* CSS variables. " +
+				"Build screens from the @openseal/app/ui components (Page, Header, Section, Board, Card, Sheet, Tabs, Table, Timeline, Chart, Stat, Badge, Chip, Button, Empty, Markdown, Note), with plain CSS only for what the kit lacks, using its --seal-* CSS variables. " +
+				"The app follows the space's look, light or dark: never hard-code colours or fonts, never use accent side stripes or tinted callout boxes, and show text you write through Markdown or Note. " +
 				"Data that changes over time or grows goes in the app's database, never in its source files: declare tables in schema.sql (applied on save), write rows with the database tool and read them in the app with useQuery.",
 			InputSchema: object([]interface{}{"path"}, map[string]interface{}{
 				"path":  appPath,
