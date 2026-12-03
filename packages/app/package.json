@@ -1,20 +1,22 @@
 {
   "name": "@openseal/app",
   "version": "0.2.0",
-  "description": "Lets an OpenSeal app start Agent runs and routines and use its database, inside OpenSeal or self-hosted.",
+  "description": "Lets an OpenSeal app start Agent runs and routines and use its database, inside OpenSeal or self-hosted, with components in HelloSeal's look.",
   "license": "Apache-2.0",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": ["*.css"],
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./react": { "types": "./dist/react.d.ts", "default": "./dist/react.js" },
-    "./protocol": { "types": "./dist/protocol.d.ts", "default": "./dist/protocol.js" }
+    "./protocol": { "types": "./dist/protocol.d.ts", "default": "./dist/protocol.js" },
+    "./ui": { "types": "./dist/ui/index.d.ts", "default": "./dist/ui/index.js" },
+    "./ui/styles.css": "./dist/ui/ui.css"
   },
   "files": ["dist"],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && cp src/ui/ui.css dist/ui/ui.css",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test src/*.test.ts"
+    "test": "node --test src/*.test.ts src/ui/*.test.ts"
   },
   "peerDependencies": { "react": ">=18" },
   "peerDependenciesMeta": { "react": { "optional": true } },
