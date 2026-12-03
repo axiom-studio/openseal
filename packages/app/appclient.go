@@ -13,6 +13,12 @@ import (
 //go:embed src/index.ts src/protocol.ts src/react.ts src/transport.ts
 var sources embed.FS
 
+// UIGuide is UI.md, the guide to the @openseal/app/ui components, their
+// patterns and tokens, for hosts that teach agents to write apps.
+//
+//go:embed UI.md
+var UIGuide string
+
 // Module is the import name an app uses.
 const Module = "@openseal/app"
 
