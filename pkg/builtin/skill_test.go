@@ -25,7 +25,7 @@ func TestBuiltinAttachmentReadIsReferenceOnly(t *testing.T) {
 
 func TestBuiltinMakingActionsStayBounded(t *testing.T) {
 	d := SkillDefinition()
-	for _, name := range []string{GenerateImage, GenerateVideo, SaveApp, PublishApp, SaveAppData} {
+	for _, name := range []string{GenerateImage, GenerateVideo, SaveApp, PublishApp, AppDB} {
 		a, ok := d.Actions[name]
 		if !ok || a.InputSchema["additionalProperties"] != false || a.Retry.MaxAttempts != 1 || string(a.Idempotency) != "required" {
 			t.Fatalf("%s must have a closed input and no automatic retry", name)
@@ -44,14 +44,19 @@ func TestProfileImageActionIsBoundedSelfOnlyWrite(t *testing.T) {
 	}
 }
 
-func TestAppDataReadAndPictureStyleActions(t *testing.T) {
+func TestAppDatabaseAndPictureStyleActions(t *testing.T) {
 	d := SkillDefinition()
-	if d.Version != "2.8.0" {
+	if d.Version != "2.9.0" {
 		t.Fatalf("version = %s", d.Version)
 	}
-	read := d.Actions[ReadAppData]
-	if read.Description != "Read a dataset you saved for one of your apps in this chat." || string(read.Risk) != "read" || string(read.SideEffect) != "read" {
-		t.Fatalf("read_app_data = %#v", read)
+	for _, gone := range []string{"save_app_data", "read_app_data"} {
+		if _, ok := d.Actions[gone]; ok || strings.Contains(d.Prompt.Instructions, gone) {
+			t.Fatalf("%s is still in the built-in Skill", gone)
+		}
+	}
+	database := d.Actions[AppDB]
+	if !strings.Contains(database.Description, "at most 200 rows") || string(database.SideEffect) != "write" || !strings.Contains(d.Prompt.Instructions, "app_db") {
+		t.Fatalf("app_db = %#v", database)
 	}
 	style := d.Actions[SetImageStyle]
 	if !strings.HasPrefix(style.Description, "Remember the picture style this user asked for") || style.InputSchema["additionalProperties"] != false || style.Retry.MaxAttempts != 1 {

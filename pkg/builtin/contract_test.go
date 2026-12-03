@@ -53,6 +53,7 @@ func TestHistoryContractValidatesForwardCursorAndRejectsForeignFields(t *testing
 
 func TestFileToolContractsTakePathsAndRejectForeignInput(t *testing.T) {
 	catalog, definition := builtinContractCatalog(t)
+	appID := "app-" + strings.Repeat("a", 64)
 	cases := []struct {
 		name   string
 		action string
@@ -63,9 +64,15 @@ func TestFileToolContractsTakePathsAndRejectForeignInput(t *testing.T) {
 		{"save app without a path", SaveApp, map[string]interface{}{"title": "Tracker"}, false},
 		{"save app with foreign field", SaveApp, map[string]interface{}{"path": "apps/tracker", "provider": "caller-chosen"}, false},
 		{"publish", PublishApp, map[string]interface{}{"path": "apps/tracker"}, true},
-		{"save data", SaveAppData, map[string]interface{}{"path": "apps/tracker", "name": "pipeline_by_stage", "value": []interface{}{map[string]interface{}{"stage": "Discovery", "value": 1620000}}}, true},
-		{"save data with a path name", SaveAppData, map[string]interface{}{"path": "apps/tracker", "name": "../secrets", "value": 1}, false},
-		{"save data without a value", SaveAppData, map[string]interface{}{"path": "apps/tracker", "name": "pipeline"}, false},
+		{"query", AppDB, map[string]interface{}{"appId": appID, "operation": "query", "sql": "SELECT * FROM item WHERE done = ?", "params": []interface{}{0}}, true},
+		{"exec", AppDB, map[string]interface{}{"appId": appID, "operation": "exec", "sql": "INSERT INTO item (title) VALUES ('a'); INSERT INTO item (title) VALUES ('b');"}, true},
+		{"exec with mixed params", AppDB, map[string]interface{}{"appId": appID, "operation": "exec", "sql": "INSERT INTO item VALUES (?, ?, ?, ?)", "params": []interface{}{"a", 1.5, true, nil}}, true},
+		{"schema", AppDB, map[string]interface{}{"appId": appID, "operation": "schema"}, true},
+		{"database by path", AppDB, map[string]interface{}{"appId": "apps/tracker", "operation": "schema"}, false},
+		{"unknown operation", AppDB, map[string]interface{}{"appId": appID, "operation": "drop"}, false},
+		{"object param", AppDB, map[string]interface{}{"appId": appID, "operation": "query", "sql": "SELECT ?", "params": []interface{}{map[string]interface{}{"a": 1}}}, false},
+		{"too much sql", AppDB, map[string]interface{}{"appId": appID, "operation": "exec", "sql": strings.Repeat("a", MaximumAppDBSQLBytes+1)}, false},
+		{"database of another person", AppDB, map[string]interface{}{"appId": appID, "operation": "schema", "owner": "someone"}, false},
 		{"image", GenerateImage, map[string]interface{}{"prompt": "a seal", "path": "images/seal.png"}, true},
 		{"image with a style", GenerateImage, map[string]interface{}{"prompt": "a seal", "style": "cartoon"}, true},
 		{"video", GenerateVideo, map[string]interface{}{"prompt": "a seal surfing", "seconds": 6, "aspectRatio": "9:16", "image": "images/seal.png", "path": "media/seal.mp4"}, true},
@@ -77,10 +84,6 @@ func TestFileToolContractsTakePathsAndRejectForeignInput(t *testing.T) {
 		{"clear style", SetImageStyle, map[string]interface{}{"style": ""}, true},
 		{"set style without a style", SetImageStyle, map[string]interface{}{}, false},
 		{"set style for someone else", SetImageStyle, map[string]interface{}{"style": "cartoon", "userId": "23"}, false},
-		{"read data by path", ReadAppData, map[string]interface{}{"app": "apps/tracker", "name": "scores"}, true},
-		{"read data by id", ReadAppData, map[string]interface{}{"app": "app-" + strings.Repeat("a", 64), "name": "scores"}, true},
-		{"read data without an app", ReadAppData, map[string]interface{}{"name": "scores"}, false},
-		{"read data with a path name", ReadAppData, map[string]interface{}{"app": "apps/tracker", "name": "../secrets"}, false},
 		{"find a place", FindPlace, map[string]interface{}{"query": "Lalbagh Botanical Garden"}, true},
 		{"find places near one", FindPlace, map[string]interface{}{"query": "cafes", "near": "place:a84f20c6e917", "limit": 5}, true},
 		{"find a place without a query", FindPlace, map[string]interface{}{"limit": 3}, false},
@@ -124,5 +127,33 @@ func TestBuiltinHasNoPresentTool(t *testing.T) {
 	}
 	if strings.Contains(definition.Prompt.Instructions, "present") {
 		t.Fatalf("the built-in prompt still mentions present")
+	}
+}
+
+func TestAppDBResultsFitItsOutputContract(t *testing.T) {
+	catalog, definition := builtinContractCatalog(t)
+	bound := &skill.BoundAction{Definition: definition, Binding: &skill.Binding{}, Action: definition.Actions[AppDB]}
+	rows := make([]interface{}, MaximumAppDBRows)
+	for i := range rows {
+		rows[i] = []interface{}{i, "title", nil}
+	}
+	for _, output := range []map[string]interface{}{
+		{"operation": "query", "columns": []interface{}{"id", "title", "note"}, "rows": rows, "truncated": true},
+		{"operation": "exec", "changes": 2},
+		{"operation": "schema", "tables": []interface{}{map[string]interface{}{"name": "item", "columns": []interface{}{
+			map[string]interface{}{"name": "id", "type": "INTEGER", "notNull": false, "primaryKey": true}}}}},
+	} {
+		if err := catalog.ValidateOutput(t.Context(), bound, output); err != nil {
+			t.Fatalf("valid app_db result rejected: %v", err)
+		}
+	}
+	for _, output := range []map[string]interface{}{
+		{"operation": "query", "rows": append(rows, []interface{}{1})},
+		{"operation": "exec", "changes": -1},
+		{"changes": 1},
+	} {
+		if err := catalog.ValidateOutput(t.Context(), bound, output); err == nil {
+			t.Fatalf("invalid app_db result accepted: %#v", output)
+		}
 	}
 }
