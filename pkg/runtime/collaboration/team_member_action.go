@@ -17,14 +17,6 @@ import (
 	"github.com/axiom-studio/openseal/pkg/workforce"
 )
 
-// IsSupportedTeamManagementSkillVersion reports a version of openseal.teams
-// whose update_profile action the kernel still runs. Bindings of the versions
-// before update_member (2.1.0) and before create_team (2.0.0) keep matching
-// it until the host reconcile upgrades them.
-func IsSupportedTeamManagementSkillVersion(version string) bool {
-	return version == models.TeamManagementSkillVersion || version == "2.2.0" || version == "2.1.0" || version == "2.0.0"
-}
-
 // TeamManagementSkill exposes bounded Team behavior changes to the current
 // Team conversation, and Team creation to the Agent that builds Agents.
 // Deployment identity and candidate definitions are never model inputs: the
