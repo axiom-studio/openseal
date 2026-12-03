@@ -97,6 +97,10 @@
   --seal-scrim: rgb(0 0 0 / 45%);
 }
 
+/* ── Scrollbars ── thin and themed like HelloSeal; `*` because scrollbar-width does not inherit. */
+html, * { scrollbar-width: thin; scrollbar-color: var(--seal-divider) transparent; }
+:hover { scrollbar-color: var(--seal-edge) transparent; }
+
 /* ── Page ── */
 .sui-page { min-height: 100vh; background: var(--seal-canvas); color: var(--seal-text); font-family: var(--seal-font); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
 .sui-page-inner { display: flex; flex-direction: column; gap: 24px; margin: 0 auto; padding: 24px 20px 40px; max-width: 1200px; }
