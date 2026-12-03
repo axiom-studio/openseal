@@ -4,7 +4,7 @@
   "description": "Lets an OpenSeal app start Agent runs and routines and use its database, inside OpenSeal or self-hosted, with components in HelloSeal's look.",
   "license": "Apache-2.0",
   "type": "module",
-  "sideEffects": ["*.css"],
+  "sideEffects": ["*.css", "./dist/ui/index.js"],
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./react": { "types": "./dist/react.d.ts", "default": "./dist/react.js" },

@@ -16,7 +16,7 @@ import {
 } from "./protocol.ts";
 import { type HostWindow, type HttpOptions, OpenSealAppError, type Transport, frameTransport, httpTransport } from "./transport.ts";
 
-export type { AppErrorCode, ExecResult, Interaction, Json, Row, RunRequest, RunState, RunStatus, SqlValue } from "./protocol.ts";
+export type { AppErrorCode, ExecResult, Interaction, Json, Row, RunRequest, RunState, RunStatus, SqlValue, ThemeChange, ThemeScheme } from "./protocol.ts";
 export { MAXIMUM_INTERACTION_SUMMARY_LENGTH, MAXIMUM_INTERACTION_VALUES_BYTES, MAXIMUM_QUERY_ROWS } from "./protocol.ts";
 export { OpenSealAppError } from "./transport.ts";
 export type { HttpOptions } from "./transport.ts";
