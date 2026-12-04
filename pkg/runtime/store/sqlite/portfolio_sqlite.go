@@ -87,6 +87,9 @@ func migratePortfolio(db *sql.DB) error {
 	if err := migrateSQLiteConversationReactions(db); err != nil {
 		return err
 	}
+	if err := migrateSQLiteCallSessions(db); err != nil {
+		return err
+	}
 	if err := migrateSQLiteConversationApprovalMode(db); err != nil {
 		return err
 	}
