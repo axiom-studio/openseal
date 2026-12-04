@@ -8,6 +8,7 @@ package runtime
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -341,4 +342,95 @@ func childStartMeta(t *testing.T, c *childFixture, runID string) string {
 		t.Fatalf("start meta = %s, %v", entry.Tool.Control, err)
 	}
 	return meta.GroupID
+}
+
+// TestLoopNewMessageEndsASubagentWait: a chat Run parked in wait_subagents
+// wakes for a new message. Its wait returns that a message arrived and which
+// subagents still run; the subagent keeps working, a second wait on it
+// works, and its answer reaches the Run. The subagent is paused while the
+// parent reads the message, so it is still running then.
+func TestLoopNewMessageEndsASubagentWait(t *testing.T) {
+	looptest.EachStore(t, "subagent_wait_message", func(t *testing.T, store models.KernelStore) {
+		c := newChildFixture(t, store, looptest.WithRules(
+			&looptest.ModelRule{Name: "subagent", When: isForkBranch, Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Say("3 boxes")
+			}},
+			&looptest.ModelRule{Name: "start", Times: 1, When: notParent, Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Act("Counting in the background.", childStartCall(true, "count boxes"))
+			}},
+			&looptest.ModelRule{Name: "wait", Times: 1, When: notParent, Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Act("Waiting.", looptest.Call(string(models.ControlToolWaitSubagents), map[string]any{}))
+			}},
+			&looptest.ModelRule{Name: "answer the message, wait again", Times: 1, When: func(v looptest.StepView) bool {
+				content, _, _ := v.ToolResult(string(models.ControlToolWaitSubagents))
+				return notParent(v) && strings.Contains(content, "a new message arrived") && slices.Contains(steerUserTexts(v), "what time is it?")
+			}, Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Act("It is noon.", looptest.Call(string(models.ControlToolWaitSubagents), map[string]any{"ids": []string{"s1"}}))
+			}},
+			&looptest.ModelRule{Name: "answer", When: notParent, Reply: func(v looptest.StepView) models.ModelStepResult {
+				content, _, _ := v.ToolResult(string(models.ControlToolWaitSubagents))
+				return looptest.Say(map[bool]string{true: "There are 3 boxes.", false: "The count is lost."}[strings.Contains(content, "3 boxes")])
+			}},
+		))
+		conversation, parent := c.StartChat("count the boxes please")
+		c.drive(parent.ID)
+		waiting := c.MustRun(parent.ID)
+		if waiting.Status != models.AgentRunStatusWaitingForDependency || waiting.WakeCondition == nil || !waiting.WakeCondition.EndsOnMessage {
+			t.Fatalf("parent = %s %#v, want parked on a wait that ends on a message", waiting.Status, waiting.WakeCondition)
+		}
+		children := c.children(parent.ID)
+		if len(children) != 1 {
+			t.Fatalf("children = %d", len(children))
+		}
+		child := children[0]
+		commands := agentrun.NewRunCommandService(c.Store.(models.RunCommandStore), models.WithClock(c.Clock.Now))
+		owner := models.ActivityActor{Type: "user", ID: looptest.FixtureUser}
+		if _, err := commands.CommandAgentRun(c.Ctx, agentrun.CommandRequest{Scope: c.Scope, RunID: child.ID, ExpectedRevision: child.Revision, Kind: agentrun.CommandPause, Actor: owner}); err != nil {
+			t.Fatalf("pause the subagent: %v", err)
+		}
+		firstGroup := waiting.WakeCondition.Reference
+
+		c.PostUser(conversation.ID, looptest.FixtureUser, "what time is it?")
+		woken := c.MustRun(parent.ID)
+		if woken.Status != models.AgentRunStatusQueued || len(woken.PendingInterventions) != 1 {
+			t.Fatalf("parent after the message = %s with %d interventions, want queued with 1", woken.Status, len(woken.PendingInterventions))
+		}
+		group, err := c.Raw.(models.RunDependencyStore).GetRunDependencyGroup(c.Ctx, c.Scope, firstGroup)
+		if err != nil || group == nil || group.Status == models.RunDependencyGroupWaiting {
+			t.Fatalf("first wait group = %#v, %v", group, err)
+		}
+
+		// The parent reads the message while s1 is paused, then waits again.
+		c.work(10)
+		waits := c.toolEntries(parent.ID, string(models.ControlToolWaitSubagents))
+		if len(waits) != 2 || waits[0].State != models.ToolEntryCompleted || waits[1].State != models.ToolEntryAwaitingChild {
+			t.Fatalf("waits = %d", len(waits))
+		}
+		value := childResultJSON(t, waits[0])
+		ended, _ := value["subagents"].([]interface{})
+		if message, _ := value["message"].(string); !strings.Contains(message, "a new message arrived") || !strings.Contains(message, "s1 is still running") ||
+			len(ended) != 1 || ended[0].(map[string]interface{})["status"] != "running" {
+			t.Fatalf("first wait result = %s", childResultText(waits[0]))
+		}
+		paused := c.MustRun(child.ID)
+		if paused.Status != models.AgentRunStatusPaused {
+			t.Fatalf("the message touched the subagent: %s", paused.Status)
+		}
+
+		if _, err := commands.CommandAgentRun(c.Ctx, agentrun.CommandRequest{Scope: c.Scope, RunID: child.ID, ExpectedRevision: paused.Revision, Kind: agentrun.CommandResume, Actor: owner}); err != nil {
+			t.Fatalf("resume the subagent: %v", err)
+		}
+		c.work(10)
+		done := c.MustRun(parent.ID)
+		c.MustStatus(done, models.AgentRunStatusCompleted)
+		if got := done.Output[conversationrun.FinalOutputSummaryKey]; got != "There are 3 boxes." {
+			t.Fatalf("parent answer = %v", got)
+		}
+		if waits = c.toolEntries(parent.ID, string(models.ControlToolWaitSubagents)); !strings.Contains(childResultText(waits[1]), "3 boxes") {
+			t.Fatalf("second wait result = %s", childResultText(waits[1]))
+		}
+		if notes := c.notesOf(parent.ID, models.NoteSubagent); len(notes) != 0 {
+			t.Fatalf("the second wait reported s1, yet a note repeated it: %v", notes)
+		}
+	})
 }

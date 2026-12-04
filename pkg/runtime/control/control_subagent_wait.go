@@ -17,6 +17,11 @@ import (
 // wakes the parent through the usual dependency resolution. The result
 // carries the answers of the ones that ended; an end already given to the
 // model in a note is "already reported", not repeated.
+//
+// The wait ends on a message (WakeCondition.EndsOnMessage): a new chat
+// message for the Run ends it early, and the result says so and which
+// subagents still run. They keep working; a later wait_subagents waits on
+// them again, and a background one's end still comes as a note.
 
 type waitSubagentsArgs struct {
 	IDs  []string         `json:"ids,omitempty"`
@@ -84,7 +89,7 @@ func (waitSubagentsHandler) Run(ctx context.Context, x *Executor, cc agentrun.Co
 	}
 	meta := &EntryMeta{Waited: refs}
 	if len(refs) == 0 || subagentWaitSatisfied(args.Mode, subagents, refs) {
-		return x.completeSubagentWait(ctx, cc, meta, false)
+		return x.completeSubagentWait(ctx, cc, meta, false, false)
 	}
 	return x.parkOnSubagents(ctx, cc, args.Mode, refs, subagents, meta)
 }
@@ -160,7 +165,7 @@ func (x *Executor) parkOnSubagents(ctx context.Context, cc agentrun.ControlConte
 		now := x.now()
 		created, err := x.Forks.CreateWait(ctx, agentrun.CreateRunWaitRequest{
 			Scope: run.Scope, SourceRunID: run.ID, ExpectedSourceRevision: current.Revision, WorkerID: cc.WorkerID,
-			WaitID: cc.Entry.ID, Mode: mode, Targets: targets, RequireInterventionCount: &count,
+			WaitID: cc.Entry.ID, Mode: mode, Targets: targets, RequireInterventionCount: &count, EndsOnMessage: true,
 			ToolTransition: &models.ToolEntryTransitionRequest{
 				Scope: run.Scope, EntryID: entry.ID, RunID: run.ID, Lease: cc.LeaseGuard(now),
 				From: entry.State, ExpectedRevision: entry.Revision, To: models.ToolEntryAwaitingChild,
@@ -174,7 +179,7 @@ func (x *Executor) parkOnSubagents(ctx context.Context, cc agentrun.ControlConte
 			return Result{
 				Kind: Parked, Run: created.Source, Entry: created.ToolEntry,
 				Park: &agentrun.LoopPark{
-					Status: models.AgentRunStatusWaitingForDependency, Wake: &models.WakeCondition{Type: "run_dependencies", Reference: groupID},
+					Status: models.AgentRunStatusWaitingForDependency, Wake: &models.WakeCondition{Type: "run_dependencies", Reference: groupID, EndsOnMessage: true},
 					Summary: "Waiting for " + strings.Join(subagentIDs(refs), ", "), Committed: true,
 				},
 			}, nil
@@ -222,18 +227,30 @@ func (x *Executor) resumeSubagentWait(ctx context.Context, cc agentrun.ControlCo
 			"The subagents can no longer be found; start them again if they are still needed.", nil), nil)
 		return Resume{Resolved: true, Result: result}, err
 	}
+	// A wait group (parkOnSubagents), unlike a fork's own group, ends on a
+	// message.
+	waitGroup := group.ID == agentrun.WaitGroupID(cc.Run.ID, cc.Entry.ID)
 	if group.Status == models.RunDependencyGroupWaiting || group.Status == models.RunDependencyGroupOpen {
 		return Resume{Park: &agentrun.LoopPark{
-			Status: models.AgentRunStatusWaitingForDependency, Wake: &models.WakeCondition{Type: "run_dependencies", Reference: group.ID},
+			Status: models.AgentRunStatusWaitingForDependency, Wake: &models.WakeCondition{Type: "run_dependencies", Reference: group.ID, EndsOnMessage: waitGroup},
 			Summary: "Waiting for " + strings.Join(subagentIDs(meta.Waited), ", "),
 		}}, nil
 	}
-	result, err := x.completeSubagentWait(ctx, cc, meta, start)
+	endedByMessage := false
+	if waitGroup {
+		edges, err := x.Forks.Dependencies(ctx, cc.Run.Scope, group.ID)
+		if err != nil {
+			return Resume{}, err
+		}
+		endedByMessage = agentrun.WaitEndedByMessage(edges)
+	}
+	result, err := x.completeSubagentWait(ctx, cc, meta, start, endedByMessage)
 	return Resume{Resolved: true, Result: result}, err
 }
 
 // completeSubagentWait ends the entry with the answers of meta.Waited.
-func (x *Executor) completeSubagentWait(ctx context.Context, cc agentrun.ControlContext, meta *EntryMeta, start bool) (Result, error) {
+// endedByMessage says a new message ended the wait before they all ended.
+func (x *Executor) completeSubagentWait(ctx context.Context, cc agentrun.ControlContext, meta *EntryMeta, start, endedByMessage bool) (Result, error) {
 	subagents, err := LoadSubagents(ctx, x.Sessions, x.Portfolio, cc.Run, cc.Entry.ID)
 	if err != nil {
 		return Result{}, err
@@ -242,6 +259,7 @@ func (x *Executor) completeSubagentWait(ctx context.Context, cc agentrun.Control
 	next := *meta
 	next.Reported = nil
 	succeeded := false
+	var running []string
 	for _, ref := range meta.Waited {
 		child, err := x.Portfolio.GetAgentRun(ctx, cc.Run.Scope, ref.RunID)
 		if err != nil {
@@ -252,13 +270,19 @@ func (x *Executor) completeSubagentWait(ctx context.Context, cc agentrun.Control
 		}
 		reported := subagents.reported[child.ID]
 		values = append(values, subagentValue(ref.ID, child, cc.Run, reported))
+		if !models.IsTerminalAgentRunStatus(child.Status) {
+			running = append(running, ref.ID)
+		}
 		succeeded = succeeded || child.Status == models.AgentRunStatusCompleted
 		if models.IsTerminalAgentRunStatus(child.Status) && !reported {
 			next.Reported = append(next.Reported, child.ID)
 		}
 	}
 	value := map[string]interface{}{"subagents": values}
-	if len(values) == 0 {
+	switch {
+	case endedByMessage:
+		value["message"] = waitEndedByMessageText(running)
+	case len(values) == 0:
 		value["message"] = "No subagent is running, and every result was already reported."
 	}
 	status := models.ToolResultSucceeded
@@ -279,4 +303,18 @@ func (x *Executor) completeSubagentWait(ctx context.Context, cc agentrun.Control
 		return Result{}, err
 	}
 	return Result{Kind: Continue, Entry: entry}, nil
+}
+
+// waitEndedByMessageText is the result message of a wait a new message
+// ended: the message is the next thing to answer, and the work goes on.
+func waitEndedByMessageText(running []string) string {
+	text := "The wait ended early because a new message arrived; answer it now."
+	switch len(running) {
+	case 0:
+	case 1:
+		text += " " + running[0] + " is still running; wait for it again when you need its result."
+	default:
+		text += " " + strings.Join(running, ", ") + " are still running; wait for them again when you need their results."
+	}
+	return text
 }
