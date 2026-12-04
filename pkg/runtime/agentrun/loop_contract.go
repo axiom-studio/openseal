@@ -46,9 +46,9 @@ type TurnRunnerBinding struct {
 	Prompt     PromptContribution // kernel-authored system parts from the owning section
 	ToolCheck  ToolCallCheck      // optional (conversation CheckToolCall)
 	AfterTool  AfterToolEntryHook // optional (conversation artifact receipts)
-	// SpeakFirst makes the first step's lead text the Run's opening update
-	// (speak_first.go); nil = the lead text is always narration.
-	SpeakFirst *SpeakFirst
+	// SpokenUpdates makes the first step's lead text the Run's opening update
+	// (spoken_updates.go); nil = the lead text is always narration.
+	SpokenUpdates *SpokenUpdates
 	// Surface narrows the tools the Run's steps declare from the start; the
 	// zero value keeps the catalog's own pinning.
 	Surface ToolSurface

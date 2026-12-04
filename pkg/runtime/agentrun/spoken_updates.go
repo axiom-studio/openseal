@@ -1,6 +1,6 @@
 package agentrun
 
-// SpeakFirst is the opening-update policy of a spoken Run: a call or
+// SpokenUpdates is the opening-update policy of a spoken Run: a call or
 // meeting turn, where the person hears nothing until the Agent speaks. When
 // the Run's first model step calls tools, the short sentence the model wrote
 // before those calls is said to the person at once, as the Run's
@@ -12,13 +12,13 @@ package agentrun
 // when it records the step (runloop). Typed chats and external channels
 // carry no policy: their first step's lead text is narration like any
 // other step's.
-type SpeakFirst struct {
+type SpokenUpdates struct {
 	// MaxChars bounds an opening update, in UTF-16 code units as the chat
 	// and call clients count text. Longer lead text is not a short
 	// acknowledgement; it stays the step's narration.
 	MaxChars int
 }
 
-// DefaultSpeakFirst is the policy of a spoken Run. MaxChars is the longest
+// DefaultSpokenUpdates is the policy of a spoken Run. MaxChars is the longest
 // update a HelloSeal call takes as one spoken line.
-func DefaultSpeakFirst() SpeakFirst { return SpeakFirst{MaxChars: 280} }
+func DefaultSpokenUpdates() SpokenUpdates { return SpokenUpdates{MaxChars: 280} }
