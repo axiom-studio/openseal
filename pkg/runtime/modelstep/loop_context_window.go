@@ -269,10 +269,15 @@ const defaultPrefixTokens int64 = 16384
 // and that no model_change follows. With an anchor the estimate is its
 // PromptTokens (which already include system and tools) plus its own and every
 // later entry's Tokens; without one it is defaultPrefixTokens + path.Tokens.
+//
+// Superseded results (R4) count at their stub size: an entry after the
+// anchor costs its stub, and an entry the anchor's request still sent in
+// full but a later entry has superseded since takes off what the stub saves.
 func estimatePathTokens(path *models.AgentSessionPath, model string) PathEstimate {
 	if path == nil {
 		return PathEstimate{Tokens: defaultPrefixTokens}
 	}
+	superseded := supersededToolResults(path.Entries)
 	order := pathSessionOrder(path)
 	var after int64
 	for i := len(path.Entries) - 1; i >= 0; i-- {
@@ -289,13 +294,37 @@ func estimatePathTokens(path *models.AgentSessionPath, model string) PathEstimat
 		if entry.Type == models.SessionEntryAssistant && entry.Assistant != nil &&
 			entry.Assistant.Model == model && entry.Assistant.Limits != nil && entry.Assistant.Limits.PromptTokens > 0 {
 			return PathEstimate{
-				Tokens:        entry.Assistant.Limits.PromptTokens + entry.Tokens + after,
+				Tokens:        entry.Assistant.Limits.PromptTokens + entry.Tokens + after - supersededSince(path.Entries[:i], superseded, i),
 				AnchorEntryID: entry.ID,
 			}
 		}
 		after += entry.Tokens
+		if by, ok := superseded[entry.ID]; ok {
+			after -= supersededSavings(entry, by)
+		}
 	}
-	return PathEstimate{Tokens: defaultPrefixTokens + path.Tokens}
+	tokens := defaultPrefixTokens + path.Tokens
+	for _, entry := range path.Entries {
+		if by, ok := superseded[entry.ID]; ok {
+			tokens -= supersededSavings(entry, by)
+		}
+	}
+	return PathEstimate{Tokens: tokens}
+}
+
+// supersededSince is what the stubs save on the entries before the anchor at
+// index anchor that were sent in full in its request and superseded since.
+func supersededSince(before []*models.SessionEntry, superseded map[string]supersededResult, anchor int) int64 {
+	var saved int64
+	for _, entry := range before {
+		if entry == nil {
+			continue
+		}
+		if by, ok := superseded[entry.ID]; ok && by.index > anchor {
+			saved += supersededSavings(entry, by)
+		}
+	}
+	return saved
 }
 
 // compactionDue is LoopCompactor.Due's pure part: the window has a threshold,

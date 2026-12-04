@@ -1,0 +1,121 @@
+package modelstep
+
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/axiom-studio/openseal/pkg/models"
+)
+
+// Superseded tool results (render rule R4). A tool entry stamped with a
+// Supersession (its action declared supersedes) whose result a later entry
+// of the same group replaced renders as one line instead of its result. Only
+// the newest result of each group and key stays verbatim. This is a view
+// rule: the stored entry keeps its full result, so session readers and
+// history tools see it unchanged.
+//
+//   - Only completed entries whose result succeeded take part, so a failed
+//     or refused call never hides the last good state.
+//   - The key is the values of the declared key fields in the result's
+//     output object (the governed result {"output": {...}}). A result whose
+//     output lacks a key field, or has a non-scalar or empty value there,
+//     takes no part.
+//   - Order is path order, so the view depends only on the path: the same
+//     path always renders the same bytes.
+//   - Each superseded entry names the entry that replaced it first, so its
+//     stub never changes when still later results arrive. A newer result
+//     changes the earlier prompt bytes once (its predecessor turns into a
+//     stub), which costs one prompt cache miss from that point; every later
+//     step reuses the stubbed prefix.
+
+// supersededResult is the entry that replaced a result first.
+type supersededResult struct {
+	index  int    // position of the replacing entry in path.Entries
+	callID string // its tool call id, as the model saw it
+}
+
+// supersededToolResults maps the ID of each superseded tool entry on the
+// path to the entry that replaced it first. Tool entries whose call is not
+// on the path (R3) take no part.
+func supersededToolResults(entries []*models.SessionEntry) map[string]supersededResult {
+	calls := map[string]bool{}
+	for _, entry := range entries {
+		if entry == nil || entry.Type != models.SessionEntryAssistant || entry.Assistant == nil {
+			continue
+		}
+		for _, call := range entry.Assistant.ToolCalls {
+			calls[entry.StepID+"\x00"+call.ID] = true
+		}
+	}
+	var superseded map[string]supersededResult
+	latest := map[string]*models.SessionEntry{}
+	for i, entry := range entries {
+		key, ok := supersessionKey(entry)
+		if !ok || !calls[entry.StepID+"\x00"+entry.ToolCallID] {
+			continue
+		}
+		if previous := latest[key]; previous != nil {
+			if superseded == nil {
+				superseded = map[string]supersededResult{}
+			}
+			superseded[previous.ID] = supersededResult{index: i, callID: entry.ToolCallID}
+		}
+		latest[key] = entry
+	}
+	return superseded
+}
+
+// supersessionKey is the group and key of a stamped tool entry whose result
+// succeeded, or false when the entry takes no part.
+func supersessionKey(entry *models.SessionEntry) (string, bool) {
+	if entry == nil || entry.Type != models.SessionEntryTool || entry.Tool == nil || entry.Tool.Supersession == nil {
+		return "", false
+	}
+	result := entry.Tool.Result
+	if entry.State != models.ToolEntryCompleted || result == nil || result.Status != models.ToolResultSucceeded || len(result.Content) == 0 {
+		return "", false
+	}
+	part := result.Content[0]
+	if part.Type != models.ContentPartJSON {
+		return "", false
+	}
+	var value struct {
+		Output map[string]json.RawMessage `json:"output"`
+	}
+	if json.Unmarshal(part.Value, &value) != nil || value.Output == nil {
+		return "", false
+	}
+	supersession := entry.Tool.Supersession
+	values := make([]string, 0, len(supersession.KeyFields))
+	for _, field := range supersession.KeyFields {
+		raw := strings.TrimSpace(string(value.Output[field]))
+		if raw == "" || raw == "null" || raw == `""` || raw[0] == '{' || raw[0] == '[' {
+			return "", false
+		}
+		values = append(values, raw)
+	}
+	if len(values) == 0 {
+		return "", false
+	}
+	return supersession.Group + "\x00" + strings.Join(values, "\x00"), true
+}
+
+// supersededToolText is the one line a superseded result renders as.
+func supersededToolText(action, callID string) string {
+	return "[Superseded: this " + action + " result was replaced by a later one (tool call " + callID + ").]"
+}
+
+// supersededEntryTokens is what a superseded entry costs in the view.
+func supersededEntryTokens(entry *models.SessionEntry, by supersededResult) int64 {
+	text := supersededToolText(entry.Tool.Supersession.Action, by.callID)
+	return (int64(len(text))+estimatedBytesPerToken-1)/estimatedBytesPerToken + estimatedEntryFraming
+}
+
+// supersededSavings is how many estimated tokens the stub saves on entry.
+func supersededSavings(entry *models.SessionEntry, by supersededResult) int64 {
+	saved := entry.Tokens - supersededEntryTokens(entry, by)
+	if saved < 0 {
+		return 0
+	}
+	return saved
+}

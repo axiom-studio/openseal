@@ -29,6 +29,8 @@ import (
 //     dropped. An assistant tool call with no tool entry on the path (a
 //     sibling call cut off by a fork or a promotion) gets a synthetic
 //     completed result, renderMissingToolText, so every call is answered.
+//   - R4: a tool result that a later result of the same action and key
+//     replaced renders as supersededToolText (loop_supersession.go).
 //   - Images resolve to DataBase64 from the artifact store, the governed
 //     call's output.modelMedia, or a file in the rendering Run's chat. Without image input every image becomes
 //     "[image omitted: <mediaType>]"; an image whose bytes cannot be read or
@@ -119,7 +121,7 @@ func ProjectSessionPath(ctx context.Context, path *models.AgentSessionPath, opts
 	if path == nil {
 		return nil, nil
 	}
-	r := &sessionRenderer{opts: opts, images: map[string]*renderedImage{}}
+	r := &sessionRenderer{opts: opts, images: map[string]*renderedImage{}, superseded: supersededToolResults(path.Entries)}
 	if path.Session != nil {
 		r.scope = path.Session.Scope
 	}
@@ -215,6 +217,8 @@ type sessionRenderer struct {
 	opts   SessionRenderOptions
 	scope  models.Scope
 	images map[string]*renderedImage // resolved image by source; nil value = unavailable
+	// superseded maps superseded tool entries to their replacement (R4).
+	superseded map[string]supersededResult
 }
 
 // entry renders one non-tool entry; an assistant entry brings its tool group.
@@ -310,10 +314,14 @@ func (r *sessionRenderer) tool(ctx context.Context, assistant *models.SessionEnt
 		arguments = entry.Tool.Arguments
 	}
 	view := &models.ToolEntryView{CallID: call.ID, Name: name, Arguments: arguments, ActionCallID: entry.ActionCallID}
+	by, superseded := r.superseded[entry.ID]
 	switch {
 	case !entry.State.Terminal():
 		view.State = models.ToolEntryCompleted
 		view.Result = models.ToolResultView{Content: []models.ContentPart{{Type: models.ContentPartText, Text: renderOpenToolText}}}
+	case superseded:
+		view.State = entry.State
+		view.Result = models.ToolResultView{Content: []models.ContentPart{{Type: models.ContentPartText, Text: supersededToolText(entry.Tool.Supersession.Action, by.callID)}}}
 	default:
 		view.State = entry.State
 		view.Result.IsError = entry.State != models.ToolEntryCompleted
