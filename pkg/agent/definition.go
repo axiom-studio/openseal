@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/axiom-studio/openseal/pkg/capability"
 	"github.com/axiom-studio/openseal/pkg/runbook"
@@ -88,6 +89,26 @@ type EscalationPolicy struct {
 	Recipient     string        `json:"recipient,omitempty"`
 }
 
+// Command is a saved prompt anyone chatting with the Agent can run as
+// "/<name>". Blanks are the parts that change each run; each appears in
+// Prompt as {blank}, and the model fills them from what follows the command.
+type Command struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Prompt      string   `json:"prompt"`
+	Blanks      []string `json:"blanks,omitempty"`
+}
+
+const (
+	MaxAgentCommands            = 50
+	maxCommandDescriptionLength = 120
+	maxCommandPromptLength      = 4000
+	maxCommandBlankLength       = 40
+)
+
+var commandNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+var commandBlankPattern = regexp.MustCompile(`\{([^{}]*)\}`)
+
 type ObjectiveTemplate = workforce.ObjectiveTemplate
 type EvaluationCriterion = workforce.EvaluationCriterion
 type AmendmentPolicy = workforce.AmendmentPolicy
@@ -114,6 +135,7 @@ type AgentDefinition struct {
 	Evaluations         []EvaluationCriterion  `json:"evaluations,omitempty"`
 	Runbook             *runbook.Definition    `json:"runbook,omitempty"`
 	Channels            []ChannelRoute         `json:"channels,omitempty"`
+	Commands            []Command              `json:"commands,omitempty"`
 	Amendments          AmendmentPolicy        `json:"amendments,omitempty"`
 	Provenance          DefinitionProvenance   `json:"provenance,omitempty"`
 	Digest              string                 `json:"digest,omitempty"`
@@ -252,12 +274,68 @@ func (d *AgentDefinition) Validate() error {
 		}
 		seenTemplates[template.ID] = true
 	}
+	if err := validateCommands(d.Commands); err != nil {
+		return err
+	}
 	for name, ceiling := range d.Authority.BudgetCeilings {
 		if strings.TrimSpace(name) == "" || ceiling < 0 {
 			return errors.New("authority budget ceilings require names and non-negative values")
 		}
 	}
 	return nil
+}
+
+func validateCommands(commands []Command) error {
+	if len(commands) > MaxAgentCommands {
+		return fmt.Errorf("an agent can have at most %d commands", MaxAgentCommands)
+	}
+	seen := make(map[string]bool, len(commands))
+	for _, command := range commands {
+		if !commandNamePattern.MatchString(command.Name) {
+			return fmt.Errorf("agent command name %q must be 1-40 lowercase letters, digits and dashes, starting with a letter or digit", command.Name)
+		}
+		if seen[command.Name] {
+			return fmt.Errorf("agent command /%s is defined twice", command.Name)
+		}
+		seen[command.Name] = true
+		if err := validateCommand(command); err != nil {
+			return fmt.Errorf("agent command /%s: %w", command.Name, err)
+		}
+	}
+	return nil
+}
+
+func validateCommand(command Command) error {
+	description := utf8.RuneCountInString(command.Description)
+	if strings.TrimSpace(command.Description) == "" || description > maxCommandDescriptionLength || strings.ContainsAny(command.Description, "\r\n") {
+		return fmt.Errorf("description must be one line of 1-%d characters", maxCommandDescriptionLength)
+	}
+	if strings.TrimSpace(command.Prompt) == "" || utf8.RuneCountInString(command.Prompt) > maxCommandPromptLength {
+		return fmt.Errorf("prompt must be 1-%d characters", maxCommandPromptLength)
+	}
+	declared := make(map[string]bool, len(command.Blanks))
+	for _, blank := range command.Blanks {
+		if strings.TrimSpace(blank) == "" || utf8.RuneCountInString(blank) > maxCommandBlankLength || strings.ContainsAny(blank, "{}\r\n") {
+			return fmt.Errorf("blank %q must be 1-%d characters without braces or line breaks", blank, maxCommandBlankLength)
+		}
+		if declared[blank] {
+			return fmt.Errorf("blank {%s} is declared twice", blank)
+		}
+		declared[blank] = true
+	}
+	used := make(map[string]bool, len(command.Blanks))
+	for _, match := range commandBlankPattern.FindAllStringSubmatch(command.Prompt, -1) {
+		if !declared[match[1]] {
+			return fmt.Errorf("prompt uses {%s}, which is not a declared blank", match[1])
+		}
+		used[match[1]] = true
+	}
+	for _, blank := range command.Blanks {
+		if !used[blank] {
+			return fmt.Errorf("blank {%s} does not appear in the prompt", blank)
+		}
+	}
+	return validateNoSecrets(map[string]interface{}{"description": command.Description, "prompt": command.Prompt}, "commands."+command.Name)
 }
 
 func validRisk(value capability.RiskLevel) bool {

@@ -7,27 +7,28 @@ import (
 )
 
 const (
-	AgentManagementSkillID        = "openseal.agents"
-	AgentManagementSkillVersion   = "1.7.0"
-	agentManagementSkillVersionV9 = "1.6.0" // still bound until the 1.7.0 upgrade is approved
-	agentManagementSkillVersionV8 = "1.5.0" // still bound until the 1.6.0 upgrade is approved
-	agentManagementSkillVersionV7 = "1.4.0" // still bound until the reconcile upgrades bindings
-	agentManagementSkillVersionV6 = "1.3.2"
-	agentManagementSkillVersionV5 = "1.3.1"
-	agentManagementSkillVersionV4 = "1.3.0"
-	agentManagementSkillVersionV3 = "1.2.2"
-	agentManagementSkillVersionV1 = "1.2.0"
-	agentManagementSkillVersionV2 = "1.2.1"
-	AgentActionAmendBehavior      = "amend_behavior"
-	AgentActionListChannels       = "list_channels"
-	AgentActionConfigureChannel   = "configure_channel"
-	AgentActionListAgents         = "list_agents"
-	AgentActionCreateAgent        = "create_agent"
-	AgentActionUpdateAgent        = "update_agent"
-	AgentActionTryAgent           = "try_agent"
-	AgentProfileResourceType      = "agent_profile"
-	AgentManagementEndpoint       = "kernel://agents"
-	AgentBehaviorResourceType     = "agent_definition"
+	AgentManagementSkillID         = "openseal.agents"
+	AgentManagementSkillVersion    = "1.8.0"
+	agentManagementSkillVersionV10 = "1.7.0" // still bound until the 1.8.0 upgrade is approved
+	agentManagementSkillVersionV9  = "1.6.0" // still bound until the 1.7.0 upgrade is approved
+	agentManagementSkillVersionV8  = "1.5.0" // still bound until the 1.6.0 upgrade is approved
+	agentManagementSkillVersionV7  = "1.4.0" // still bound until the reconcile upgrades bindings
+	agentManagementSkillVersionV6  = "1.3.2"
+	agentManagementSkillVersionV5  = "1.3.1"
+	agentManagementSkillVersionV4  = "1.3.0"
+	agentManagementSkillVersionV3  = "1.2.2"
+	agentManagementSkillVersionV1  = "1.2.0"
+	agentManagementSkillVersionV2  = "1.2.1"
+	AgentActionAmendBehavior       = "amend_behavior"
+	AgentActionListChannels        = "list_channels"
+	AgentActionConfigureChannel    = "configure_channel"
+	AgentActionListAgents          = "list_agents"
+	AgentActionCreateAgent         = "create_agent"
+	AgentActionUpdateAgent         = "update_agent"
+	AgentActionTryAgent            = "try_agent"
+	AgentProfileResourceType       = "agent_profile"
+	AgentManagementEndpoint        = "kernel://agents"
+	AgentBehaviorResourceType      = "agent_definition"
 )
 
 // AgentManagementSkill exposes bounded, self-only behavior amendments to an
@@ -54,9 +55,11 @@ func AgentManagementSkill() *skill.Definition {
 				},
 			},
 			AgentActionAmendBehavior: {
-				Name:        AgentActionAmendBehavior,
-				Description: "Propose changing the current Agent's display name, purpose, system prompt, personality, operating principles, or approval-timeout policy. Supply at least one changed field and preserve unrelated current behavior. String and list values replace the corresponding field in full. Automatic approval is opt-in and requires an explicit timeout duration and approve decision. The kernel resolves the target and revision, then enforces amendment policy and the immutable activation lifecycle.",
-				Risk:        skill.RiskLevelWrite, SideEffect: skill.SideEffectWrite, Review: skill.ActionReviewAlways,
+				Name: AgentActionAmendBehavior,
+				Description: "Propose changing the current Agent's display name, purpose, system prompt, personality, operating principles, commands, or approval-timeout policy. Supply at least one changed field and preserve unrelated current behavior. String and list values replace the corresponding field in full. " +
+					"Commands are saved prompts anyone chatting with this Agent runs as /name. When the person asks to save a message as a command, take that message, turn the parts that change each time into {blanks} listed in blanks, suggest a short kebab-case name and a one-line description, and send the full list: the existing commands plus the new one. Editing or deleting a command is the same call with the changed list. " +
+					"Automatic approval is opt-in and requires an explicit timeout duration and approve decision. The kernel resolves the target and revision, then enforces amendment policy and the immutable activation lifecycle.",
+				Risk: skill.RiskLevelWrite, SideEffect: skill.SideEffectWrite, Review: skill.ActionReviewAlways,
 				Idempotency: skill.IdempotencyRequired, Retry: skill.ActionRetryPolicy{MaxAttempts: 2},
 				InputSchema: map[string]interface{}{
 					"type": "object", "additionalProperties": false,
@@ -69,6 +72,7 @@ func AgentManagementSkill() *skill.Definition {
 						"systemPrompt":        map[string]interface{}{"type": "string", "minLength": 1},
 						"personality":         map[string]interface{}{"type": "string"},
 						"operatingPrinciples": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string", "minLength": 1}, "uniqueItems": true},
+						"commands":            agentCommandsSchema(),
 						"approvalTimeout": map[string]interface{}{
 							"type": "object", "additionalProperties": false,
 							"properties": map[string]interface{}{
@@ -137,6 +141,27 @@ func AgentManagementSkill() *skill.Definition {
 	}
 }
 
+// agentCommandsSchema is amend_behavior's commands argument: the Agent's full
+// new command list. pkg/agent's Command validation is authoritative.
+func agentCommandsSchema() map[string]interface{} {
+	return map[string]interface{}{
+		"type": "array", "maxItems": 50,
+		"items": map[string]interface{}{
+			"type": "object", "additionalProperties": false,
+			"properties": map[string]interface{}{
+				"name":        map[string]interface{}{"type": "string", "pattern": `^[a-z0-9][a-z0-9-]{0,39}$`, "description": "Kebab-case name without the leading /, such as follow-up."},
+				"description": map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 120, "description": "One line saying what the command does."},
+				"prompt":      map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 4000, "description": "The saved prompt. Write each part that changes per run as {blank name}."},
+				"blanks": map[string]interface{}{
+					"type": "array", "uniqueItems": true, "description": "The blanks in the order the person fills them; each appears in prompt as {name}.",
+					"items": map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 40},
+				},
+			},
+			"required": []interface{}{"name", "description", "prompt"},
+		},
+	}
+}
+
 func TrimmedUniqueStrings(values []string) []string {
 	seen := make(map[string]bool, len(values))
 	result := make([]string, 0, len(values))
@@ -174,5 +199,5 @@ func CanonicalActionReview(definition *skill.Definition, action skill.Action) sk
 // the Agent action dispatcher still executes. Hosts use it instead of keeping
 // their own copy of the version list.
 func IsSupportedAgentManagementSkillVersion(version string) bool {
-	return version == AgentManagementSkillVersion || version == agentManagementSkillVersionV9 || version == agentManagementSkillVersionV8 || version == agentManagementSkillVersionV7 || version == agentManagementSkillVersionV6 || version == agentManagementSkillVersionV5 || version == agentManagementSkillVersionV4 || version == agentManagementSkillVersionV3 || version == agentManagementSkillVersionV2 || version == agentManagementSkillVersionV1
+	return version == AgentManagementSkillVersion || version == agentManagementSkillVersionV10 || version == agentManagementSkillVersionV9 || version == agentManagementSkillVersionV8 || version == agentManagementSkillVersionV7 || version == agentManagementSkillVersionV6 || version == agentManagementSkillVersionV5 || version == agentManagementSkillVersionV4 || version == agentManagementSkillVersionV3 || version == agentManagementSkillVersionV2 || version == agentManagementSkillVersionV1
 }

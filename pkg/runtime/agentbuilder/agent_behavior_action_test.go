@@ -39,7 +39,7 @@ func TestAgentBehaviorAmendmentSchemaAcceptsAChange(t *testing.T) {
 }
 
 func TestAgentManagementExecutorAcceptsActivePreviousContractVersion(t *testing.T) {
-	for _, version := range []string{"1.2.0", "1.2.1", "1.2.2", "1.3.0", "1.3.1", "1.3.2", "1.4.0", "1.5.0", models.AgentManagementSkillVersion} {
+	for _, version := range []string{"1.2.0", "1.2.1", "1.2.2", "1.3.0", "1.3.1", "1.3.2", "1.4.0", "1.5.0", "1.6.0", "1.7.0", models.AgentManagementSkillVersion} {
 		t.Run(version, func(t *testing.T) {
 			definition := models.AgentManagementSkill()
 			definition.Version = version
@@ -178,7 +178,10 @@ func TestGovernedAgentBehaviorActionActivatesImmutableDefinitionAndReplays(t *te
 			"personality":         "Calm, curious, and evidence focused",
 			"operatingPrinciples": []interface{}{"Separate facts from inference.", "Cite durable evidence."},
 			"approvalTimeout":     map[string]interface{}{"afterSeconds": float64(900), "decision": "approve"},
-			"rationale":           "Improve research quality",
+			"commands": []interface{}{map[string]interface{}{
+				"name": "brief", "description": "Brief a topic", "prompt": "Brief me on {topic}.", "blanks": []interface{}{"topic"},
+			}},
+			"rationale": "Improve research quality",
 		},
 		IdempotencyKey: "message-42:improve-behavior", Summary: "Improve the researcher's evidence discipline",
 	}, "improve-behavior"))
@@ -226,6 +229,7 @@ func TestGovernedAgentBehaviorActionActivatesImmutableDefinitionAndReplays(t *te
 	definition, err := agents.GetDefinition(ctx, deployment.DefinitionID, deployment.ActiveVersion)
 	if err != nil || definition.DisplayName != "Evidence Researcher" || definition.Personality != "Calm, curious, and evidence focused" ||
 		len(definition.OperatingPrinciples) != 2 || definition.Provenance.DerivedFrom == "" ||
+		len(definition.Commands) != 1 || definition.Commands[0].Name != "brief" ||
 		definition.Authority.ApprovalTimeout == nil || definition.Authority.ApprovalTimeout.AfterSeconds != 900 ||
 		definition.Authority.ApprovalTimeout.Decision != "approve" {
 		t.Fatalf("definition = %#v, %v", definition, err)
@@ -730,7 +734,7 @@ func TestAgentChannelActionRefusesRemovedTrigger(t *testing.T) {
 
 func TestAgentManagementSkillHasNoChannelTrigger(t *testing.T) {
 	definition := models.AgentManagementSkill()
-	if definition.Version != "1.7.0" {
+	if definition.Version != "1.8.0" {
 		t.Fatalf("version = %s", definition.Version)
 	}
 	properties := definition.Actions[models.AgentActionConfigureChannel].InputSchema["properties"].(map[string]interface{})
