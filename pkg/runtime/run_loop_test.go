@@ -75,8 +75,13 @@ func TestRunLoopMultiStepToFinal(t *testing.T) {
 				t.Fatalf("step %d = sequence %d status %s, want sequence %d completed", i, step.Sequence, step.Status, i+1)
 			}
 		}
-		if steps[0].OutputSummary != "Looking up issue 1." || steps[1].OutputSummary != "Looking up issue 2." {
+		// The chat's first lead sentence is its opening update
+		// (turn.commentary); later ones are narration.
+		if steps[0].OutputSummary != "" || steps[1].OutputSummary != "Looking up issue 2." {
 			t.Fatalf("narration = %q, %q", steps[0].OutputSummary, steps[1].OutputSummary)
+		}
+		if opening := f.Events(run.ID, activity.EventTurnCommentary); len(opening) != 1 || opening[0].Summary != "Looking up issue 1." || opening[0].TurnID != steps[0].ID {
+			t.Fatalf("opening update = %#v", opening)
 		}
 		if steps[2].OutputSummary != "" {
 			t.Fatalf("final step narration = %q, want empty", steps[2].OutputSummary)

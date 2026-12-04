@@ -36,6 +36,11 @@ type TurnAction struct {
 // OutputSummary and is never posted by connectors.
 const EventTurnNarration = "turn.narration"
 
+// EventTurnCommentary is the public activity event of an update said to the
+// person while the Run keeps working (turn_report_progress, a Run's opening
+// update). Chats show it, calls speak it and connectors post it.
+const EventTurnCommentary = "turn.commentary"
+
 type BeginAgentTurnRequest struct {
 	Scope             models.Scope
 	RunID             string
@@ -75,7 +80,11 @@ type StepModelRecord struct {
 	AssistantEntryID string
 	// OutputSummary is the narration: the step's assistant text when it has
 	// tool calls, else "". Cut to 2000 bytes on a rune boundary.
-	OutputSummary   string
+	OutputSummary string
+	// Opening says the narration is the Run's opening update
+	// (agentrun.SpeakFirst): it is written as turn.commentary, said to the
+	// person, and the row keeps no OutputSummary, so it shows once.
+	Opening         bool
 	ToolCallCount   int
 	StopReason      string
 	Final           bool
@@ -224,7 +233,11 @@ func (s *AgentTurnService) RecordStepModel(ctx context.Context, scope models.Sco
 		turn.ModelProvider, turn.Model = provider, model
 	}
 	turn.AssistantEntryID = strings.TrimSpace(req.AssistantEntryID)
+	eventType := EventTurnNarration
 	turn.OutputSummary = narration
+	if req.Opening {
+		eventType, turn.OutputSummary = EventTurnCommentary, ""
+	}
 	turn.ToolCallCount = req.ToolCallCount
 	turn.StopReason = req.StopReason
 	turn.Final = req.Final || (turn.Producer != models.StepProducerDeterministic && req.ToolCallCount == 0)
@@ -237,7 +250,7 @@ func (s *AgentTurnService) RecordStepModel(ctx context.Context, scope models.Sco
 		events = append(events, &models.ActivityEvent{
 			ID: uuid.NewString(), Scope: scope, RunID: turn.RunID, TurnID: turn.ID,
 			AgentID: strings.TrimSpace(run.AssignedAgentID), TeamID: models.TeamIDForRun(run),
-			EventType: EventTurnNarration, Severity: models.ActivitySeverityInfo,
+			EventType: eventType, Severity: models.ActivitySeverityInfo,
 			Actor:      models.ActivityActor{Type: "worker", ID: req.WorkerID},
 			Summary:    narration,
 			Payload:    map[string]interface{}{"stepSequence": turn.Sequence},
