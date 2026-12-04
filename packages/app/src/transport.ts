@@ -96,6 +96,12 @@ const httpErrors: Record<number, AppErrorCode> = { 400: "invalid_request", 401: 
  * the app key; updates are read by polling, so an exported app needs nothing
  * beyond HTTPS.
  */
+/** A query string of the values that are set, "" when none is. */
+function query(values: Record<string, string | number | undefined>): string {
+  const set = Object.entries(values).filter((entry): entry is [string, string | number] => entry[1] !== undefined && entry[1] !== "");
+  return set.length ? `?${new URLSearchParams(set.map(([key, value]) => [key, String(value)]))}` : "";
+}
+
 export function httpTransport(options: HttpOptions): Transport {
   const call = options.fetch ?? globalThis.fetch?.bind(globalThis);
   const base = `${options.baseUrl.replace(/\/+$/, "")}/apps/${encodeURIComponent(options.appId)}`;
@@ -128,6 +134,8 @@ export function httpTransport(options: HttpOptions): Transport {
         case "db.query": return send("POST", "/db/query", params);
         case "db.exec": return send("POST", "/db/exec", params);
         case "routine.run": return send("POST", `/routines/${encodeURIComponent(p.name)}/runs`);
+        case "calls.list": return send("GET", `/calls${query({ cursor: p.cursor, limit: p.limit })}`);
+        case "calls.transcript": return send("GET", `/calls/${encodeURIComponent(p.callSessionId)}/transcript${query({ afterSequence: p.afterSequence, limit: p.limit })}`);
         case "interaction.post": return Promise.reject(new OpenSealAppError("not_allowed", "Only an app in its chat can report results to its Agent."));
         default: return Promise.reject(new OpenSealAppError("invalid_request", `Unknown request ${String(method)}.`));
       }

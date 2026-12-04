@@ -89,6 +89,68 @@ export interface Interaction {
   createdAt: string;
 }
 
+/** At most this many call sessions or transcript entries in one page. */
+export const MAXIMUM_CALLS_PAGE = 50;
+
+/**
+ * A call with the app's Agent or a meeting it joined, as the person viewing
+ * the app had it. kind, title and platform say which.
+ */
+export interface CallSession {
+  id: string;
+  conversationId: string;
+  kind: "call" | "meeting";
+  /** The meeting's name as its host showed it, e.g. "Courses". */
+  title?: string;
+  /** Where it took place, e.g. "Google Meet". */
+  platform?: string;
+  status: "active" | "ended";
+  /** ISO 8601. */
+  startedAt: string;
+  endedAt?: string;
+  summary?: { turns: number; replies: number; durationSeconds: number; outcome?: string };
+}
+
+export interface CallListRequest {
+  /** nextCursor of the previous page. */
+  cursor?: string;
+  limit?: number;
+}
+
+export interface CallSessionPage {
+  sessions: CallSession[];
+  nextCursor?: string;
+}
+
+export interface TranscriptRequest {
+  callSessionId: string;
+  /** nextAfterSequence of the previous page. */
+  afterSequence?: number;
+  limit?: number;
+}
+
+/** One thing said in a call: a person's turn or the Agent's reply. */
+export interface TranscriptEntry {
+  messageId: string;
+  sequence: number;
+  role: "person" | "agent";
+  /** Who spoke, as shown; empty when unknown ("Unknown speaker"). */
+  speakerLabel?: string;
+  text: string;
+  /** ISO 8601. */
+  at: string;
+  /** A turn still being said. */
+  provisional?: boolean;
+  /** Set on a reply cut off by the listener: only this many characters were said. */
+  heardCharacters?: number;
+}
+
+export interface Transcript {
+  session: CallSession;
+  entries: TranscriptEntry[];
+  nextAfterSequence?: number;
+}
+
 export interface Methods {
   "run.start": { params: RunRequest; result: RunState };
   "run.get": { params: { runId: string }; result: RunState };
@@ -98,6 +160,10 @@ export interface Methods {
   /** Start one of this app's routines by name; only routines made for this app. */
   "routine.run": { params: { name: string }; result: RunState };
   "interaction.post": { params: InteractionRequest; result: Interaction };
+  /** The viewer's calls and meetings with this app's Agent, newest first. */
+  "calls.list": { params: CallListRequest; result: CallSessionPage };
+  /** What was said in one of them, oldest first. */
+  "calls.transcript": { params: TranscriptRequest; result: Transcript };
 }
 export type Method = keyof Methods;
 

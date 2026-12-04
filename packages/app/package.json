@@ -1,7 +1,7 @@
 {
   "name": "@openseal/app",
-  "version": "0.2.0",
-  "description": "Lets an OpenSeal app start Agent runs and routines and use its database, inside OpenSeal or self-hosted, with components in HelloSeal's look.",
+  "version": "0.3.0",
+  "description": "Lets an OpenSeal app start Agent runs and routines, use its database and read its calls, inside OpenSeal or self-hosted, with components in HelloSeal's look.",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": ["*.css", "./dist/ui/index.js"],
