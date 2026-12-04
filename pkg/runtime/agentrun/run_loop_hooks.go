@@ -146,6 +146,12 @@ type StepCompactor interface {
 	Compact(ctx context.Context, in StepInput, force bool) (models.ModelStepUsage, error)
 }
 
+// ActionHold gates a Run's actions. Await returns nil once they may run;
+// an error ends the attempt (a canceled context is the Run being canceled).
+type ActionHold interface {
+	Await(ctx context.Context) error
+}
+
 // ToolCallCheck may refuse a tool entry before it runs (conversation
 // CheckToolCall). A non-empty refusal becomes the entry's error result.
 type ToolCallCheck func(ctx context.Context, in StepToolsInput, entry *models.SessionEntry) (refusal string, err error)

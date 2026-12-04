@@ -82,6 +82,9 @@ func (x *ClaimToolExecutor) ExecuteStepTools(ctx context.Context, in agentrun.St
 	if err != nil {
 		return agentrun.StepToolsOutcome{}, err
 	}
+	if err := awaitHold(ctx, in.Binding); err != nil {
+		return agentrun.StepToolsOutcome{}, err
+	}
 	if err := r.precheck(ctx); err != nil {
 		return agentrun.StepToolsOutcome{}, err
 	}

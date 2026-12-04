@@ -58,6 +58,10 @@ type TurnRunnerBinding struct {
 	// Freshness reports whether the Agent deployment this binding was
 	// resolved from has changed since; nil = the binding never goes stale.
 	Freshness BindingFreshness
+	// Hold makes every action of the Run wait (tool calls and the final
+	// reply); nil = act at once. A provisional call turn's Run holds until
+	// the turn is confirmed (callsession.TurnHold).
+	Hold ActionHold
 }
 
 // ToolSurface is how much of the authorized catalog a Run's steps declare

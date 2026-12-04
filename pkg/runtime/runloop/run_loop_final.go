@@ -75,6 +75,9 @@ func (d *drive) finishFinal(ctx context.Context, st *stepState, final *agentrun.
 			return res
 		}
 	}
+	if err := awaitHold(ctx, d.binding); err != nil {
+		return d.stepError(ctx, st, err, "")
+	}
 	count := len(run.PendingInterventions)
 	// 3. Deliver.
 	result := agentrun.FinalDeliveryResult{Kind: agentrun.FinalDeliveryComplete, Output: final.Output}
