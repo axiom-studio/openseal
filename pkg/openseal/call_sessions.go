@@ -1,0 +1,112 @@
+package openseal
+
+import (
+	"context"
+	"errors"
+
+	"github.com/axiom-studio/openseal/pkg/models"
+	"github.com/axiom-studio/openseal/pkg/runtime/callsession"
+)
+
+type (
+	CallSession             = models.CallSession
+	CallSessionKind         = models.CallSessionKind
+	CallSessionStatus       = models.CallSessionStatus
+	CallSummary             = models.CallSummary
+	CallTurn                = models.CallTurn
+	CallTurnState           = models.CallTurnState
+	CallLine                = callsession.Line
+	StartCallSessionRequest = callsession.StartRequest
+	EndCallSessionRequest   = callsession.EndRequest
+	CallSessionResult       = callsession.SessionResult
+	PostCallTurnRequest     = callsession.TurnRequest
+	ConfirmCallTurnRequest  = callsession.ConfirmRequest
+	ConfirmCallTurnResult   = callsession.ConfirmResult
+	WithdrawCallTurnRequest = callsession.WithdrawRequest
+)
+
+const (
+	CallSessionCall     = models.CallSessionCall
+	CallSessionMeeting  = models.CallSessionMeeting
+	CallSessionActive   = models.CallSessionActive
+	CallSessionEnded    = models.CallSessionEnded
+	CallTurnProvisional = models.CallTurnProvisional
+	CallTurnConfirmed   = models.CallTurnConfirmed
+	CallTurnWithdrawn   = models.CallTurnWithdrawn
+	// MaximumCallEndReasonBytes bounds a session's end reason.
+	MaximumCallEndReasonBytes = models.MaximumCallEndReasonBytes
+)
+
+var (
+	ErrInvalidCallSession  = models.ErrInvalidCallSession
+	ErrCallSessionNotFound = models.ErrCallSessionNotFound
+	ErrCallSessionEnded    = models.ErrCallSessionEnded
+	ErrCallSessionConflict = models.ErrCallSessionConflict
+	ErrCallTurnNotFound    = models.ErrCallTurnNotFound
+	ErrCallTurnSettled     = models.ErrCallTurnSettled
+)
+
+// callSessions is the call session service over the engine's store, its
+// conversations (posting through the engine schedules Runs) and its Runs.
+func (e *Engine) callSessions() (*callsession.Service, error) {
+	store, ok := e.store.(models.ConversationStore)
+	if !ok || e.conversations == nil {
+		return nil, errors.New("conversation store is not configured")
+	}
+	return callsession.New(store, e, callsession.NewRunCanceller(e))
+}
+
+// StartCallSession opens a call or meeting session with its call line.
+func (e *Engine) StartCallSession(ctx context.Context, request StartCallSessionRequest) (*CallSessionResult, error) {
+	service, err := e.callSessions()
+	if err != nil {
+		return nil, err
+	}
+	return service.Start(ctx, request)
+}
+
+// EndCallSession closes a session with its end row and summary.
+func (e *Engine) EndCallSession(ctx context.Context, request EndCallSessionRequest) (*CallSessionResult, error) {
+	service, err := e.callSessions()
+	if err != nil {
+		return nil, err
+	}
+	return service.End(ctx, request)
+}
+
+// GetCallSession reads a conversation's session.
+func (e *Engine) GetCallSession(ctx context.Context, scope Scope, conversationID, callSessionID string) (*CallSession, error) {
+	service, err := e.callSessions()
+	if err != nil {
+		return nil, err
+	}
+	return service.Get(ctx, scope, conversationID, callSessionID)
+}
+
+// PostCallTurn posts what a speaker said in an active session, settled or
+// provisional.
+func (e *Engine) PostCallTurn(ctx context.Context, request PostCallTurnRequest) (*ChannelMessageCommitResult, error) {
+	service, err := e.callSessions()
+	if err != nil {
+		return nil, err
+	}
+	return service.PostTurn(ctx, request)
+}
+
+// ConfirmCallTurn settles a provisional turn with the committed words.
+func (e *Engine) ConfirmCallTurn(ctx context.Context, request ConfirmCallTurnRequest) (*ConfirmCallTurnResult, error) {
+	service, err := e.callSessions()
+	if err != nil {
+		return nil, err
+	}
+	return service.Confirm(ctx, request)
+}
+
+// WithdrawCallTurn drops a provisional turn and cancels its Runs.
+func (e *Engine) WithdrawCallTurn(ctx context.Context, request WithdrawCallTurnRequest) (*CallTurn, error) {
+	service, err := e.callSessions()
+	if err != nil {
+		return nil, err
+	}
+	return service.Withdraw(ctx, request)
+}
