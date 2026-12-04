@@ -51,7 +51,12 @@ func TestSpokenTurnModuleShapesOnlySpokenRuns(t *testing.T) {
 		}
 
 		spoken := spokenTurnStep(t, store, spokenturn.ResponseMode)
-		if !hasSection(spoken, "spoken_rules") || !hasSection(spoken, "speak_first") || hasSection(spoken, modelstep.LoopSectionAnswerFormat) {
+		// The spoken rules own the speak-first wording: there is no
+		// separate section for it in either kind of Run.
+		if hasSection(typed, "speak_first") || hasSection(spoken, "speak_first") {
+			t.Fatal("a step has a speak_first section")
+		}
+		if !hasSection(spoken, "spoken_rules") || hasSection(spoken, modelstep.LoopSectionAnswerFormat) {
 			t.Fatalf("spoken sections = %#v", spoken.System.Sections)
 		}
 		if spoken.Routing == nil || spoken.Routing.Priority != "speed" {
