@@ -38,6 +38,12 @@ type ControlAuthority struct {
 	// event), not a chat reply: it may finish silent when nothing needs the
 	// person and it changed nothing.
 	RoutineOccurrence bool
+	// ControlToolsOnly offers the Run's steps its control tools and nothing
+	// else: no capability search or load, host or governed tool, so none
+	// can be loaded or called either. Work the Run cannot do itself goes to
+	// a subagent, which resolves its own authority. The spoken-turn module
+	// sets it for the voice of a call.
+	ControlToolsOnly bool
 }
 
 func (a ControlAuthority) EffectiveFinalMode() FinalAnswerMode {
@@ -81,8 +87,9 @@ func (cc ControlContext) LeaseGuard(now time.Time) models.AgentRunLeaseGuard {
 	return models.AgentRunLeaseGuard{WorkerID: cc.WorkerID, Now: now}
 }
 
-// OffersCapabilities is false for decision Runs: they are offered only their
-// own final tool, no capability, host or governed tool.
+// OffersCapabilities is false for decision Runs, which are offered only
+// their own final tool, and for a ControlToolsOnly Run: neither gets a
+// capability, host or governed tool.
 func (a ControlAuthority) OffersCapabilities() bool {
-	return a.EffectiveFinalMode() != FinalModeDecision
+	return !a.ControlToolsOnly && a.EffectiveFinalMode() != FinalModeDecision
 }

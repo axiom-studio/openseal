@@ -128,14 +128,14 @@ func claimInBackground(f *looptest.Fixture, runID string) <-chan runloop.Exit {
 }
 
 // stillHeld fails the test when the claim ended or anything acted.
-func stillHeld(t *testing.T, f *looptest.Fixture, done <-chan runloop.Exit, conversationID string) {
+func stillHeld(t *testing.T, f *looptest.Fixture, done <-chan runloop.Exit, runID, conversationID string) {
 	t.Helper()
 	select {
 	case exit := <-done:
 		t.Fatalf("the held claim ended: %s %v", exit.Reason, exit.Err)
 	case <-time.After(300 * time.Millisecond):
 	}
-	if got := f.Dispatch.Count(""); got != 0 {
+	if got := heldReports(f, runID); got != 0 {
 		t.Fatalf("%d actions ran before the turn was confirmed", got)
 	}
 	if replies := f.AgentReplies(conversationID); len(replies) != 0 {
@@ -143,10 +143,26 @@ func stillHeld(t *testing.T, f *looptest.Fixture, done <-chan runloop.Exit, conv
 	}
 }
 
+// heldReport is the action a call turn's Run takes before it answers: the
+// voice has control tools only, so it reports progress, which the person
+// hears (turn.commentary).
+const heldReport = "Looking it up."
+
+// heldReports counts the Run's heldReport updates.
+func heldReports(f *looptest.Fixture, runID string) int {
+	n := 0
+	for _, event := range f.Events(runID, "turn.commentary") {
+		if event.Summary == heldReport {
+			n++
+		}
+	}
+	return n
+}
+
 func lookupThenAnswer() looptest.Option {
 	return looptest.WithRules(
-		&looptest.ModelRule{Name: "lookup", When: stepPurpose, Times: 1, Reply: func(v looptest.StepView) models.ModelStepResult {
-			return looptest.Act("Checking.", looptest.Call(looptest.GovernedTool(v, "lookup"), map[string]any{"id": "7"}))
+		&looptest.ModelRule{Name: "report", When: stepPurpose, Times: 1, Reply: func(looptest.StepView) models.ModelStepResult {
+			return looptest.Act("Checking.", looptest.Call(string(models.ControlToolReportProgress), map[string]any{"summary": heldReport}))
 		}},
 		&looptest.ModelRule{Name: "answer", When: stepPurpose, Reply: func(v looptest.StepView) models.ModelStepResult {
 			return looptest.Say("Done: " + steerText(v.LastUserText()))
@@ -161,7 +177,7 @@ func TestCallTurnHoldsToolCallsUntilConfirmed(t *testing.T) {
 		turn, run := call.provisional(t, "look up order seven", "turn-1")
 
 		done := claimInBackground(f, run.ID)
-		stillHeld(t, f, done, call.conversation.ID)
+		stillHeld(t, f, done, run.ID, call.conversation.ID)
 		if steps := len(f.Model.Calls(models.ModelStepPurposeStep)); steps != 1 {
 			t.Fatalf("model steps while held = %d, want the first step to run", steps)
 		}
@@ -176,7 +192,7 @@ func TestCallTurnHoldsToolCallsUntilConfirmed(t *testing.T) {
 			finished = f.DriveToRest(run.ID, 4)
 		}
 		f.MustStatus(finished, models.AgentRunStatusCompleted)
-		if got := f.Dispatch.Count(""); got != 1 {
+		if got := heldReports(f, run.ID); got != 1 {
 			t.Fatalf("actions after confirm = %d, want 1", got)
 		}
 		replies := replyMessages(f, call.conversation.ID)
@@ -195,7 +211,7 @@ func TestCallTurnHoldsTheReplyUntilConfirmed(t *testing.T) {
 		turn, run := call.provisional(t, "what's the weather", "turn-1")
 
 		done := claimInBackground(f, run.ID)
-		stillHeld(t, f, done, call.conversation.ID)
+		stillHeld(t, f, done, run.ID, call.conversation.ID)
 		if _, err := call.calls.Confirm(f.Ctx, callsession.ConfirmRequest{
 			Scope: f.Scope, ConversationID: call.conversation.ID, CallSessionID: call.session, MessageID: turn.ID, Content: "what's the weather",
 		}); err != nil {
@@ -216,7 +232,7 @@ func TestWithdrawnCallTurnNeverActs(t *testing.T) {
 		turn, run := call.provisional(t, "delete order seven", "turn-1")
 
 		done := claimInBackground(f, run.ID)
-		stillHeld(t, f, done, call.conversation.ID)
+		stillHeld(t, f, done, run.ID, call.conversation.ID)
 		if _, err := call.calls.Withdraw(f.Ctx, callsession.WithdrawRequest{
 			Scope: f.Scope, ConversationID: call.conversation.ID, CallSessionID: call.session, MessageID: turn.ID,
 		}); err != nil {
@@ -224,7 +240,7 @@ func TestWithdrawnCallTurnNeverActs(t *testing.T) {
 		}
 		<-done
 		f.MustStatus(f.MustRun(run.ID), models.AgentRunStatusCanceled)
-		if got := f.Dispatch.Count(""); got != 0 {
+		if got := heldReports(f, run.ID); got != 0 {
 			t.Fatalf("a withdrawn turn ran %d actions", got)
 		}
 		for _, message := range f.Messages(call.conversation.ID) {
@@ -245,7 +261,7 @@ func TestCallTurnConfirmedWithOtherWordsIsAnsweredAgain(t *testing.T) {
 		turn, run := call.provisional(t, "look up order", "turn-1")
 
 		done := claimInBackground(f, run.ID)
-		stillHeld(t, f, done, call.conversation.ID)
+		stillHeld(t, f, done, run.ID, call.conversation.ID)
 		confirmed, err := call.calls.Confirm(f.Ctx, callsession.ConfirmRequest{
 			Scope: f.Scope, ConversationID: call.conversation.ID, CallSessionID: call.session, MessageID: turn.ID, Content: "look up order seventeen",
 		})
@@ -255,7 +271,7 @@ func TestCallTurnConfirmedWithOtherWordsIsAnsweredAgain(t *testing.T) {
 		}
 		<-done
 		f.MustStatus(f.MustRun(run.ID), models.AgentRunStatusCanceled)
-		if got := f.Dispatch.Count(""); got != 0 {
+		if got := heldReports(f, run.ID); got != 0 {
 			t.Fatalf("the replaced turn ran %d actions", got)
 		}
 		var again *models.AgentRun

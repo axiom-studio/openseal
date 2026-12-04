@@ -31,8 +31,8 @@ func TestModuleLeavesOtherTriggersUntouched(t *testing.T) {
 func TestModuleAddsSpokenReplyRules(t *testing.T) {
 	binding := chatBinding()
 	New(DefaultConfig()).Attach(&models.ChannelMessage{ID: "m", ResponseMode: ResponseMode}, binding)
-	if !binding.Surface.ReadsOnly {
-		t.Fatalf("surface = %#v, want reads only", binding.Surface)
+	if !binding.Authority.ControlToolsOnly || binding.Authority.OffersCapabilities() {
+		t.Fatalf("authority = %#v, want control tools only", binding.Authority)
 	}
 	if binding.SpokenUpdates == nil || *binding.SpokenUpdates != agentrun.DefaultSpokenUpdates() {
 		t.Fatalf("speak first = %#v, want the default policy", binding.SpokenUpdates)

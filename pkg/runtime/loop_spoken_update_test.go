@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/axiom-studio/openseal/pkg/models"
@@ -19,69 +18,74 @@ import (
 // each step writes before its tool calls is said to the person at once, as a
 // turn.commentary event of its own, before that step's tools run. It is not
 // also the step's narration, and the answer is its own message, so nothing
-// is heard twice.
+// is heard twice. Here the voice hands the work to a subagent ("On it.")
+// and then waits for it ("Almost there.").
 func TestSpokenUpdatesAreCommentaryBeforeEachStepsTools(t *testing.T) {
-	const opening = "Let me look up issue 4."
-	const later = "Checking issue 5 as well."
+	const opening = "On it, give me a moment."
+	const later = "Almost there."
 	looptest.EachStore(t, "spoken_updates_chat", func(t *testing.T, store models.KernelStore) {
-		f := looptest.NewFixture(t, store, looptest.WithRules(
-			&looptest.ModelRule{Name: "open", Times: 1, Reply: func(v looptest.StepView) models.ModelStepResult {
-				return looptest.Act(opening, looptest.Call(looptest.GovernedTool(v, "lookup"), map[string]any{"id": "4"}))
-			}},
-			&looptest.ModelRule{Name: "more", Times: 1, Reply: func(v looptest.StepView) models.ModelStepResult {
-				return looptest.Act(later, looptest.Call(looptest.GovernedTool(v, "lookup"), map[string]any{"id": "5"}))
-			}},
-			&looptest.ModelRule{Name: "answer", Reply: func(looptest.StepView) models.ModelStepResult { return looptest.Say("Both issues are open.") }},
-		))
-		conversation, run := f.StartChatIn("Are issues 4 and 5 open?", spokenturn.ResponseMode)
+		var c *childFixture
+		var parentID string
 		var heard []string
-		f.Dispatch.On("lookup", func(in agentrun.ActionDispatchInput) (map[string]interface{}, error) {
-			var said []string
-			for _, event := range f.Events(run.ID, activity.EventTurnCommentary) {
-				said = append(said, event.Summary)
-			}
-			heard = append(heard, strings.Join(said, "|"))
-			return map[string]interface{}{"status": "open"}, nil
-		})
-		f.MustStatus(f.DriveToRest(run.ID, 4), models.AgentRunStatusCompleted)
-		if want := []string{opening, opening + "|" + later}; !slices.Equal(heard, want) {
-			t.Fatalf("updates heard before each lookup = %q, want %q", heard, want)
+		c = newChildFixture(t, store, looptest.WithRules(
+			&looptest.ModelRule{Name: "subagent", When: isForkBranch, Reply: func(looptest.StepView) models.ModelStepResult {
+				// The voice's first update is out before its subagent works.
+				for _, event := range c.Events(parentID, activity.EventTurnCommentary) {
+					heard = append(heard, event.Summary)
+				}
+				return looptest.Say("issue 4 is open")
+			}},
+			&looptest.ModelRule{Name: "open", Times: 1, When: notParent, Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Act(opening, childStartCall(true, "check issue 4"))
+			}},
+			&looptest.ModelRule{Name: "wait", Times: 1, When: notParent, Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Act(later, looptest.Call(string(models.ControlToolWaitSubagents), map[string]any{}))
+			}},
+			&looptest.ModelRule{Name: "answer", When: notParent, Reply: func(looptest.StepView) models.ModelStepResult { return looptest.Say("Issue 4 is open.") }},
+		))
+		conversation, run := c.StartChatIn("Is issue 4 open?", spokenturn.ResponseMode)
+		parentID = run.ID
+		c.work(10)
+		c.MustStatus(c.MustRun(run.ID), models.AgentRunStatusCompleted)
+		if !slices.Equal(heard, []string{opening, later}) {
+			t.Fatalf("updates out before the subagent worked = %q", heard)
 		}
-		steps := f.SortedSteps(run.ID)
+		steps := c.SortedSteps(run.ID)
 		if len(steps) != 3 || steps[0].OutputSummary != "" || steps[1].OutputSummary != "" {
 			t.Fatalf("step summaries = %q", stepSummaries(steps))
 		}
-		commentary := f.Events(run.ID, activity.EventTurnCommentary)
+		commentary := c.Events(run.ID, activity.EventTurnCommentary)
 		if len(commentary) != 2 || commentary[0].Summary != opening || commentary[0].TurnID != steps[0].ID ||
 			commentary[1].Summary != later || commentary[1].TurnID != steps[1].ID || commentary[0].ID == commentary[1].ID {
 			t.Fatalf("turn.commentary = %#v", commentary)
 		}
-		if narration := f.Events(run.ID, activity.EventTurnNarration); len(narration) != 0 {
+		if narration := c.Events(run.ID, activity.EventTurnNarration); len(narration) != 0 {
 			t.Fatalf("turn.narration = %#v", narration)
 		}
-		messages := f.Messages(conversation.ID)
-		if len(messages) != 2 || messages[1].Content != "Both issues are open." {
-			t.Fatalf("channel = %s", looptest.DescribeMessages(messages))
+		var replies []string
+		for _, message := range c.Messages(conversation.ID) {
+			if message.Sender.Type == models.ConversationParticipantAgent {
+				replies = append(replies, message.Content)
+			}
+		}
+		if !slices.Equal(replies, []string{"Issue 4 is open."}) {
+			t.Fatalf("channel = %s", looptest.DescribeMessages(c.Messages(conversation.ID)))
 		}
 	})
 }
 
 // Text next to a control call that speaks for itself is not a spoken
-// update: ask_user, task starts and progress reports say their own line.
+// update: a progress report says its own line.
 func TestSpokenUpdateSkipsControlCallsThatSpeak(t *testing.T) {
 	looptest.EachStore(t, "spoken_updates_control", func(t *testing.T, store models.KernelStore) {
 		f := looptest.NewFixture(t, store, looptest.WithRules(
-			&looptest.ModelRule{Name: "report", Times: 1, Reply: func(v looptest.StepView) models.ModelStepResult {
+			&looptest.ModelRule{Name: "report", Times: 1, Reply: func(looptest.StepView) models.ModelStepResult {
 				return looptest.Act("Starting on it.",
-					looptest.Call(string(models.ControlToolReportProgress), map[string]any{"summary": "Looking into issue 4."}),
-					looptest.Call(looptest.GovernedTool(v, "lookup"), map[string]any{"id": "4"}))
+					looptest.Call(string(models.ControlToolReportProgress), map[string]any{"summary": "Looking into issue 4."}))
 			}},
 			&looptest.ModelRule{Name: "answer", Reply: func(looptest.StepView) models.ModelStepResult { return looptest.Say("Issue 4 is open.") }},
 		))
 		_, run := f.StartChatIn("Is issue 4 open?", spokenturn.ResponseMode)
-		f.Dispatch.On("lookup", func(agentrun.ActionDispatchInput) (map[string]interface{}, error) {
-			return map[string]interface{}{"status": "open"}, nil
-		})
 		f.MustStatus(f.DriveToRest(run.ID, 3), models.AgentRunStatusCompleted)
 		commentary := f.Events(run.ID, activity.EventTurnCommentary)
 		if len(commentary) != 1 || commentary[0].Summary != "Looking into issue 4." {
