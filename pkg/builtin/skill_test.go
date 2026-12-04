@@ -25,13 +25,13 @@ func TestBuiltinAttachmentReadIsReferenceOnly(t *testing.T) {
 
 func TestBuiltinMakingActionsStayBounded(t *testing.T) {
 	d := SkillDefinition()
-	for _, name := range []string{GenerateImage, GenerateVideo, SaveApp, PublishApp, Database} {
+	for _, name := range []string{GenerateImage, GenerateVideo, SaveSite, PublishSite, SaveApp, OpenApp, Database} {
 		a, ok := d.Actions[name]
 		if !ok || a.InputSchema["additionalProperties"] != false || a.Retry.MaxAttempts != 1 || string(a.Idempotency) != "required" {
 			t.Fatalf("%s must have a closed input and no automatic retry", name)
 		}
 	}
-	if string(d.Actions[PublishApp].SideEffect) != "external" || string(d.Actions[GenerateImage].SideEffect) != "write" {
+	if string(d.Actions[PublishSite].SideEffect) != "external" || string(d.Actions[GenerateImage].SideEffect) != "write" || string(d.Actions[SaveApp].SideEffect) != "write" {
 		t.Fatal("publication and image generation must retain distinct side effects")
 	}
 }
@@ -46,7 +46,7 @@ func TestProfileImageActionIsBoundedSelfOnlyWrite(t *testing.T) {
 
 func TestAppDatabaseAndPictureStyleActions(t *testing.T) {
 	d := SkillDefinition()
-	if d.Version != "2.15.0" {
+	if d.Version != "3.0.0" {
 		t.Fatalf("version = %s", d.Version)
 	}
 	for _, gone := range []string{"save_app_data", "read_app_data"} {
@@ -184,17 +184,41 @@ func TestCallSessionActionsOnlyRead(t *testing.T) {
 	}
 }
 
-// A project migrated to a site keeps its database and saves until sites have
-// their own tools.
-func TestAppIDInputsTakeSiteIDs(t *testing.T) {
+// Sites and apps have their own tools; the database and its id input work on
+// either.
+func TestSiteAndAppToolsSplit(t *testing.T) {
 	d := SkillDefinition()
-	pattern := func(schema map[string]interface{}) interface{} {
-		return schema["properties"].(map[string]interface{})["appId"].(map[string]interface{})["pattern"]
+	property := func(schema map[string]interface{}, name string) map[string]interface{} {
+		return schema["properties"].(map[string]interface{})[name].(map[string]interface{})
 	}
-	if got := pattern(d.Actions[Database].InputSchema); got != `^(app|site)-[a-f0-9]{64}$` {
+	if got := property(d.Actions[Database].InputSchema, "appId")["pattern"]; got != `^(app|site)-[a-f0-9]{64}$` {
 		t.Fatalf("database appId pattern %v", got)
 	}
-	if got := pattern(d.Actions[SaveApp].OutputSchema); got != `^(app|site)-[a-f0-9]{64}$` {
+	if got := property(d.Actions[SaveApp].OutputSchema, "appId")["pattern"]; got != AppIDPattern {
 		t.Fatalf("save_app appId pattern %v", got)
+	}
+	if got := property(d.Actions[SaveSite].OutputSchema, "siteId")["pattern"]; got != SiteIDPattern {
+		t.Fatalf("save_site siteId pattern %v", got)
+	}
+	if got := property(d.Actions[PublishSite].InputSchema, "siteId")["pattern"]; got != SiteIDPattern {
+		t.Fatalf("publish_site siteId pattern %v", got)
+	}
+	if got := property(d.Actions[OpenApp].InputSchema, "appId")["pattern"]; got != AppIDPattern {
+		t.Fatalf("open_app appId pattern %v", got)
+	}
+	for action, want := range map[string]string{SaveSite: SiteArtifactType, PublishSite: PublicSiteArtifactType, SaveApp: AppArtifactType} {
+		if got := d.Actions[action].EmittedArtifactTypes; len(got) != 1 || got[0] != want {
+			t.Fatalf("%s emits %v", action, got)
+		}
+	}
+	for _, gone := range []string{"publish_app"} {
+		if _, ok := d.Actions[gone]; ok || strings.Contains(d.Prompt.Instructions, gone) {
+			t.Fatalf("%s is still in the built-in Skill", gone)
+		}
+	}
+	for _, want := range []string{"sites/garden/", "save_site", "publish_site", "apps/tracker/", "save_app", "open_app", "never published"} {
+		if !strings.Contains(d.Prompt.Instructions, want) {
+			t.Fatalf("the prompt does not mention %q", want)
+		}
 	}
 }

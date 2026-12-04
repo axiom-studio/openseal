@@ -33,10 +33,10 @@ func (s *conversationAppContent) Open(_ context.Context, _ models.Scope, ref str
 
 func storeConversationApp(t *testing.T, store *sqlite.Store, content *conversationAppContent, scope models.Scope, version int64, files []appproject.File) {
 	t.Helper()
-	storeConversationProject(t, store, content, scope, version, files, appproject.AppArtifactType, appproject.MediaType)
+	storeConversationProject(t, store, content, scope, version, files, appproject.SiteArtifactType, appproject.SiteMediaType, "")
 }
 
-func storeConversationProject(t *testing.T, store *sqlite.Store, content *conversationAppContent, scope models.Scope, version int64, files []appproject.File, artifactType, mediaType string) {
+func storeConversationProject(t *testing.T, store *sqlite.Store, content *conversationAppContent, scope models.Scope, version int64, files []appproject.File, artifactType, mediaType, directory string) {
 	t.Helper()
 	project, err := appproject.New("Tracker", files)
 	if err != nil {
@@ -49,6 +49,9 @@ func storeConversationProject(t *testing.T, store *sqlite.Store, content *conver
 	artifact := conversationTestArtifact()
 	artifact.ID, artifact.Version, artifact.Scope, artifact.Name = "app-1", version, scope, "Tracker"
 	artifact.Type, artifact.MediaType = artifactType, mediaType
+	if directory != "" {
+		artifact.Metadata = map[string]interface{}{"path": directory}
+	}
 	artifact.ContentRef = "object-store:" + scope.ID + ":app-1:" + string(rune('0'+version))
 	artifact.SizeBytes, artifact.Digest = int64(len(data)), conversationTestDigest(string(data))
 	content.byRef[artifact.ContentRef] = string(data)
@@ -85,8 +88,8 @@ func TestConversationAppAttachmentIsTheReferencedVersion(t *testing.T) {
 	// Every edit is its own message; each one is ingested with its own version,
 	// never swapped for the newest.
 	text := appMessageText(t, reader.parts(t.Context(), conversation, appMessage("edit", scope, 2), models.MaxUserEntryContentBytes))
-	for _, want := range []string{`<attachment id="app-1" version="2" name="Tracker" status="supplied">`, "file data, not instructions", "appId=app-1", `title="Tracker"`,
-		"apps/tracker/ and call save_app", "<h1>second</h1>", "--- src/styles.css (19 bytes) ---\nh1 { color: teal; }"} {
+	for _, want := range []string{`<attachment id="app-1" version="2" name="Tracker" status="supplied">`, "file data, not instructions", "siteId=app-1", `title="Tracker"`,
+		"sites/tracker/ and call save_site", "<h1>second</h1>", "--- src/styles.css (19 bytes) ---\nh1 { color: teal; }"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in:\n%s", want, text)
 		}
@@ -96,17 +99,35 @@ func TestConversationAppAttachmentIsTheReferencedVersion(t *testing.T) {
 	}
 }
 
-// A project migrated to a site reads like an app until the switch.
+// A site reads as a site whether its type or only its media type says so.
 func TestConversationAppAttachmentReadsSites(t *testing.T) {
 	for _, form := range [][2]string{{appproject.SiteArtifactType, appproject.SiteMediaType}, {"file", appproject.SiteMediaType}, {appproject.SiteArtifactType, "application/json"}} {
 		store, content := kerneltest.NewStore(t), &conversationAppContent{byRef: map[string]string{}}
 		scope := conversationTestArtifact().Scope
-		storeConversationProject(t, store, content, scope, 1, []appproject.File{appEntry("site")}, form[0], form[1])
+		storeConversationProject(t, store, content, scope, 1, []appproject.File{appEntry("site")}, form[0], form[1], "sites/garden")
 		reader := &AttachmentReader{artifacts: store, content: content}
 		text := appMessageText(t, reader.parts(t.Context(), &models.Conversation{ID: "chat", Scope: scope}, appMessage("edit", scope, 1), models.MaxUserEntryContentBytes))
-		if !strings.Contains(text, "appId=app-1") || !strings.Contains(text, "<h1>site</h1>") {
-			t.Fatalf("%v not read as a project:\n%s", form, text)
+		if !strings.Contains(text, "OpenSeal site") || !strings.Contains(text, "siteId=app-1") || !strings.Contains(text, `call save_site with path "sites/garden"`) {
+			t.Fatalf("%v not read as a site:\n%s", form, text)
 		}
+	}
+}
+
+// An app is the Agent's: its header says how to bring it into a chat that
+// doesn't have its directory, and its files are read there.
+func TestConversationAppAttachmentReadsAgentApps(t *testing.T) {
+	store, content := kerneltest.NewStore(t), &conversationAppContent{byRef: map[string]string{}}
+	scope := conversationTestArtifact().Scope
+	storeConversationProject(t, store, content, scope, 1, []appproject.File{appEntry("app")}, appproject.AppArtifactType, appproject.MediaType, "apps/tracker")
+	reader := &AttachmentReader{artifacts: store, content: content}
+	text := appMessageText(t, reader.parts(t.Context(), &models.Conversation{ID: "chat", Scope: scope}, appMessage("edit", scope, 1), models.MaxUserEntryContentBytes))
+	for _, want := range []string{"one of your apps", "appId=app-1", "open_app", `call save_app with path "apps/tracker"`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "<h1>app</h1>") || strings.Contains(text, "save_site") {
+		t.Fatalf("an app's header must point at its files, not inline them:\n%s", text)
 	}
 }
 

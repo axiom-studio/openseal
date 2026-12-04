@@ -75,7 +75,7 @@ const LoopReviewSummariesText = "Tools that change something carry a summary for
 // LoopShowFilesText says how an answer shows files: markdown links to the
 // chat's files, which delivery stores and attaches.
 const LoopShowFilesText = "Files and images go in your answer as markdown links to files saved in this chat, by their path in the chat's files (or a saved file id): " +
-	"![a short description](images/cat.png) shows an image, [Q3 report](docs/q3-report.pdf) any other file, page or app (an app by its directory, such as apps/tracker). " +
+	"![a short description](images/cat.png) shows an image, [Q3 report](docs/q3-report.pdf) any other file, page, site or app (a site or app by its directory, such as sites/garden or apps/tracker). " +
 	"Only the files you link go out with your answer, as they are when you answer; drafts and parts you do not link stay in the chat's files."
 
 // LoopAnswerFormatText is the answer_format section: how to show files and
