@@ -1,6 +1,8 @@
 package appproject
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 )
@@ -186,5 +188,51 @@ func TestAppAndSiteFormsAreBothProjects(t *testing.T) {
 	}
 	if !IsAppID("app-"+hex) || IsAppID("site-"+hex) || !IsSiteID("site-"+hex) || IsSiteID("app-"+hex) {
 		t.Fatal("app and site ids")
+	}
+}
+
+func TestAppIDsFollowTheAgentAndSiteIDsTheChat(t *testing.T) {
+	app := AppID("agent-1", "tracker")
+	if !IsAppID(app) || app != AppID("agent-1", "tracker") || app == AppID("agent-2", "tracker") || app == AppID("agent-1", "garden") {
+		t.Fatalf("app ids must be stable per agent and name: %s", app)
+	}
+	// The separator keeps "a"+"bc" and "ab"+"c" apart.
+	if AppID("a", "bc") == AppID("ab", "c") {
+		t.Fatal("owner and name must be separated")
+	}
+	site := SiteID("conversation-1", "sites/garden")
+	if !IsSiteID(site) || site == SiteID("conversation-2", "sites/garden") {
+		t.Fatalf("site ids must follow the chat: %s", site)
+	}
+	// Known value: sha256("conversation-1\x00sites/garden").
+	sum := sha256.Sum256([]byte("conversation-1\x00sites/garden"))
+	if site != "site-"+hex.EncodeToString(sum[:]) {
+		t.Fatalf("site id %s", site)
+	}
+}
+
+func TestAppNameIsTheDirectoryUnderApps(t *testing.T) {
+	for path, want := range map[string]string{"apps/tracker": "tracker", "apps/tracker/": "tracker", "/apps/plant-log": "plant-log"} {
+		if got, err := AppName(path); err != nil || got != want {
+			t.Errorf("AppName(%q) = %q, %v", path, got, err)
+		}
+	}
+	for _, path := range []string{"apps", "apps/", "apps/Tracker", "apps/a/b", "sites/tracker", "tracker", "apps/-x", "apps/" + strings.Repeat("a", 41), "apps/../x"} {
+		if _, err := AppName(path); err == nil {
+			t.Errorf("AppName(%q) accepted", path)
+		}
+	}
+	if AppDirectory("tracker") != "apps/tracker" {
+		t.Fatal(AppDirectory("tracker"))
+	}
+	for path, want := range map[string]string{"sites/garden": "sites/garden", "sites/garden/v2/": "sites/garden/v2"} {
+		if got, err := SiteDirectory(path); err != nil || got != want {
+			t.Errorf("SiteDirectory(%q) = %q, %v", path, got, err)
+		}
+	}
+	for _, path := range []string{"sites", "sites/", "apps/garden", "garden"} {
+		if _, err := SiteDirectory(path); err == nil {
+			t.Errorf("SiteDirectory(%q) accepted", path)
+		}
 	}
 }
