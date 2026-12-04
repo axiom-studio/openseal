@@ -1,0 +1,245 @@
+// Package callsession owns call sessions: one live voice exchange in a
+// conversation (a person's call with an Agent, or an Agent in a meeting),
+// its turns, and its end. The host runs the audio and words the call line
+// and end row; this package tags every message said in the session with its
+// id, keeps provisional turns honest (confirm, replace, withdraw) and counts
+// the summary when the session ends.
+//
+// Nothing here depends on whether a session is a call or a meeting: the kind
+// is a recorded fact for readers, not a branch.
+package callsession
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/axiom-studio/openseal/pkg/models"
+	"github.com/axiom-studio/openseal/pkg/runtime/conversation"
+)
+
+// Conversations is what the service needs from the conversation side.
+// PostChannelMessage commits a message and schedules the Run it starts (the
+// Engine's).
+type Conversations interface {
+	GetConversation(ctx context.Context, scope models.Scope, conversationID string) (*models.Conversation, error)
+	GetChannelMessage(ctx context.Context, scope models.Scope, conversationID, messageID string) (*models.ChannelMessage, error)
+	ListChannelMessages(ctx context.Context, filter models.ChannelMessageFilter) ([]*models.ChannelMessage, error)
+	PostChannelMessage(ctx context.Context, request conversation.PostChannelMessageRequest) (*models.ChannelMessageCommitResult, error)
+}
+
+// TurnRuns cancels the Runs a turn started, so a withdrawn or replaced turn
+// stops thinking and never acts.
+type TurnRuns interface {
+	CancelTurnRuns(ctx context.Context, scope models.Scope, conversationID, messageID string) error
+}
+
+type Service struct {
+	store         models.CallSessionStore
+	conversations Conversations
+	runs          TurnRuns
+	now           func() time.Time
+}
+
+func New(store models.CallSessionStore, conversations Conversations, runs TurnRuns, opts ...models.ServiceOption) (*Service, error) {
+	if store == nil || conversations == nil || runs == nil {
+		return nil, errors.New("call sessions need a store, conversations and turn runs")
+	}
+	return &Service{store: store, conversations: conversations, runs: runs, now: models.ClockFrom(opts)}, nil
+}
+
+// Line is a row the host words and the session posts: the call line at the
+// start, the end row at the end. The session adds its id.
+type Line struct {
+	Sender            models.ConversationParticipant
+	SenderDisplayName string
+	Initiator         *models.ConversationParticipant
+	Content           string
+	ResponseMode      string
+	// RequiresResponse makes the row an update the Agent answers (a call's
+	// greeting); without it the row is a system record that starts no Run.
+	RequiresResponse bool
+	IdempotencyKey   string
+}
+
+type StartRequest struct {
+	Scope            models.Scope
+	ConversationID   string
+	CallSessionID    string
+	Kind             models.CallSessionKind
+	StartedBy        models.ConversationParticipant
+	BrowserSessionID string
+	ExpectedRevision int64
+	Line             Line
+}
+
+type SessionResult struct {
+	Session *models.CallSession                `json:"session"`
+	Message *models.ChannelMessageCommitResult `json:"message"`
+}
+
+// Start opens a session with its call line. Starting the same session again
+// with the same facts replays it; the call line's idempotency key keeps the
+// line single, so a reconnecting host never greets twice.
+func (s *Service) Start(ctx context.Context, req StartRequest) (*SessionResult, error) {
+	existing, err := s.store.GetCallSession(ctx, req.Scope, req.CallSessionID)
+	switch {
+	case errors.Is(err, models.ErrCallSessionNotFound):
+	case err != nil:
+		return nil, err
+	case !sameStart(existing, req):
+		return nil, fmt.Errorf("%w: session %s was started with other facts", models.ErrCallSessionConflict, req.CallSessionID)
+	}
+	posted, err := s.conversations.PostChannelMessage(ctx, s.lineRequest(req.Scope, req.ConversationID, req.CallSessionID, req.ExpectedRevision, req.Line))
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil {
+		return &SessionResult{Session: existing, Message: posted}, nil
+	}
+	session := &models.CallSession{
+		ID: req.CallSessionID, Scope: req.Scope, ConversationID: req.ConversationID, Kind: req.Kind, StartedBy: req.StartedBy,
+		BrowserSessionID: strings.TrimSpace(req.BrowserSessionID), Status: models.CallSessionActive,
+		StartMessageID: posted.Message.ID, Revision: 1, StartedAt: posted.Message.CreatedAt,
+	}
+	err = s.store.SaveCallSession(ctx, session, 0)
+	if errors.Is(err, models.ErrCallSessionConflict) {
+		// A concurrent start of the same session saved it first.
+		return s.startedConcurrently(ctx, req, posted)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &SessionResult{Session: session, Message: posted}, nil
+}
+
+func (s *Service) startedConcurrently(ctx context.Context, req StartRequest, posted *models.ChannelMessageCommitResult) (*SessionResult, error) {
+	existing, err := s.store.GetCallSession(ctx, req.Scope, req.CallSessionID)
+	if err != nil {
+		return nil, err
+	}
+	if !sameStart(existing, req) {
+		return nil, fmt.Errorf("%w: session %s was started with other facts", models.ErrCallSessionConflict, req.CallSessionID)
+	}
+	return &SessionResult{Session: existing, Message: posted}, nil
+}
+
+func sameStart(existing *models.CallSession, req StartRequest) bool {
+	return existing.ConversationID == req.ConversationID && existing.Kind == req.Kind && existing.StartedBy == req.StartedBy &&
+		existing.BrowserSessionID == strings.TrimSpace(req.BrowserSessionID)
+}
+
+type EndRequest struct {
+	Scope            models.Scope
+	ConversationID   string
+	CallSessionID    string
+	Reason           string
+	ExpectedRevision int64
+	Line             Line
+}
+
+// End closes a session with its end row and summary. Turns still
+// provisional are withdrawn: their speaker hung up before finishing. Ending
+// an ended session replays it.
+func (s *Service) End(ctx context.Context, req EndRequest) (*SessionResult, error) {
+	session, err := s.session(ctx, req.Scope, req.ConversationID, req.CallSessionID)
+	if err != nil {
+		return nil, err
+	}
+	if session.Status == models.CallSessionEnded {
+		message, err := s.conversations.GetChannelMessage(ctx, req.Scope, req.ConversationID, session.EndMessageID)
+		if err != nil {
+			return nil, err
+		}
+		return &SessionResult{Session: session, Message: &models.ChannelMessageCommitResult{Message: message, Replayed: true}}, nil
+	}
+	if err := s.withdrawOpenTurns(ctx, session); err != nil {
+		return nil, err
+	}
+	summary, err := s.summarize(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	posted, err := s.conversations.PostChannelMessage(ctx, s.lineRequest(req.Scope, req.ConversationID, req.CallSessionID, req.ExpectedRevision, req.Line))
+	if err != nil {
+		return nil, err
+	}
+	ended := models.CloneCallSession(session)
+	endedAt := posted.Message.CreatedAt
+	summary.DurationSeconds = int64(endedAt.Sub(session.StartedAt).Seconds())
+	ended.Status, ended.EndedAt, ended.EndMessageID, ended.EndReason, ended.Summary = models.CallSessionEnded, &endedAt, posted.Message.ID, strings.TrimSpace(req.Reason), summary
+	ended.Revision++
+	if err := s.store.SaveCallSession(ctx, ended, session.Revision); err != nil {
+		return nil, err
+	}
+	return &SessionResult{Session: ended, Message: posted}, nil
+}
+
+// Get returns a conversation's session.
+func (s *Service) Get(ctx context.Context, scope models.Scope, conversationID, callSessionID string) (*models.CallSession, error) {
+	return s.session(ctx, scope, conversationID, callSessionID)
+}
+
+func (s *Service) session(ctx context.Context, scope models.Scope, conversationID, callSessionID string) (*models.CallSession, error) {
+	session, err := s.store.GetCallSession(ctx, scope, callSessionID)
+	if err != nil {
+		return nil, err
+	}
+	if session.ConversationID != conversationID {
+		return nil, models.ErrCallSessionNotFound
+	}
+	return session, nil
+}
+
+func (s *Service) lineRequest(scope models.Scope, conversationID, callSessionID string, expectedRevision int64, line Line) conversation.PostChannelMessageRequest {
+	intent := models.MessageIntentSystem
+	if line.RequiresResponse {
+		intent = models.MessageIntentUpdate
+	}
+	return conversation.PostChannelMessageRequest{
+		Scope: scope, ConversationID: conversationID, ExpectedRevision: expectedRevision,
+		Sender: line.Sender, SenderDisplayName: line.SenderDisplayName, Initiator: models.CloneConversationParticipant(line.Initiator),
+		Intent: intent, Content: line.Content, ResponseMode: line.ResponseMode, RequiresResponse: line.RequiresResponse,
+		Audience: models.ConversationAudience{Kind: models.ConversationAudienceChannel}, CallSessionID: callSessionID,
+		IdempotencyKey: line.IdempotencyKey,
+	}
+}
+
+// summarizePage is how many messages one summary read takes.
+const summarizePage = 500
+
+// summarize counts what the session said from its messages: a person's turns
+// (withdrawn ones are not listed) and the Agents' replies.
+func (s *Service) summarize(ctx context.Context, session *models.CallSession) (*models.CallSummary, error) {
+	start, err := s.conversations.GetChannelMessage(ctx, session.Scope, session.ConversationID, session.StartMessageID)
+	if err != nil {
+		return nil, err
+	}
+	summary := &models.CallSummary{}
+	after := start.Sequence
+	for {
+		page, err := s.conversations.ListChannelMessages(ctx, models.ChannelMessageFilter{
+			Scope: session.Scope, ConversationID: session.ConversationID, AfterSequence: after, Limit: summarizePage,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, message := range page {
+			if message.CallSessionID != session.ID {
+				continue
+			}
+			switch message.Sender.Type {
+			case models.ConversationParticipantUser:
+				summary.Turns++
+			case models.ConversationParticipantAgent:
+				summary.Replies++
+			}
+		}
+		if len(page) < summarizePage {
+			return summary, nil
+		}
+		after = page[len(page)-1].Sequence
+	}
+}
