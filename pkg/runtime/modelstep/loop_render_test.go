@@ -481,3 +481,32 @@ func TestRenderedViewPassesModelStepValidate(t *testing.T) {
 	}
 	modelsteptest.RequireRenderedStep(t, views)
 }
+
+func TestRenderedSupersededResultPassesModelStepValidate(t *testing.T) {
+	f := modelsteptest.NewRenderFixture(t, "lane")
+	f.User("run-a", "watch the meeting")
+	supersession := &models.ToolSupersession{Group: "browser.snapshot@b1", Action: "snapshot", KeyFields: []string{"tab"}}
+	var tools []*models.SessionEntry
+	for _, step := range []string{"step-1", "step-2"} {
+		call := "c-" + step
+		f.Assistant("run-a", step, call)
+		tool := f.Tool("run-a", step, call, models.ToolEntryCompleted,
+			models.ContentPart{Type: models.ContentPartJSON, Value: json.RawMessage(`{"output":{"tab":"t1","text":"page"}}`)},
+			shotPart(""))
+		tool.Tool.Supersession = supersession
+		tools = append(tools, tool)
+	}
+
+	views, err := modelstep.ProjectSessionPath(context.Background(), f.Path(), modelsteptest.NewRenderImageSources().Options(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := modelsteptest.ViewByID(t, views, tools[0].ID).Tool
+	if text := onlyText(t, stub.Result.Content); !strings.HasPrefix(text, "[Superseded: this snapshot result") || !strings.Contains(text, "c-step-2") {
+		t.Fatalf("superseded view = %q", text)
+	}
+	if latest := modelsteptest.ViewByID(t, views, tools[1].ID).Tool; len(latest.Result.Content) != 2 {
+		t.Fatalf("latest view = %+v, want the full result and its image", latest.Result)
+	}
+	modelsteptest.RequireRenderedStep(t, views)
+}
