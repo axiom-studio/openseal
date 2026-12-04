@@ -278,7 +278,7 @@ func isConversationAppArtifact(artifact *models.Artifact) bool {
 
 // readConversationApp renders a verified app revision as text: a header the
 // Agent needs to update it, then each file. When the source exceeds the
-// budget, every path is still listed with its size and the entry, widget and
+// budget, every path is still listed with its size and the entry and
 // smallest files are included until the budget is spent.
 func readConversationApp(ctx context.Context, store models.ArtifactContentStore, artifact *models.Artifact, remaining int) (string, string) {
 	const byteLimit = 4 << 20
@@ -335,10 +335,8 @@ func readConversationApp(ctx context.Context, store models.ArtifactContentStore,
 		switch name {
 		case appproject.Entry:
 			return 0
-		case appproject.WidgetEntry:
-			return 1
 		}
-		return 2
+		return 1
 	}
 	sort.SliceStable(priority, func(i, j int) bool {
 		if rank(priority[i]) != rank(priority[j]) {
