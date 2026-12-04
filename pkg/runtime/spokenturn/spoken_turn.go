@@ -53,7 +53,7 @@ type Config struct {
 	// Surface is the tool surface a spoken Run starts with: short, so the
 	// first model step reads a short prompt; the rest stays loadable.
 	Surface agentrun.ToolSurface
-	// SpokenUpdates says the first step's lead sentence at once, before its
+	// SpokenUpdates says each step's lead sentence at once, before its
 	// tools run (agentrun.SpokenUpdates).
 	SpokenUpdates agentrun.SpokenUpdates
 }
