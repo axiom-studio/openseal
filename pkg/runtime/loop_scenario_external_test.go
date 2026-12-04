@@ -262,31 +262,36 @@ func lastAgentMessage(messages []*models.ChannelMessage, intent models.Conversat
 
 // TestLoopNarrationIsTheStepSummaryNotCommentary: a step's narration is its
 // step row's outputSummary and its turn.narration event. It is never
-// turn.commentary, so the connector forwards nothing for it.
+// turn.commentary, so the connector forwards nothing for it. (Only the first
+// step's lead text can be the Run's opening update; this Run's first step
+// writes none.)
 func TestLoopNarrationIsTheStepSummaryNotCommentary(t *testing.T) {
 	const narration = "Looking up issue 7."
 	eachExternalStore(t, "external_narration", func(t *testing.T, store models.KernelStore) {
 		f := newExternalLoopFixture(t, store, "slack", []capability.ConversationDeliveryOperation{capability.ConversationDeliveryMessageSend}, nil, looptest.WithRules(
+			&looptest.ModelRule{Name: "list", Times: 1, Reply: func(v looptest.StepView) models.ModelStepResult {
+				return looptest.Act("", looptest.Call(looptest.GovernedTool(v, "list_items"), map[string]any{}))
+			}},
 			&looptest.ModelRule{Name: "lookup", Times: 1, Reply: func(v looptest.StepView) models.ModelStepResult {
 				return looptest.Act(narration, looptest.Call(looptest.GovernedTool(v, "lookup"), map[string]any{"id": "7"}))
 			}},
 			&looptest.ModelRule{Name: "answer", Reply: func(looptest.StepView) models.ModelStepResult { return looptest.Say("Issue 7 is open.") }},
 		))
 		chat := f.startExternal("Is issue 7 open?")
-		f.MustStatus(f.DriveToRest(chat.run.ID, 4), models.AgentRunStatusCompleted)
+		f.MustStatus(f.DriveToRest(chat.run.ID, 5), models.AgentRunStatusCompleted)
 
-		steps := f.Steps(chat.run.ID)
-		if len(steps) != 2 {
-			t.Fatalf("steps = %d, want 2", len(steps))
+		steps := f.SortedSteps(chat.run.ID)
+		if len(steps) != 3 {
+			t.Fatalf("steps = %d, want 3", len(steps))
 		}
-		if steps[0].OutputSummary != narration {
-			t.Fatalf("step 1 outputSummary = %q, want %q", steps[0].OutputSummary, narration)
+		if steps[1].OutputSummary != narration {
+			t.Fatalf("step 2 outputSummary = %q, want %q", steps[1].OutputSummary, narration)
 		}
-		if steps[1].OutputSummary != "" {
-			t.Fatalf("the final step has narration %q", steps[1].OutputSummary)
+		if steps[0].OutputSummary != "" || steps[2].OutputSummary != "" {
+			t.Fatalf("steps 1 and 3 have narration %q, %q", steps[0].OutputSummary, steps[2].OutputSummary)
 		}
 		narrations := f.Events(chat.run.ID, activity.EventTurnNarration)
-		if len(narrations) != 1 || narrations[0].Summary != narration || narrations[0].TurnID != steps[0].ID {
+		if len(narrations) != 1 || narrations[0].Summary != narration || narrations[0].TurnID != steps[1].ID {
 			t.Fatalf("turn.narration events = %#v", narrations)
 		}
 		if commentary := f.Events(chat.run.ID, "turn.commentary"); len(commentary) != 0 {
@@ -307,6 +312,38 @@ func TestLoopNarrationIsTheStepSummaryNotCommentary(t *testing.T) {
 		}
 		if answer := lastAgentMessage(messages, models.MessageIntentAnswer); answer == nil || answer.Content != "Issue 7 is open." || len(messages) != 2 {
 			t.Fatalf("channel = %s", looptest.DescribeMessages(messages))
+		}
+	})
+}
+
+// TestLoopOpeningUpdateReachesSlackOnce: the lead sentence of a chat Run's
+// first step is its opening update (agentrun.SpeakFirst), turn.commentary
+// like a progress report, so the connector posts it once, before the answer.
+func TestLoopOpeningUpdateReachesSlackOnce(t *testing.T) {
+	const opening = "Let me check issue 7."
+	eachExternalStore(t, "external_opening", func(t *testing.T, store models.KernelStore) {
+		f := newExternalLoopFixture(t, store, "slack", []capability.ConversationDeliveryOperation{capability.ConversationDeliveryMessageSend}, nil, looptest.WithRules(
+			&looptest.ModelRule{Name: "lookup", Times: 1, Reply: func(v looptest.StepView) models.ModelStepResult {
+				return looptest.Act(opening, looptest.Call(looptest.GovernedTool(v, "lookup"), map[string]any{"id": "7"}))
+			}},
+			&looptest.ModelRule{Name: "answer", Reply: func(looptest.StepView) models.ModelStepResult { return looptest.Say("Issue 7 is open.") }},
+		))
+		chat := f.startExternal("Is issue 7 open?")
+		f.MustStatus(f.DriveToRest(chat.run.ID, 4), models.AgentRunStatusCompleted)
+		if commentary := f.Events(chat.run.ID, activity.EventTurnCommentary); len(commentary) != 1 || commentary[0].Summary != opening {
+			t.Fatalf("turn.commentary = %#v", commentary)
+		}
+		if narration := f.Events(chat.run.ID, activity.EventTurnNarration); len(narration) != 0 {
+			t.Fatalf("the opening is also narration: %#v", narration)
+		}
+		for range 2 {
+			f.mustCommentary()
+		}
+		if forwarded := f.outbox("run_commentary"); len(forwarded) != 1 {
+			t.Fatalf("opening forwarded %d times, want 1", len(forwarded))
+		}
+		if answer := lastAgentMessage(f.Messages(chat.conversation.ID), models.MessageIntentAnswer); answer == nil || answer.Content != "Issue 7 is open." {
+			t.Fatalf("answer = %#v", answer)
 		}
 	})
 }
@@ -481,7 +518,9 @@ func TestExternalAnswerStreamFollowsTheLoopPreview(t *testing.T) {
 			capability.ConversationDeliveryMessageSend, capability.ConversationDeliveryMessageUpdate,
 		}, nil, looptest.WithRules(
 			previewRule("step-1", "attempt-1", firstPreview, func(v looptest.StepView) models.ModelStepResult {
-				return looptest.Act("Checking issue 7.", looptest.Call(looptest.GovernedTool(v, "lookup"), map[string]any{"id": "7"}))
+				// No lead sentence: an opening update would post a message of
+				// its own (TestLoopOpeningUpdateReachesSlackOnce).
+				return looptest.Act("", looptest.Call(looptest.GovernedTool(v, "lookup"), map[string]any{"id": "7"}))
 			}, func(context.Context) error { return stream(capability.ConversationDeliveryMessageSend) }),
 			&looptest.ModelRule{Name: "step-2", Times: 1,
 				Before: func(ctx context.Context, _ looptest.StepView) error {

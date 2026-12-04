@@ -29,9 +29,14 @@ func TestConversationLoopBindingSetsSeams(t *testing.T) {
 		if !authority.CanReact || !authority.CanAskUser || authority.ExternalChannelReply || authority.EffectiveFinalMode() != agentrun.FinalModeDefault {
 			t.Fatalf("authority = %#v", authority)
 		}
+		// The conversation sections, then the opening-update policy's.
 		want := conversation.SystemSections(f.conversation, run)
-		if len(binding.Prompt.Sections) != len(want) || binding.Prompt.Sections[0].ID != want[0].ID {
-			t.Fatalf("prompt sections = %#v", binding.Prompt.Sections)
+		sections := binding.Prompt.Sections
+		if len(sections) != len(want)+1 || sections[0].ID != want[0].ID || sections[len(want)].ID != "speak_first" {
+			t.Fatalf("prompt sections = %#v", sections)
+		}
+		if binding.SpeakFirst == nil || *binding.SpeakFirst != agentrun.DefaultSpeakFirst() {
+			t.Fatalf("speak first = %#v", binding.SpeakFirst)
 		}
 		// A second claim binds the same session and byte-identical sections.
 		again := f.bind(run, bindingProducer{}, runStartStandIn{})
@@ -66,7 +71,7 @@ func TestConversationLoopBindingAttachesSpokenTurnModule(t *testing.T) {
 		binding := f.bind(run, bindingProducer{}, runStartStandIn{})
 		sections := binding.Prompt.Sections
 		want := conversation.SystemSections(f.conversation, run)
-		if len(sections) != len(want)+1 || sections[len(sections)-1].ID != "spoken_rules" {
+		if len(sections) != len(want)+2 || sections[len(sections)-1].ID != "spoken_rules" {
 			t.Fatalf("spoken chat sections = %#v", sections)
 		}
 	})
