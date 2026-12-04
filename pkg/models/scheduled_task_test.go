@@ -46,3 +46,22 @@ func TestScheduledTaskAcceptsAppAndSiteIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduledTaskSiteIDIsItsOwnField(t *testing.T) {
+	site, app := "site-"+strings.Repeat("c", 64), "app-"+strings.Repeat("d", 64)
+	task := &ScheduledAgentTask{Goal: "Refresh the prices.", ConversationID: "conversation-1", SourceMessageID: "message-1", SiteID: site}
+	if err := task.Validate(); err != nil || task.ProjectID() != site {
+		t.Fatalf("site refused: %v (project %q)", err, task.ProjectID())
+	}
+	if task.AppID = app; task.Validate() == nil {
+		t.Fatal("both appId and siteId accepted")
+	}
+	task.AppID, task.SiteID = "", app
+	if task.Validate() == nil {
+		t.Fatal("siteId took an app id")
+	}
+	task.AppID, task.SiteID = app, ""
+	if task.ProjectID() != app {
+		t.Fatalf("project %q", task.ProjectID())
+	}
+}

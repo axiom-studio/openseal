@@ -57,9 +57,23 @@ const (
 	PublicSiteIDPrefix   = "public-site-"
 )
 
-// projectID matches host-assigned project ids: a prefix and the hex sha256
-// of the owning chat and the project's directory.
-var projectID = regexp.MustCompile(`^(app|site)-[a-f0-9]{64}$`)
+// Patterns of host-assigned project ids: a prefix and the hex sha256 of the
+// owner and the project's directory.
+const (
+	AppIDPattern  = `^app-[a-f0-9]{64}$`
+	SiteIDPattern = `^site-[a-f0-9]{64}$`
+	// ProjectIDPattern matches either.
+	//
+	// removal: apps-sites contract. Tool inputs that take an app id accept a
+	// site id through this until sites have their own tools and fields.
+	ProjectIDPattern = `^(app|site)-[a-f0-9]{64}$`
+)
+
+var (
+	appID     = regexp.MustCompile(AppIDPattern)
+	siteID    = regexp.MustCompile(SiteIDPattern)
+	projectID = regexp.MustCompile(ProjectIDPattern)
+)
 
 // IsProjectType reports whether an artifact type is a saved project.
 //
@@ -90,11 +104,17 @@ func IsProjectMediaType(mediaType string) bool {
 	return base == MediaType || base == SiteMediaType
 }
 
+// IsAppID reports whether id is a host-assigned app id, app-<hex>.
+func IsAppID(id string) bool { return appID.MatchString(id) }
+
+// IsSiteID reports whether id is a host-assigned site id, site-<hex>.
+func IsSiteID(id string) bool { return siteID.MatchString(id) }
+
 // IsProjectID reports whether id is a host-assigned project id, app-<hex>
 // or site-<hex>.
 //
-// removal: apps-sites contract. Accepting app-<hex> for chat projects goes
-// once ids are migrated to site-<hex>.
+// removal: apps-sites contract. Readers that take either form go once chat
+// projects are migrated to site-<hex> and sites have their own fields.
 func IsProjectID(id string) bool { return projectID.MatchString(id) }
 
 // Extensions an app may contain. Source is TypeScript; plain JavaScript is not
