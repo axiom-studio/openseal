@@ -22,6 +22,7 @@ const (
 // rules: an Agent may put any file anywhere.
 const (
 	Apps    = "apps/"
+	Sites   = "sites/"
 	Uploads = "uploads/"
 	Slides  = "slides/"
 	Pages   = "pages/"
@@ -155,6 +156,8 @@ func Folder(artifactType, mediaType string, uploaded bool) string {
 	switch {
 	case artifactType == "app":
 		return Apps
+	case artifactType == "site":
+		return Sites
 	case uploaded:
 		return Uploads
 	case media == "application/vnd.openxmlformats-officedocument.presentationml.presentation":

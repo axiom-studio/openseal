@@ -28,9 +28,6 @@ const (
 	// App source has its own budget so an app being edited stays in context
 	// alongside other attachments.
 	conversationAppAttachmentBudget = 48 * 1024
-	// conversationAppArtifactType mirrors builtin.AppArtifactType; runtime
-	// cannot import builtin.
-	conversationAppArtifactType = "app"
 	// conversationAttachmentsPerMessage caps the artifact references read from
 	// one message (and so the image parts of its entry).
 	conversationAttachmentsPerMessage = models.MaxSessionEntryImageParts
@@ -270,9 +267,13 @@ func readConversationAttachment(ctx context.Context, store models.ArtifactConten
 	return "supplied", string(content)
 }
 
+// isConversationAppArtifact reports whether an artifact is a saved app or
+// site project.
+//
+// removal: apps-sites contract. Accepts the app and site types and media
+// types until chat projects are migrated to the site ones.
 func isConversationAppArtifact(artifact *models.Artifact) bool {
-	mediaType, _, _ := mime.ParseMediaType(artifact.MediaType)
-	return artifact.Type == conversationAppArtifactType || mediaType == appproject.MediaType
+	return appproject.IsProjectType(artifact.Type) || appproject.IsProjectMediaType(artifact.MediaType)
 }
 
 // readConversationApp renders a verified app revision as text: a header the

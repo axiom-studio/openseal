@@ -30,6 +30,9 @@ const (
 	WidgetEntry = "src/Widget.tsx"
 	// MediaType identifies a stored project revision.
 	MediaType = "application/vnd.openseal.app+json"
+	// SiteMediaType identifies a stored revision of a project saved as a
+	// site.
+	SiteMediaType = "application/vnd.openseal.site+json"
 	// Schema is the stored revision format.
 	Schema = "openseal.dev/app/v1"
 
@@ -39,6 +42,60 @@ const (
 	MaximumPathBytes  = 200
 	MaximumEdits      = 200
 )
+
+// Artifact types and id prefixes of saved projects: the private, editable
+// project and the public snapshot made when it is published.
+const (
+	AppArtifactType          = "app"
+	PublishedAppArtifactType = "published_app"
+	SiteArtifactType         = "site"
+	PublicSiteArtifactType   = "public_site"
+
+	AppIDPrefix          = "app-"
+	PublishedAppIDPrefix = "published-app-"
+	SiteIDPrefix         = "site-"
+	PublicSiteIDPrefix   = "public-site-"
+)
+
+// projectID matches host-assigned project ids: a prefix and the hex sha256
+// of the owning chat and the project's directory.
+var projectID = regexp.MustCompile(`^(app|site)-[a-f0-9]{64}$`)
+
+// IsProjectType reports whether an artifact type is a saved project.
+//
+// removal: apps-sites contract. Projects saved before the split are type
+// "app" until migrated to "site"; once every reader runs on migrated data,
+// "app" means only agent-owned apps and this dual read goes.
+func IsProjectType(artifactType string) bool {
+	return artifactType == AppArtifactType || artifactType == SiteArtifactType
+}
+
+// IsPublicationType reports whether an artifact type is a published
+// project snapshot.
+//
+// removal: apps-sites contract. "published_app" goes once publications are
+// migrated to "public_site".
+func IsPublicationType(artifactType string) bool {
+	return artifactType == PublishedAppArtifactType || artifactType == PublicSiteArtifactType
+}
+
+// IsProjectMediaType reports whether a media type is a stored project
+// revision; parameters are ignored.
+//
+// removal: apps-sites contract. MediaType stays only for agent-owned apps
+// once sites are migrated to SiteMediaType.
+func IsProjectMediaType(mediaType string) bool {
+	base, _, _ := strings.Cut(mediaType, ";")
+	base = strings.ToLower(strings.TrimSpace(base))
+	return base == MediaType || base == SiteMediaType
+}
+
+// IsProjectID reports whether id is a host-assigned project id, app-<hex>
+// or site-<hex>.
+//
+// removal: apps-sites contract. Accepting app-<hex> for chat projects goes
+// once ids are migrated to site-<hex>.
+func IsProjectID(id string) bool { return projectID.MatchString(id) }
 
 // Extensions an app may contain. Source is TypeScript; plain JavaScript is not
 // accepted so every app type-checks the same way.
