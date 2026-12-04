@@ -76,6 +76,19 @@ type CapabilitySetConfig struct {
 	// PinnedBytes. Pinning is part of the binding, so it never changes
 	// what earlier steps declared.
 	PinnedSkillIDs []string
+	// PinReadsOnly narrows the pinned set to the host tools and actions
+	// declared read-only (sideEffect read) and the instructions they are
+	// bound to. Everything else stays in the catalog, loadable as usual
+	// (agentrun.ToolSurface).
+	PinReadsOnly bool
+}
+
+// ForSurface is c with the binding's tool surface applied. The step
+// preparer and the tool executor both build their capability set from it,
+// so what a step declares and what it may call stay the same set.
+func (c CapabilitySetConfig) ForSurface(surface agentrun.ToolSurface) CapabilitySetConfig {
+	c.PinReadsOnly = surface.ReadsOnly
+	return c
 }
 
 func (c CapabilitySetConfig) withDefaults() CapabilitySetConfig {
@@ -398,16 +411,21 @@ func (s *CapabilitySet) definitionCost(id string) int {
 // fit PinnedBytes is skipped, never truncated, and stays loadable.
 func (s *CapabilitySet) pinnedIDs() []string {
 	var hostIDs, prompts, actions []string
+	readsOnly := s.config.PinReadsOnly
 	for _, o := range s.catalog.HostTools {
-		hostIDs = append(hostIDs, CapabilityWorkspacePrefix+o.Operation)
+		if !readsOnly || o.SideEffect == capability.SideEffectRead {
+			hostIDs = append(hostIDs, CapabilityWorkspacePrefix+o.Operation)
+		}
 	}
 	for _, p := range s.catalog.SkillPrompts {
-		if s.pinnedSkill(p.SkillID) {
+		// With reads only, instructions come with the read actions they
+		// are bound to (boundPrompts), not on their own.
+		if s.pinnedSkill(p.SkillID) && !readsOnly {
 			prompts = append(prompts, CapabilityPromptPrefix+p.Reference)
 		}
 	}
 	for _, a := range s.catalog.Actions {
-		if s.pinnedSkill(a.SkillID) {
+		if s.pinnedSkill(a.SkillID) && (!readsOnly || a.SideEffect == capability.SideEffectRead) {
 			actions = append(actions, models.CapabilityActionPrefix+a.Name)
 		}
 	}

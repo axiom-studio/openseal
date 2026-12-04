@@ -21,7 +21,7 @@ func chatBinding() *agentrun.TurnRunnerBinding {
 func TestModuleLeavesOtherTriggersUntouched(t *testing.T) {
 	for _, trigger := range []*models.ChannelMessage{nil, {ID: "m"}, {ID: "m", ResponseMode: "text"}} {
 		binding := chatBinding()
-		New().Attach(trigger, binding)
+		New(DefaultConfig()).Attach(trigger, binding)
 		if !reflect.DeepEqual(binding, chatBinding()) {
 			t.Fatalf("trigger %#v changed the binding: %#v", trigger, binding)
 		}
@@ -30,7 +30,10 @@ func TestModuleLeavesOtherTriggersUntouched(t *testing.T) {
 
 func TestModuleAddsSpokenReplyRules(t *testing.T) {
 	binding := chatBinding()
-	New().Attach(&models.ChannelMessage{ID: "m", ResponseMode: ResponseMode}, binding)
+	New(DefaultConfig()).Attach(&models.ChannelMessage{ID: "m", ResponseMode: ResponseMode}, binding)
+	if !binding.Surface.ReadsOnly {
+		t.Fatalf("surface = %#v, want reads only", binding.Surface)
+	}
 	sections := binding.Prompt.Sections
 	if len(sections) != 2 || sections[0].ID != "conversation_channel" || sections[1].ID != "spoken_rules" || sections[1].Title != "Spoken replies" {
 		t.Fatalf("sections = %#v", sections)

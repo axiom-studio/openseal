@@ -101,7 +101,11 @@ func (p *CatalogModelStepPreparer) CapabilitySet(in agentrun.StepInput) *modelst
 			catalog.AgentID = in.Binding.DeploymentID
 		}
 	}
-	return modelstep.NewPathCapabilitySet(catalog, in.Path, p.config.Capabilities)
+	config := p.config.Capabilities
+	if in.Binding != nil {
+		config = config.ForSurface(in.Binding.Surface)
+	}
+	return modelstep.NewPathCapabilitySet(catalog, in.Path, config)
 }
 
 func (p *CatalogModelStepPreparer) PrepareModelStep(ctx context.Context, in agentrun.StepInput) (models.ModelStepRequest, error) {
