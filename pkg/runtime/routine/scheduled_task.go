@@ -25,7 +25,11 @@ import (
 func activationGoal(a *models.RunbookActivation, o *models.Objective) string {
 	if a.Task != nil {
 		if project := a.Task.ProjectID(); project != "" {
-			return a.Task.Goal + "\n\nThis routine keeps app " + project + " up to date: write its results as rows in the app's database with the database tool (operation exec, appId " + project + "), checking its tables with operation schema first; the app shows new rows as soon as they are written."
+			kind := "app"
+			if appproject.IsSiteID(project) {
+				kind = "site"
+			}
+			return a.Task.Goal + "\n\nThis routine keeps " + kind + " " + project + " up to date: write its results as rows in the " + kind + "'s database with the database tool (operation exec, appId " + project + "), checking its tables with operation schema first; the " + kind + " shows new rows as soon as they are written."
 		}
 		return a.Task.Goal
 	}
@@ -123,7 +127,7 @@ func prepareActivationReporting(ctx context.Context, store models.ConversationSt
 func scheduledTaskCreateAction() skill.Action {
 	return skill.Action{Name: models.RunbookActionCreateTask, Description: "Create and activate a routine when the user wants future, repeated or event-driven work. The current Agent executes the supplied goal with its authorized tools on each occurrence and posts results to this chat. This creates a real routine, not a sleeping chat reply. Tool access and approval requirements still apply on each run." +
 		" To start the work when something happens rather than on a clock, call event_sources first and pass trigger.event with a source from it; prefer an event over a frequent schedule whenever a source exists. Put conditions in filter rather than in goal. Use maximumOccurrences 1 for a one-time follow-up such as 'tell me when Ana replies'. In goal, say what to do with the event; the event itself is given to each run." +
-		" To keep an app fresh, always pass its appId; each occurrence then writes its results as rows in that app's database with the database tool, never into the app's source files, and never saves the app again." +
+		" To keep one of your apps or a site from this chat fresh, always pass its id as appId; each occurrence then writes its results as rows in its database with the database tool, never into its source files, and never saves it again." +
 		" The user always approves a brief before the routine is created: always pass brief with a one-sentence summary of what it does and when, deliverTo naming where results go, and grants listing only the actions its runs need to perform without asking (for example web search or page reads and an email to the user). Runs ask in this chat before any other side effect, and actions that always ask, such as paying, cannot be granted." +
 		" To grant a connected app's tool, use that tool's own exact action name from your tools, for example mcp.<connection>.<tool>; the generic action connected tools run through (such as openseal.mcp.call) cannot be granted." +
 		" Each run's result is posted automatically as a new message in the chat or Slack conversation the routine was created from, so never grant a send action to deliver results there. To post to any other channel, grant that sending action (for example skill-slack.slack-send-message) with toDestinations naming each channel, and name it in the label, for example \"Post to #ai-news\"; runs then post there without asking, and anywhere else asks first." +
@@ -133,9 +137,7 @@ func scheduledTaskCreateAction() skill.Action {
 			"title": map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 240}, "goal": map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 16000, "description": "Self-contained work to perform on every occurrence, including the source to use and requested result. Do not include credentials or request another schedule."},
 			"trigger": scheduledTaskTriggerSchema(),
 			"appId": map[string]interface{}{
-				// removal: apps-sites contract. Takes a site id here until
-				// create_task has siteId; then this is AppIDPattern.
-				"type": "string", "pattern": appproject.ProjectIDPattern, "description": "The app from this chat that each occurrence refreshes. Pass it for every routine that keeps an app's data fresh; its runs write rows with the database tool.",
+				"type": "string", "pattern": appproject.ProjectIDPattern, "description": "The app of yours or the site from this chat that each occurrence refreshes, by the appId or siteId its save returned. Pass it for every routine that keeps one's data fresh; its runs write rows with the database tool.",
 			},
 			"brief": map[string]interface{}{
 				"type": "object", "additionalProperties": false, "required": []interface{}{"summary", "grants"},
@@ -355,7 +357,14 @@ func resolveScheduledTaskCreate(ctx context.Context, store RunbookActionStore, f
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	task := &models.ScheduledAgentTask{Goal: a.Goal, ConversationID: conversationID, SourceMessageID: messageID, AppID: strings.TrimSpace(a.AppID), CreatedBy: run.ActingUser}
+	task := &models.ScheduledAgentTask{Goal: a.Goal, ConversationID: conversationID, SourceMessageID: messageID, CreatedBy: run.ActingUser}
+	// create_task names either kind as appId; the routine records a site
+	// as its siteId.
+	if project := strings.TrimSpace(a.AppID); appproject.IsSiteID(project) {
+		task.SiteID = project
+	} else {
+		task.AppID = project
+	}
 	// A routine always carries the brief the user approved.
 	brief, err := normalizeRoutineBrief(a.Brief, false)
 	if err != nil {
@@ -657,8 +666,9 @@ func dispatchScheduledTaskAction(ctx context.Context, store RunbookActionStore, 
 	return nil, errors.New("unsupported scheduled task action")
 }
 
-// validateScheduledTaskApp proves the app exists, belongs to the routine's
-// owner and was made in the routine's conversation.
+// validateScheduledTaskApp proves the routine's project is one its run may
+// keep fresh: an app of the run's Agent, or a site of the routine's owner made
+// in the routine's conversation.
 func validateScheduledTaskApp(ctx context.Context, store RunbookActionStore, run *models.AgentRun, task *models.ScheduledAgentTask) error {
 	artifacts, ok := store.(interface {
 		GetArtifact(context.Context, models.Scope, string, int64) (*models.Artifact, error)
@@ -666,14 +676,21 @@ func validateScheduledTaskApp(ctx context.Context, store RunbookActionStore, run
 	if !ok {
 		return errors.New("apps are unavailable for routines on this host")
 	}
-	app, err := artifacts.GetArtifact(ctx, run.Scope, task.ProjectID(), 0)
-	// removal: apps-sites contract. Accepts type "app" and "site" until chat
-	// projects are migrated to "site".
-	if err != nil || app == nil || !appproject.IsProjectType(app.Type) || app.Provenance.Owner == nil || *app.Provenance.Owner != run.Owner ||
-		app.Metadata["conversationId"] != task.ConversationID {
-		return errors.New("scheduled task app must be an app from this chat")
+	project, err := artifacts.GetArtifact(ctx, run.Scope, task.ProjectID(), 0)
+	if err != nil || project == nil || project.Provenance.Owner == nil {
+		return errors.New("scheduled task app must be an app of this Agent or a site from this chat")
 	}
-	return nil
+	owner := *project.Provenance.Owner
+	if task.AppID != "" && project.Type == appproject.AppArtifactType {
+		if owner.Type == models.OwnerTypeAgent && owner.ID != "" && owner.ID == run.AssignedAgentID {
+			return nil
+		}
+		return errors.New("scheduled task app must be an app of this Agent")
+	}
+	if project.Type == appproject.SiteArtifactType && owner == run.Owner && project.Metadata["conversationId"] == task.ConversationID {
+		return nil
+	}
+	return errors.New("scheduled task site must be a site from this chat")
 }
 
 // routineRequestMessageID returns the person's message a routine reports to.
