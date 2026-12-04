@@ -81,10 +81,10 @@ type StepModelRecord struct {
 	// OutputSummary is the narration: the step's assistant text when it has
 	// tool calls, else "". Cut to 2000 bytes on a rune boundary.
 	OutputSummary string
-	// Opening says the narration is the Run's opening update
-	// (agentrun.SpeakFirst): it is written as turn.commentary, said to the
+	// SpokenUpdate says the narration is the Run's opening update
+	// (agentrun.SpokenUpdates): it is written as turn.commentary, said to the
 	// person, and the row keeps no OutputSummary, so it shows once.
-	Opening         bool
+	SpokenUpdate    bool
 	ToolCallCount   int
 	StopReason      string
 	Final           bool
@@ -235,7 +235,7 @@ func (s *AgentTurnService) RecordStepModel(ctx context.Context, scope models.Sco
 	turn.AssistantEntryID = strings.TrimSpace(req.AssistantEntryID)
 	eventType := EventTurnNarration
 	turn.OutputSummary = narration
-	if req.Opening {
+	if req.SpokenUpdate {
 		eventType, turn.OutputSummary = EventTurnCommentary, ""
 	}
 	turn.ToolCallCount = req.ToolCallCount

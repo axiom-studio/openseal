@@ -677,7 +677,7 @@ func (d *drive) appendStepEntries(ctx context.Context, build func(session *model
 
 // recordStep writes RecordStepModel for the step. Narration is the assistant
 // text of a step that has tool calls (D11); the first step's may be the
-// Run's opening update instead (openingUpdate).
+// Run's opening update instead (spokenUpdate).
 func (d *drive) recordStep(ctx context.Context, st *stepState, provider, model string, a *models.AssistantEntry, usage models.TurnUsage, selections []models.HostedSkillSelection) error {
 	record := activity.StepModelRecord{WorkerID: d.workerID, ModelProvider: provider, Model: model, Usage: usage, SkillSelections: selections}
 	if st.assistant != nil {
@@ -688,7 +688,7 @@ func (d *drive) recordStep(ctx context.Context, st *stepState, provider, model s
 		record.StopReason = string(a.StopReason)
 		if record.ToolCallCount > 0 {
 			record.OutputSummary = a.Text
-			record.Opening = openingUpdate(d.binding.SpeakFirst, d.run, a)
+			record.SpokenUpdate = spokenUpdate(d.binding.SpokenUpdates, d.run, a)
 		}
 		record.Final = record.ToolCallCount == 0 || st.finalEntry != ""
 	}

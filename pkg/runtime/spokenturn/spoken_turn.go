@@ -16,7 +16,7 @@ import (
 const ResponseMode = "spoken"
 
 // The spoken_rules system section: the sentence said before tools (the
-// SpeakFirst policy's prompt side, so its wording lives in one place), how a
+// SpokenUpdates policy's prompt side, so its wording lives in one place), how a
 // spoken reply is shaped (short plain sentences, nothing that only shows),
 // the silent reply to ambient speech, and the authority caveat that a spoken
 // observation never counts as approval. It is static, so the prompt prefix
@@ -53,14 +53,14 @@ type Config struct {
 	// Surface is the tool surface a spoken Run starts with: short, so the
 	// first model step reads a short prompt; the rest stays loadable.
 	Surface agentrun.ToolSurface
-	// SpeakFirst says the first step's lead sentence at once, before its
-	// tools run (agentrun.SpeakFirst).
-	SpeakFirst agentrun.SpeakFirst
+	// SpokenUpdates says the first step's lead sentence at once, before its
+	// tools run (agentrun.SpokenUpdates).
+	SpokenUpdates agentrun.SpokenUpdates
 }
 
 // DefaultConfig is the module's configuration for a HelloSeal call.
 func DefaultConfig() Config {
-	return Config{RoutingPriority: "speed", Surface: agentrun.ToolSurface{ReadsOnly: true}, SpeakFirst: agentrun.DefaultSpeakFirst()}
+	return Config{RoutingPriority: "speed", Surface: agentrun.ToolSurface{ReadsOnly: true}, SpokenUpdates: agentrun.DefaultSpokenUpdates()}
 }
 
 // Module is the spoken-turn module.
@@ -81,8 +81,8 @@ func (m Module) Attach(trigger *models.ChannelMessage, binding *agentrun.TurnRun
 	// format (the answer_format section).
 	binding.Authority.VisualAllowed = false
 	binding.Surface = m.config.Surface
-	speakFirst := m.config.SpeakFirst
-	binding.SpeakFirst = &speakFirst
+	spokenUpdates := m.config.SpokenUpdates
+	binding.SpokenUpdates = &spokenUpdates
 	if m.config.RoutingPriority != "" {
 		binding.Routing = &models.ModelStepRouting{Priority: m.config.RoutingPriority}
 	}

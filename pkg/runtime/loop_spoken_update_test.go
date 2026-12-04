@@ -14,7 +14,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/spokenturn"
 )
 
-// Speak first (agentrun.SpeakFirst): in a spoken Run, the sentence the
+// Speak first (agentrun.SpokenUpdates): in a spoken Run, the sentence the
 // first step writes before its tool calls is said to the person at once, as
 // turn.commentary, before any tool runs. It is not also the step's
 // narration, and the answer is its own message, so nothing is heard twice.
