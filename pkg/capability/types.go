@@ -175,11 +175,40 @@ type Action struct {
 	// keys. Only sideEffect write may set it; external and destructive actions
 	// (payments, sends, deletions) always stay strict.
 	Repeatable bool `json:"repeatable,omitempty"`
+	// Supersedes marks a read whose result is the whole current state of
+	// something, such as a page snapshot of one browser tab: a later
+	// successful result with the same key replaces it. The kernel then shows
+	// the model only the newest such result verbatim and a one-line stub for
+	// each older one. Only sideEffect none or read may set it.
+	Supersedes *ResultSupersession `json:"supersedes,omitempty"`
 	// HostOnly marks an action the host performs as a nested host call
 	// (NestedHostActionRequest with SkillVersion) and that is never offered
 	// to the model. It is governed, approved and grantable in a routine's
 	// brief like any other action.
 	HostOnly bool `json:"hostOnly,omitempty"`
+}
+
+// ResultSupersession says which results of one action replace each other.
+// KeyFields are top-level fields of the action's output: two succeeded
+// results whose output has the same values for all of them describe the same
+// thing, and the later one supersedes the earlier one. The key is read from
+// the output, not the input, because the host may resolve what a call
+// describes (a browser snapshot without a tab reads the tab in front, and
+// its output names that tab). A result whose output lacks any key field
+// neither supersedes nor is superseded.
+type ResultSupersession struct {
+	KeyFields []string `json:"keyFields"`
+}
+
+// MaxResultSupersessionKeyFields bounds ResultSupersession.KeyFields.
+const MaxResultSupersessionKeyFields = 4
+
+// Clone returns a deep copy; nil stays nil.
+func (s *ResultSupersession) Clone() *ResultSupersession {
+	if s == nil {
+		return nil
+	}
+	return &ResultSupersession{KeyFields: append([]string(nil), s.KeyFields...)}
 }
 
 // ActionReview is a manifest-declared review floor for one Action. Empty
@@ -738,6 +767,10 @@ type ModelAction struct {
 	// Repeatable is the action's manifest Repeatable flag (Action.Repeatable).
 	// The kernel reads it to classify a repeated call; it is not model-facing.
 	Repeatable bool `json:"repeatable,omitempty"`
+	// Supersedes is the action's manifest Supersedes declaration
+	// (Action.Supersedes). The kernel stamps it on the call's tool entry and
+	// stubs superseded results in the model's view; it is not model-facing.
+	Supersedes *ResultSupersession `json:"supersedes,omitempty"`
 	// BindingTool is set when this action projects one binding-declared tool.
 	// It is kernel routing data: the model fills InputSchema only.
 	BindingTool *ModelActionBindingTool `json:"bindingTool,omitempty"`
