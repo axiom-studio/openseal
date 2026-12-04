@@ -34,8 +34,8 @@ func TestConversationLoopBindingSetsSeams(t *testing.T) {
 			t.Fatalf("prompt sections = %#v", binding.Prompt.Sections)
 		}
 		// Only a spoken Run opens with its first step's lead sentence.
-		if binding.SpeakFirst != nil {
-			t.Fatalf("a typed chat has a speak-first policy: %#v", binding.SpeakFirst)
+		if binding.SpokenUpdates != nil {
+			t.Fatalf("a typed chat has a speak-first policy: %#v", binding.SpokenUpdates)
 		}
 		// A second claim binds the same session and byte-identical sections.
 		again := f.bind(run, bindingProducer{}, runStartStandIn{})
@@ -73,7 +73,7 @@ func TestConversationLoopBindingAttachesSpokenTurnModule(t *testing.T) {
 		if len(sections) != len(want)+1 || sections[len(sections)-1].ID != "spoken_rules" {
 			t.Fatalf("spoken chat sections = %#v", sections)
 		}
-		if binding.SpeakFirst == nil {
+		if binding.SpokenUpdates == nil {
 			t.Fatal("a spoken chat has no speak-first policy")
 		}
 	})
@@ -101,5 +101,5 @@ func TestTypedChatBindingUnchangedByTurnModules(t *testing.T) {
 
 // moduleView is what a turn module may change on a binding.
 func moduleView(binding *agentrun.TurnRunnerBinding) []interface{} {
-	return []interface{}{binding.Prompt, binding.Surface, binding.Routing, binding.SpeakFirst, binding.Authority, binding.Model, binding.ModelActions}
+	return []interface{}{binding.Prompt, binding.Surface, binding.Routing, binding.SpokenUpdates, binding.Authority, binding.Model, binding.ModelActions}
 }

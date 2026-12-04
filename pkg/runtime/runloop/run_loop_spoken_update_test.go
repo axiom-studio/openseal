@@ -8,8 +8,8 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 )
 
-func TestOpeningUpdateRule(t *testing.T) {
-	policy := agentrun.DefaultSpeakFirst()
+func TestSpokenUpdateRule(t *testing.T) {
+	policy := agentrun.DefaultSpokenUpdates()
 	first := &models.AgentRun{ID: "run-1"}
 	work := []models.ModelToolCall{{ID: "c1", Name: "search_capabilities"}, {ID: "c2", Name: "calendar_list_events"}}
 	step := func(text string, calls ...models.ModelToolCall) *models.AssistantEntry {
@@ -17,7 +17,7 @@ func TestOpeningUpdateRule(t *testing.T) {
 	}
 	cases := []struct {
 		name   string
-		policy *agentrun.SpeakFirst
+		policy *agentrun.SpokenUpdates
 		run    *models.AgentRun
 		a      *models.AssistantEntry
 		want   bool
@@ -34,8 +34,8 @@ func TestOpeningUpdateRule(t *testing.T) {
 		{"next to a control call", &policy, first, step("On it.", work[0], models.ModelToolCall{ID: "c3", Name: string(models.ControlToolAskUser)}), false},
 	}
 	for _, tc := range cases {
-		if got := openingUpdate(tc.policy, tc.run, tc.a); got != tc.want {
-			t.Errorf("%s: openingUpdate = %t, want %t", tc.name, got, tc.want)
+		if got := spokenUpdate(tc.policy, tc.run, tc.a); got != tc.want {
+			t.Errorf("%s: spokenUpdate = %t, want %t", tc.name, got, tc.want)
 		}
 	}
 }

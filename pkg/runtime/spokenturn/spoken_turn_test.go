@@ -34,8 +34,8 @@ func TestModuleAddsSpokenReplyRules(t *testing.T) {
 	if !binding.Surface.ReadsOnly {
 		t.Fatalf("surface = %#v, want reads only", binding.Surface)
 	}
-	if binding.SpeakFirst == nil || *binding.SpeakFirst != agentrun.DefaultSpeakFirst() {
-		t.Fatalf("speak first = %#v, want the default policy", binding.SpeakFirst)
+	if binding.SpokenUpdates == nil || *binding.SpokenUpdates != agentrun.DefaultSpokenUpdates() {
+		t.Fatalf("speak first = %#v, want the default policy", binding.SpokenUpdates)
 	}
 	if binding.Routing == nil || binding.Routing.Priority != "speed" {
 		t.Fatalf("routing = %#v, want the speed preset", binding.Routing)

@@ -9,7 +9,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/control"
 )
 
-// openingUpdate applies the binding's SpeakFirst policy to a recorded step:
+// spokenUpdate applies the binding's SpokenUpdates policy to a recorded step:
 // it reports whether the text the step wrote before its tool calls is the
 // Run's opening update, said to the person at once (turn.commentary), rather
 // than the step's narration.
@@ -20,7 +20,7 @@ import (
 // call speaks for itself (ask_user, conversation_start_task's
 // acknowledgement, turn_report_progress) or ends the step, so text next to
 // one stays narration and nothing is said twice.
-func openingUpdate(policy *agentrun.SpeakFirst, run *models.AgentRun, a *models.AssistantEntry) bool {
+func spokenUpdate(policy *agentrun.SpokenUpdates, run *models.AgentRun, a *models.AssistantEntry) bool {
 	if policy == nil || run == nil || run.LastAppliedTurn != 0 || a == nil || len(a.ToolCalls) == 0 {
 		return false
 	}
