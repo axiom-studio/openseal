@@ -46,7 +46,7 @@ func TestProfileImageActionIsBoundedSelfOnlyWrite(t *testing.T) {
 
 func TestAppDatabaseAndPictureStyleActions(t *testing.T) {
 	d := SkillDefinition()
-	if d.Version != "2.12.0" {
+	if d.Version != "2.13.0" {
 		t.Fatalf("version = %s", d.Version)
 	}
 	for _, gone := range []string{"save_app_data", "read_app_data"} {
@@ -168,5 +168,18 @@ func TestPromptSendsHeavyWorkToTheSecureVM(t *testing.T) {
 		if !strings.Contains(Prompt, want) {
 			t.Fatalf("prompt lacks %q", want)
 		}
+	}
+}
+
+func TestCallSessionActionsOnlyRead(t *testing.T) {
+	d := SkillDefinition()
+	for _, name := range []string{ListCallSessions, ReadCallTranscript} {
+		action, ok := d.Actions[name]
+		if !ok || string(action.Risk) != "read" || string(action.SideEffect) != "read" || action.InputSchema["additionalProperties"] != false {
+			t.Fatalf("%s = %+v", name, action)
+		}
+	}
+	if !strings.Contains(d.Prompt.Instructions, ListCallSessions) || !strings.Contains(d.Prompt.Instructions, ReadCallTranscript) {
+		t.Fatal("the prompt does not say when to read calls")
 	}
 }
