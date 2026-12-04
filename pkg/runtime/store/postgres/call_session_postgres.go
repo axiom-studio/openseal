@@ -22,10 +22,13 @@ func (s *Store) migrateCallSessions(ctx context.Context, tx *sql.Tx) error {
 	for _, statement := range []string{
 		`CREATE TABLE IF NOT EXISTS ` + sessions + ` (
 			scope_kind TEXT NOT NULL, scope_id TEXT NOT NULL, conversation_id TEXT NOT NULL, id TEXT NOT NULL,
-			status TEXT NOT NULL, revision BIGINT NOT NULL, started_at TIMESTAMPTZ NOT NULL, payload JSONB NOT NULL,
+			status TEXT NOT NULL, revision BIGINT NOT NULL, started_at TIMESTAMPTZ NOT NULL,
+			started_by_type TEXT NOT NULL, started_by_id TEXT NOT NULL, owner_type TEXT NOT NULL, owner_id TEXT NOT NULL, payload JSONB NOT NULL,
 			PRIMARY KEY (scope_kind, scope_id, id), CHECK (revision > 0)
 		)`,
 		`CREATE INDEX IF NOT EXISTS call_sessions_conversation_idx ON ` + sessions + ` (scope_kind, scope_id, conversation_id, started_at)`,
+		`CREATE INDEX IF NOT EXISTS call_sessions_person_idx ON ` + sessions + ` (scope_kind, scope_id, started_by_type, started_by_id, started_at)`,
+		`CREATE INDEX IF NOT EXISTS call_sessions_owner_idx ON ` + sessions + ` (scope_kind, scope_id, owner_type, owner_id, started_at)`,
 		`CREATE TABLE IF NOT EXISTS ` + turns + ` (
 			scope_kind TEXT NOT NULL, scope_id TEXT NOT NULL, conversation_id TEXT NOT NULL, message_id TEXT NOT NULL,
 			call_session_id TEXT NOT NULL, state TEXT NOT NULL, revision BIGINT NOT NULL, updated_at TIMESTAMPTZ NOT NULL, payload JSONB NOT NULL,
@@ -52,8 +55,8 @@ func (s *Store) GetCallSession(ctx context.Context, scope models.Scope, id strin
 	return sqlstore.GetCallSession(ctx, s.db, s.table("call_sessions"), scope, id)
 }
 
-func (s *Store) ListCallSessions(ctx context.Context, scope models.Scope, conversationID string, limit int) ([]*models.CallSession, error) {
-	return sqlstore.ListCallSessions(ctx, s.db, s.table("call_sessions"), scope, conversationID, limit)
+func (s *Store) ListCallSessions(ctx context.Context, filter models.CallSessionFilter) ([]*models.CallSession, error) {
+	return sqlstore.ListCallSessions(ctx, s.db, s.table("call_sessions"), filter)
 }
 
 func (s *Store) SaveCallSession(ctx context.Context, session *models.CallSession, expected int64) error {

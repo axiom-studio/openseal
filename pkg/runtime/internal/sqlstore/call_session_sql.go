@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/axiom-studio/openseal/pkg/models"
 )
@@ -32,12 +33,37 @@ func GetCallSession(ctx context.Context, db *sql.DB, table string, scope models.
 	return &session, nil
 }
 
-func ListCallSessions(ctx context.Context, db *sql.DB, table string, scope models.Scope, conversationID string, limit int) ([]*models.CallSession, error) {
-	if scope.Validate() != nil || limit <= 0 {
-		return nil, models.ErrInvalidCallSession
+func ListCallSessions(ctx context.Context, db *sql.DB, table string, filter models.CallSessionFilter) ([]*models.CallSession, error) {
+	if err := filter.Validate(); err != nil {
+		return nil, err
 	}
-	rows, err := db.QueryContext(ctx, `SELECT payload FROM `+table+` WHERE scope_kind=$1 AND scope_id=$2 AND conversation_id=$3 ORDER BY started_at DESC, id DESC LIMIT $4`,
-		scope.Kind, scope.ID, conversationID, limit)
+	query := `SELECT payload FROM ` + table + ` WHERE scope_kind=$1 AND scope_id=$2`
+	args := []interface{}{filter.Scope.Kind, filter.Scope.ID}
+	// where adds a condition whose %d verbs number its values' placeholders.
+	where := func(clause string, values ...interface{}) {
+		positions := make([]interface{}, len(values))
+		for i, value := range values {
+			args = append(args, value)
+			positions[i] = len(args)
+		}
+		query += " AND " + fmt.Sprintf(clause, positions...)
+	}
+	if filter.ConversationID != "" {
+		where("conversation_id=$%d", filter.ConversationID)
+	}
+	if filter.StartedBy != nil {
+		where("started_by_type=$%d AND started_by_id=$%d", string(filter.StartedBy.Type), filter.StartedBy.ID)
+	}
+	if filter.Owner != nil {
+		where("owner_type=$%d AND owner_id=$%d", string(filter.Owner.Type), filter.Owner.ID)
+	}
+	if filter.Before != nil {
+		at := filter.Before.StartedAt.UTC()
+		where("(started_at < $%d OR (started_at = $%d AND id < $%d))", at, at, filter.Before.ID)
+	}
+	args = append(args, filter.Limit)
+	query += fmt.Sprintf(" ORDER BY started_at DESC, id DESC LIMIT $%d", len(args))
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -72,8 +98,10 @@ func SaveCallSession(ctx context.Context, db *sql.DB, table string, session *mod
 	}
 	var result sql.Result
 	if expected == 0 {
-		result, err = db.ExecContext(ctx, `INSERT INTO `+table+`(scope_kind,scope_id,conversation_id,id,status,revision,started_at,payload) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
-			session.Scope.Kind, session.Scope.ID, session.ConversationID, session.ID, string(session.Status), session.Revision, session.StartedAt, string(payload))
+		result, err = db.ExecContext(ctx, `INSERT INTO `+table+`(scope_kind,scope_id,conversation_id,id,status,revision,started_at,started_by_type,started_by_id,owner_type,owner_id,payload)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING`,
+			session.Scope.Kind, session.Scope.ID, session.ConversationID, session.ID, string(session.Status), session.Revision, session.StartedAt.UTC(),
+			string(session.StartedBy.Type), session.StartedBy.ID, string(session.Owner.Type), session.Owner.ID, string(payload))
 	} else {
 		result, err = db.ExecContext(ctx, `UPDATE `+table+` SET status=$1,revision=$2,payload=$3 WHERE scope_kind=$4 AND scope_id=$5 AND conversation_id=$6 AND id=$7 AND revision=$8`,
 			string(session.Status), session.Revision, string(payload), session.Scope.Kind, session.Scope.ID, session.ConversationID, session.ID, expected)

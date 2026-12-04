@@ -61,6 +61,9 @@ type CallSession struct {
 	Scope          Scope           `json:"scope"`
 	ConversationID string          `json:"conversationId"`
 	Kind           CallSessionKind `json:"kind"`
+	// Owner is the conversation's owner (the Agent or Team called), so a
+	// person's sessions with one Agent can be listed across chats.
+	Owner ObjectiveOwner `json:"owner"`
 	// StartedBy is the person who placed the call or added the Agent to the
 	// meeting; that act is the consent to listen.
 	StartedBy ConversationParticipant `json:"startedBy"`
@@ -124,6 +127,9 @@ func (s *CallSession) Validate() error {
 	}
 	if s.Kind != CallSessionCall && s.Kind != CallSessionMeeting {
 		return fmt.Errorf("%w: kind must be call or meeting", ErrInvalidCallSession)
+	}
+	if err := s.Owner.Validate(); err != nil {
+		return fmt.Errorf("%w: a session belongs to its conversation's owner", ErrInvalidCallSession)
 	}
 	if err := s.StartedBy.Validate(); err != nil || s.StartedBy.Type != ConversationParticipantUser {
 		return fmt.Errorf("%w: a session is started by a person", ErrInvalidCallSession)
@@ -246,6 +252,44 @@ func (t *CallTurn) Validate() error {
 	return nil
 }
 
+// CallSessionFilter selects call sessions in one scope: those of a
+// conversation, those a person started, those of an owner, or any
+// combination; at least one is required. Before continues a listing after
+// the last session of the previous page.
+type CallSessionFilter struct {
+	Scope          Scope
+	ConversationID string
+	StartedBy      *ConversationParticipant
+	Owner          *ObjectiveOwner
+	Before         *CallSessionCursor
+	Limit          int
+}
+
+// MaximumCallSessionPage bounds one listing.
+const MaximumCallSessionPage = 100
+
+// CallSessionCursor is a position in a newest-first listing.
+type CallSessionCursor struct {
+	StartedAt time.Time
+	ID        string
+}
+
+func (f CallSessionFilter) Validate() error {
+	if err := f.Scope.Validate(); err != nil {
+		return err
+	}
+	if f.ConversationID == "" && f.StartedBy == nil && f.Owner == nil {
+		return fmt.Errorf("%w: list a conversation's, a person's or an owner's sessions", ErrInvalidCallSession)
+	}
+	if f.Limit <= 0 || f.Limit > MaximumCallSessionPage {
+		return fmt.Errorf("%w: page size must be between 1 and %d", ErrInvalidCallSession, MaximumCallSessionPage)
+	}
+	if f.Before != nil && (f.Before.StartedAt.IsZero() || !IsValidOpaqueIdentifier(f.Before.ID, 128)) {
+		return fmt.Errorf("%w: invalid listing position", ErrInvalidCallSession)
+	}
+	return nil
+}
+
 // CallSessionStore keeps call sessions and the state of their provisional
 // turns. Save* create a record at expected revision 0 and otherwise replace
 // the record whose revision is expected (Revision must be expected+1);
@@ -254,8 +298,8 @@ type CallSessionStore interface {
 	// GetCallSession returns ErrCallSessionNotFound when scope has no
 	// session with the ID.
 	GetCallSession(ctx context.Context, scope Scope, id string) (*CallSession, error)
-	// ListCallSessions lists a conversation's sessions, newest first.
-	ListCallSessions(ctx context.Context, scope Scope, conversationID string, limit int) ([]*CallSession, error)
+	// ListCallSessions lists the sessions filter selects, newest first.
+	ListCallSessions(ctx context.Context, filter CallSessionFilter) ([]*CallSession, error)
 	SaveCallSession(ctx context.Context, session *CallSession, expected int64) error
 	// GetCallTurn returns ErrCallTurnNotFound for a message that was not
 	// posted provisional.

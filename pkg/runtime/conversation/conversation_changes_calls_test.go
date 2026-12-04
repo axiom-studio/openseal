@@ -27,7 +27,7 @@ func TestChangesCarryCallSessionsAndTheirOpenTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	session := &models.CallSession{ID: "call-1", Scope: scope, ConversationID: chat.ID, Kind: models.CallSessionCall,
+	session := &models.CallSession{ID: "call-1", Scope: scope, ConversationID: chat.ID, Kind: models.CallSessionCall, Owner: chat.Owner,
 		StartedBy: models.ConversationParticipant{Type: models.ConversationParticipantUser, ID: "7"}, Status: models.CallSessionActive,
 		StartMessageID: "line", Revision: 1, StartedAt: now}
 	if err := store.SaveCallSession(ctx, session, 0); err != nil {
