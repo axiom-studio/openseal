@@ -31,6 +31,11 @@ const (
 // defaults are DefaultConfig; per-mode values (a call, a meeting) will come
 // from the voice session settings.
 type Config struct {
+	// RoutingPriority is the Automatic priority preset ("speed") the Run's
+	// model steps ask for, so an Automatic Agent answers on a fast model;
+	// "" keeps the Agent's own priority. An Agent on a fixed model is
+	// unaffected.
+	RoutingPriority string
 	// Surface is the tool surface a spoken Run starts with: short, so the
 	// first model step reads a short prompt; the rest stays loadable.
 	Surface agentrun.ToolSurface
@@ -38,7 +43,7 @@ type Config struct {
 
 // DefaultConfig is the module's configuration for a HelloSeal call.
 func DefaultConfig() Config {
-	return Config{Surface: agentrun.ToolSurface{ReadsOnly: true}}
+	return Config{RoutingPriority: "speed", Surface: agentrun.ToolSurface{ReadsOnly: true}}
 }
 
 // Module is the spoken-turn module.
@@ -56,4 +61,7 @@ func (m Module) Attach(trigger *models.ChannelMessage, binding *agentrun.TurnRun
 		ID: replySectionID, Title: replySectionTitle, Text: replySectionText,
 	})
 	binding.Surface = m.config.Surface
+	if m.config.RoutingPriority != "" {
+		binding.Routing = &models.ModelStepRouting{Priority: m.config.RoutingPriority}
+	}
 }
