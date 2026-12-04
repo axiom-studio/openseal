@@ -12,6 +12,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/action"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
+	"github.com/axiom-studio/openseal/pkg/runtime/callsession"
 	runtimeconversation "github.com/axiom-studio/openseal/pkg/runtime/conversation"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 )
@@ -163,6 +164,7 @@ func (r *TurnRunner) bindConversationLoop(ctx context.Context, run *models.Agent
 		sessions: stores.Sessions, actions: stores.Actions, commands: binding.Commands,
 	}
 	binding.Session = session
+	binding.Hold = callsession.HoldFor(r.conversationStore, trigger)
 	binding.Authority = authority.apply(binding.Authority)
 	binding.Preparers = append(binding.Preparers, loop)
 	binding.ToolCheck = loop.checkToolCall

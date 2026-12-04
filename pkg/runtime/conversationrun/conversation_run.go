@@ -159,11 +159,16 @@ func (s *Scheduler) scheduleLoadedMessage(
 	conversation *models.Conversation,
 	message *models.ChannelMessage,
 ) (*agentrun.CommandResult, bool, error) {
-	if resumed, handled, err := s.resumeConversationAnswer(ctx, conversation, message); err != nil || handled {
-		return resumed, resumed != nil && resumed.Event == nil, err
-	}
-	if delivered, err := s.deliverToActiveConversationRun(ctx, conversation, message); err != nil || delivered != nil {
-		return delivered, delivered != nil && delivered.Event == nil, err
+	// A provisional call turn always starts its own Run, which can be
+	// canceled when the turn is withdrawn; guidance given to a running Run
+	// or an answer that resumes one could not be taken back.
+	if !message.Provisional {
+		if resumed, handled, err := s.resumeConversationAnswer(ctx, conversation, message); err != nil || handled {
+			return resumed, resumed != nil && resumed.Event == nil, err
+		}
+		if delivered, err := s.deliverToActiveConversationRun(ctx, conversation, message); err != nil || delivered != nil {
+			return delivered, delivered != nil && delivered.Event == nil, err
+		}
 	}
 	request, err := s.conversationAgentRunRequest(ctx, conversation, message)
 	if err != nil {
