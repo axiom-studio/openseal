@@ -4900,6 +4900,13 @@ func (e *Engine) ProposeAgentDefinitionAmendment(ctx context.Context, request ke
 	return e.agents.ProposeAmendment(ctx, request)
 }
 
+// AddAgentApps adds apps to an Agent's definition as an activated
+// amendment: an app's first save, or a shared copy's apps. Apps it already
+// lists are left as they are. See kernelagent.Registry.AddApps.
+func (e *Engine) AddAgentApps(ctx context.Context, request kernelagent.AddAppsRequest) (*kernelagent.AgentDeployment, error) {
+	return e.agents.AddApps(ctx, request)
+}
+
 // ChangedAgentDefinitionFields exposes the Agent registry's canonical
 // top-level comparison for governed host amendment surfaces.
 func ChangedAgentDefinitionFields(base, candidate *AgentDefinition) []string {

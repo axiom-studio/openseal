@@ -57,6 +57,7 @@ type ManifestSpec struct {
 	Runbook             *runbook.Definition    `json:"runbook,omitempty" yaml:"runbook,omitempty"`
 	Channels            []ChannelRoute         `json:"channels,omitempty" yaml:"channels,omitempty"`
 	Commands            []Command              `json:"commands,omitempty" yaml:"commands,omitempty"`
+	Apps                []AgentApp             `json:"apps,omitempty" yaml:"apps,omitempty"`
 	Amendments          AmendmentPolicy        `json:"amendments,omitempty" yaml:"amendments,omitempty"`
 }
 
@@ -119,7 +120,7 @@ func ExportManifest(request ManifestExportRequest) (*Manifest, error) {
 			Memory: definition.Memory, Escalation: definition.Escalation,
 			ObjectiveTemplates: definition.ObjectiveTemplates, Evaluations: definition.Evaluations,
 			Runbook: definition.Runbook, Channels: definition.Channels, Commands: definition.Commands,
-			Amendments: definition.Amendments,
+			Apps: definition.Apps, Amendments: definition.Amendments,
 		},
 	}
 	if _, err := CompileManifest(manifest, metadata.ID, DefinitionProvenance{}); err != nil {
@@ -261,7 +262,7 @@ func CompileManifest(manifest *Manifest, definitionID string, provenance Definit
 		ObjectiveTemplates: manifest.Spec.ObjectiveTemplates,
 		Evaluations:        manifest.Spec.Evaluations,
 		Runbook:            manifest.Spec.Runbook, Channels: manifest.Spec.Channels,
-		Commands:   manifest.Spec.Commands,
+		Commands: manifest.Spec.Commands, Apps: manifest.Spec.Apps,
 		Amendments: manifest.Spec.Amendments, Provenance: provenance,
 	}
 	canonicalizeDefinition(definition)
