@@ -75,9 +75,12 @@ type CallSession struct {
 	EndMessageID   string            `json:"endMessageId,omitempty"`
 	EndReason      string            `json:"endReason,omitempty"`
 	Summary        *CallSummary      `json:"summary,omitempty"`
-	Revision       int64             `json:"revision"`
-	StartedAt      time.Time         `json:"startedAt"`
-	EndedAt        *time.Time        `json:"endedAt,omitempty"`
+	// Cuts are the Agent replies a listener cut off by talking over them,
+	// with how much of each was heard.
+	Cuts      []CallReplyCut `json:"cuts,omitempty"`
+	Revision  int64          `json:"revision"`
+	StartedAt time.Time      `json:"startedAt"`
+	EndedAt   *time.Time     `json:"endedAt,omitempty"`
 }
 
 // CallSummary is what an ended session said, counted by the kernel from
@@ -93,6 +96,18 @@ type CallSummary struct {
 	// none. The kernel never generates it.
 	Outcome string `json:"outcome,omitempty"`
 }
+
+// CallReplyCut is where a listener stopped an Agent's spoken reply: the
+// first HeardCharacters characters (Unicode code points) of the reply's
+// content were played, the rest never was.
+type CallReplyCut struct {
+	MessageID       string    `json:"messageId"`
+	HeardCharacters int       `json:"heardCharacters"`
+	CutAt           time.Time `json:"cutAt"`
+}
+
+// MaximumCallReplyCuts bounds the cuts one session keeps.
+const MaximumCallReplyCuts = 1000
 
 // MaximumCallOutcomeBytes bounds a summary's outcome line.
 const MaximumCallOutcomeBytes = 500
@@ -144,6 +159,16 @@ func (s *CallSession) Validate() error {
 	if s.Summary != nil && (len(s.Summary.Outcome) > MaximumCallOutcomeBytes || strings.ContainsAny(s.Summary.Outcome, "\r\n")) {
 		return fmt.Errorf("%w: the outcome is one short line", ErrInvalidCallSession)
 	}
+	if len(s.Cuts) > MaximumCallReplyCuts {
+		return fmt.Errorf("%w: too many reply cuts", ErrInvalidCallSession)
+	}
+	cut := make(map[string]bool, len(s.Cuts))
+	for _, c := range s.Cuts {
+		if !IsValidOpaqueIdentifier(c.MessageID, 128) || cut[c.MessageID] || c.HeardCharacters < 0 || c.CutAt.IsZero() {
+			return fmt.Errorf("%w: a reply cut names one reply once, with what was heard and when", ErrInvalidCallSession)
+		}
+		cut[c.MessageID] = true
+	}
 	if len(s.EndReason) > MaximumCallEndReasonBytes || strings.ContainsAny(s.EndReason, "\r\n") {
 		return fmt.Errorf("%w: end reason is one short line", ErrInvalidCallSession)
 	}
@@ -163,6 +188,7 @@ func CloneCallSession(in *CallSession) *CallSession {
 		endedAt := *in.EndedAt
 		out.EndedAt = &endedAt
 	}
+	out.Cuts = append([]CallReplyCut(nil), in.Cuts...)
 	return &out
 }
 

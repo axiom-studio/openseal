@@ -361,3 +361,41 @@ func TestConcurrentStartsOpenOneSession(t *testing.T) {
 		t.Fatalf("sessions = %v, %v", sessions, err)
 	}
 }
+
+func TestCutMarksHowMuchOfAReplyWasHeard(t *testing.T) {
+	f := newCallFixture(t)
+	f.start("call-1", models.CallSessionCall)
+	f.reply("call-1", "Two meetings today, then dinner.", "reply-1")
+	listed, err := f.chats.ListChannelMessages(f.ctx, models.ChannelMessageFilter{Scope: f.scope, ConversationID: f.conversation.ID, Limit: 10, Descending: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := listed[0]
+	cut := CutRequest{Scope: f.scope, ConversationID: f.conversation.ID, CallSessionID: "call-1", MessageID: reply.ID, HeardCharacters: 12}
+	session, err := f.calls.Cut(f.ctx, cut)
+	if err != nil || len(session.Cuts) != 1 || session.Cuts[0].MessageID != reply.ID || session.Cuts[0].HeardCharacters != 12 {
+		t.Fatalf("cut = %+v, %v", session, err)
+	}
+	replayed, err := f.calls.Cut(f.ctx, cut)
+	if err != nil || replayed.Revision != session.Revision {
+		t.Fatalf("same cut again = %+v, %v", replayed, err)
+	}
+	cut.HeardCharacters = 15
+	if moved, err := f.calls.Cut(f.ctx, cut); err != nil || len(moved.Cuts) != 1 || moved.Cuts[0].HeardCharacters != 15 {
+		t.Fatalf("moved cut = %+v, %v", moved, err)
+	}
+	f.end("call-1")
+	cut.HeardCharacters = 16
+	if _, err := f.calls.Cut(f.ctx, cut); err != nil {
+		t.Fatalf("cut after the end: %v", err)
+	}
+	for name, bad := range map[string]CutRequest{
+		"beyond the reply": {Scope: f.scope, ConversationID: f.conversation.ID, CallSessionID: "call-1", MessageID: reply.ID, HeardCharacters: 1000},
+		"another session":  {Scope: f.scope, ConversationID: f.conversation.ID, CallSessionID: "call-2", MessageID: reply.ID},
+		"a person's turn":  {Scope: f.scope, ConversationID: f.conversation.ID, CallSessionID: "call-1", MessageID: listed[len(listed)-1].ID},
+	} {
+		if _, err := f.calls.Cut(f.ctx, bad); !errors.Is(err, models.ErrInvalidCallSession) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

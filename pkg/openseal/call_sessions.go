@@ -23,6 +23,8 @@ type (
 	ConfirmCallTurnRequest  = callsession.ConfirmRequest
 	ConfirmCallTurnResult   = callsession.ConfirmResult
 	WithdrawCallTurnRequest = callsession.WithdrawRequest
+	CallReplyCut            = models.CallReplyCut
+	CutCallReplyRequest     = callsession.CutRequest
 )
 
 const (
@@ -113,4 +115,14 @@ func (e *Engine) WithdrawCallTurn(ctx context.Context, request WithdrawCallTurnR
 		return nil, err
 	}
 	return service.Withdraw(ctx, request)
+}
+
+// CutCallReply records how much of an Agent's spoken reply was heard before
+// a listener talked over it.
+func (e *Engine) CutCallReply(ctx context.Context, request CutCallReplyRequest) (*CallSession, error) {
+	service, err := e.callSessions()
+	if err != nil {
+		return nil, err
+	}
+	return service.Cut(ctx, request)
 }
