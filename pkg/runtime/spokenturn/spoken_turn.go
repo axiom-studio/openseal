@@ -50,9 +50,11 @@ type Config struct {
 	// "" keeps the Agent's own priority. An Agent on a fixed model is
 	// unaffected.
 	RoutingPriority string
-	// Surface is the tool surface a spoken Run starts with: short, so the
-	// first model step reads a short prompt; the rest stays loadable.
-	Surface agentrun.ToolSurface
+	// ControlToolsOnly leaves the spoken Run (the voice) its control tools
+	// only (agentrun.ControlAuthority.ControlToolsOnly): it answers from
+	// the conversation and hands anything needing a tool or data to a
+	// subagent, which works on the Agent's own tools and priority.
+	ControlToolsOnly bool
 	// SpokenUpdates says each step's lead sentence at once, before its
 	// tools run (agentrun.SpokenUpdates).
 	SpokenUpdates agentrun.SpokenUpdates
@@ -60,7 +62,7 @@ type Config struct {
 
 // DefaultConfig is the module's configuration for a HelloSeal call.
 func DefaultConfig() Config {
-	return Config{RoutingPriority: "speed", Surface: agentrun.ToolSurface{ReadsOnly: true}, SpokenUpdates: agentrun.DefaultSpokenUpdates()}
+	return Config{RoutingPriority: "speed", ControlToolsOnly: true, SpokenUpdates: agentrun.DefaultSpokenUpdates()}
 }
 
 // Module is the spoken-turn module.
@@ -80,7 +82,7 @@ func (m Module) Attach(trigger *models.ChannelMessage, binding *agentrun.TurnRun
 	// Nothing of a spoken reply is seen, so its steps carry no visual
 	// format (the answer_format section).
 	binding.Authority.VisualAllowed = false
-	binding.Surface = m.config.Surface
+	binding.Authority.ControlToolsOnly = m.config.ControlToolsOnly
 	spokenUpdates := m.config.SpokenUpdates
 	binding.SpokenUpdates = &spokenUpdates
 	if m.config.RoutingPriority != "" {

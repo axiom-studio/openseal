@@ -590,7 +590,7 @@ func (r *stepToolRun) offerRefusal(ctx context.Context, i int) (*models.ToolResu
 		if kernel {
 			return nil, nil
 		}
-		if tool.Route == loopRouteGoverned && r.x.cfg.Governed == nil {
+		if !r.binding.Authority.OffersCapabilities() || tool.Route == loopRouteGoverned && r.x.cfg.Governed == nil {
 			return notAvailable(), nil
 		}
 		ok, err := r.visible(ctx, tool)
