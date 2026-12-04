@@ -30,6 +30,7 @@ type agentBehaviorActionArguments struct {
 	SystemPrompt               *string                            `json:"systemPrompt,omitempty"`
 	Personality                *string                            `json:"personality,omitempty"`
 	OperatingPrinciples        *[]string                          `json:"operatingPrinciples,omitempty"`
+	Commands                   *[]kernelagent.Command             `json:"commands,omitempty"`
 	ApprovalTimeout            *kernelagent.ApprovalTimeoutPolicy `json:"approvalTimeout,omitempty"`
 	RemoveApprovalTimeout      bool                               `json:"removeApprovalTimeout,omitempty"`
 	Rationale                  string                             `json:"rationale"`
@@ -439,6 +440,9 @@ func applyAgentBehaviorArguments(candidate *kernelagent.AgentDefinition, args ag
 	if args.OperatingPrinciples != nil {
 		candidate.OperatingPrinciples = models.TrimmedUniqueStrings(*args.OperatingPrinciples)
 	}
+	if args.Commands != nil {
+		candidate.Commands = trimmedAgentCommands(*args.Commands)
+	}
 	if args.ApprovalTimeout != nil {
 		value := *args.ApprovalTimeout
 		candidate.Authority.ApprovalTimeout = &value
@@ -465,6 +469,9 @@ func agentBehaviorChanges(base, candidate *kernelagent.AgentDefinition) map[stri
 	if !equalStrings(base.OperatingPrinciples, candidate.OperatingPrinciples) {
 		changes["operatingPrinciples"] = append([]string(nil), candidate.OperatingPrinciples...)
 	}
+	if !equalJSON(base.Commands, candidate.Commands) {
+		changes["commands"] = agentCommandChanges(base.Commands, candidate.Commands)
+	}
 	if !equalApprovalTimeoutPolicy(base.Authority.ApprovalTimeout, candidate.Authority.ApprovalTimeout) {
 		changes["authority.approvalTimeout"] = candidate.Authority.ApprovalTimeout
 	}
@@ -485,11 +492,69 @@ func agentBehaviorCurrentValues(definition *kernelagent.AgentDefinition, changes
 			current[field] = definition.Personality
 		case "operatingPrinciples":
 			current[field] = append([]string(nil), definition.OperatingPrinciples...)
+		case "commands":
+			current[field] = append([]kernelagent.Command{}, definition.Commands...)
 		case "authority.approvalTimeout":
 			current[field] = definition.Authority.ApprovalTimeout
 		}
 	}
 	return current
+}
+
+func trimmedAgentCommands(commands []kernelagent.Command) []kernelagent.Command {
+	if len(commands) == 0 {
+		return nil
+	}
+	result := make([]kernelagent.Command, len(commands))
+	for index, command := range commands {
+		result[index] = kernelagent.Command{
+			Name: strings.TrimSpace(command.Name), Description: strings.TrimSpace(command.Description),
+			Prompt: strings.TrimSpace(command.Prompt),
+		}
+		for _, blank := range command.Blanks {
+			result[index].Blanks = append(result[index].Blanks, strings.TrimSpace(blank))
+		}
+	}
+	return result
+}
+
+// agentCommandUpdate is one changed command of an amend_behavior proposal.
+type agentCommandUpdate struct {
+	Before kernelagent.Command `json:"before"`
+	After  kernelagent.Command `json:"after"`
+}
+
+// agentCommandDiff is the proposal's changes.commands: what the approval card
+// shows instead of the full list. Commands are matched by name.
+type agentCommandDiff struct {
+	Added   []kernelagent.Command `json:"added"`
+	Updated []agentCommandUpdate  `json:"updated"`
+	Removed []kernelagent.Command `json:"removed"`
+}
+
+func agentCommandChanges(base, candidate []kernelagent.Command) agentCommandDiff {
+	diff := agentCommandDiff{Added: []kernelagent.Command{}, Updated: []agentCommandUpdate{}, Removed: []kernelagent.Command{}}
+	before := make(map[string]kernelagent.Command, len(base))
+	for _, command := range base {
+		before[command.Name] = command
+	}
+	kept := make(map[string]bool, len(candidate))
+	for _, command := range candidate {
+		kept[command.Name] = true
+		previous, existed := before[command.Name]
+		switch {
+		case !existed:
+			diff.Added = append(diff.Added, command)
+		case !equalJSON(previous, command):
+			diff.Updated = append(diff.Updated, agentCommandUpdate{Before: previous, After: command})
+		}
+	}
+	for _, command := range base {
+		if !kept[command.Name] {
+			diff.Removed = append(diff.Removed, command)
+		}
+	}
+	return diff
 }
 
 func equalApprovalTimeoutPolicy(left, right *kernelagent.ApprovalTimeoutPolicy) bool {
