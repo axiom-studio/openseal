@@ -199,6 +199,12 @@ func (s *Service) End(ctx context.Context, req EndRequest) (*SessionResult, erro
 	return &SessionResult{Session: ended, Message: posted}, nil
 }
 
+// Find returns a session by its id alone, for a reader that checks who may
+// see it (a person's sessions across chats).
+func (s *Service) Find(ctx context.Context, scope models.Scope, callSessionID string) (*models.CallSession, error) {
+	return s.store.GetCallSession(ctx, scope, callSessionID)
+}
+
 // Get returns a conversation's session.
 func (s *Service) Get(ctx context.Context, scope models.Scope, conversationID, callSessionID string) (*models.CallSession, error) {
 	return s.session(ctx, scope, conversationID, callSessionID)
