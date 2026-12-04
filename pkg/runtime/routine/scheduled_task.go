@@ -9,6 +9,7 @@ import (
 	"time"
 
 	kernelagent "github.com/axiom-studio/openseal/pkg/agent"
+	"github.com/axiom-studio/openseal/pkg/appproject"
 	"github.com/axiom-studio/openseal/pkg/capability"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runbook"
@@ -664,7 +665,9 @@ func validateScheduledTaskApp(ctx context.Context, store RunbookActionStore, run
 		return errors.New("apps are unavailable for routines on this host")
 	}
 	app, err := artifacts.GetArtifact(ctx, run.Scope, task.AppID, 0)
-	if err != nil || app == nil || app.Type != "app" || app.Provenance.Owner == nil || *app.Provenance.Owner != run.Owner ||
+	// removal: apps-sites contract. Accepts type "app" and "site" until chat
+	// projects are migrated to "site".
+	if err != nil || app == nil || !appproject.IsProjectType(app.Type) || app.Provenance.Owner == nil || *app.Provenance.Owner != run.Owner ||
 		app.Metadata["conversationId"] != task.ConversationID {
 		return errors.New("scheduled task app must be an app from this chat")
 	}

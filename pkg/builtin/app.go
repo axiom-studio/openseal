@@ -3,16 +3,23 @@ package builtin
 import (
 	"strconv"
 
+	"github.com/axiom-studio/openseal/pkg/appproject"
 	"github.com/axiom-studio/openseal/pkg/skill"
 )
 
 // Artifact types an app emits: the private, editable project and the public
-// snapshot made by publish_app.
+// snapshot made by publish_app. A site is the same project owned by a chat;
+// save_app and publish_app still write the app types until the switch.
 const (
-	AppArtifactType          = "app"
-	PublishedAppArtifactType = "published_app"
+	AppArtifactType          = appproject.AppArtifactType
+	PublishedAppArtifactType = appproject.PublishedAppArtifactType
+	SiteArtifactType         = appproject.SiteArtifactType
+	PublicSiteArtifactType   = appproject.PublicSiteArtifactType
 	// AppIDPattern matches host-assigned app identifiers.
 	AppIDPattern = `^app-[a-f0-9]{64}$`
+	// SiteIDPattern matches host-assigned site identifiers. Action schemas
+	// still take AppIDPattern; changing them needs a new skill version.
+	SiteIDPattern = `^site-[a-f0-9]{64}$`
 	// MaximumDatabaseRows is the most rows one database query returns; the result
 	// says when more matched.
 	MaximumDatabaseRows = 200

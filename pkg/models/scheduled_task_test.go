@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -27,5 +28,21 @@ func TestScheduledTaskCloneCopiesEventTrigger(t *testing.T) {
 	invalid.Event.MaxPerHour = 0
 	if err := invalid.Validate(); err == nil {
 		t.Fatal("scheduled task accepted an invalid event trigger")
+	}
+}
+
+func TestScheduledTaskAcceptsAppAndSiteIDs(t *testing.T) {
+	task := func(id string) *ScheduledAgentTask {
+		return &ScheduledAgentTask{Goal: "Refresh the prices.", ConversationID: "conversation-1", SourceMessageID: "message-1", AppID: id}
+	}
+	for _, id := range []string{"", "app-" + strings.Repeat("a", 64), "site-" + strings.Repeat("b", 64)} {
+		if err := task(id).Validate(); err != nil {
+			t.Fatalf("%q refused: %v", id, err)
+		}
+	}
+	for _, id := range []string{"app-1", "site-" + strings.Repeat("B", 64), "public-site-" + strings.Repeat("a", 64), "page-" + strings.Repeat("a", 64)} {
+		if err := task(id).Validate(); err == nil {
+			t.Fatalf("%q accepted", id)
+		}
 	}
 }

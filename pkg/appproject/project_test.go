@@ -169,3 +169,19 @@ func TestChatFileReferencesRoundTripAndAreChecked(t *testing.T) {
 		t.Fatalf("an edit must leave references for the host to derive again: %+v %v", next.ChatFiles, err)
 	}
 }
+
+func TestAppAndSiteFormsAreBothProjects(t *testing.T) {
+	if !IsProjectType("app") || !IsProjectType("site") || IsProjectType("page") || IsProjectType("public_site") {
+		t.Fatal("project types")
+	}
+	if !IsPublicationType("published_app") || !IsPublicationType("public_site") || IsPublicationType("site") {
+		t.Fatal("publication types")
+	}
+	if !IsProjectMediaType(MediaType) || !IsProjectMediaType("Application/Vnd.Openseal.Site+JSON; charset=utf-8") || IsProjectMediaType("application/json") {
+		t.Fatal("media types")
+	}
+	hex := strings.Repeat("0f", 32)
+	if !IsProjectID("app-"+hex) || !IsProjectID("site-"+hex) || IsProjectID("public-site-"+hex) || IsProjectID("site-"+hex[2:]) || IsProjectID("page-"+hex) {
+		t.Fatal("project ids")
+	}
+}

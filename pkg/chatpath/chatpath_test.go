@@ -30,7 +30,7 @@ func TestKindsOfFiles(t *testing.T) {
 	if MediaTypeOf("src/App.tsx") != "text/typescript" || !Textual(MediaTypeOf("src/App.tsx")) || Textual(MediaTypeOf("hero.png")) {
 		t.Fatal("media types")
 	}
-	if Folder("", "image/png", false) != Images || Folder("", "image/png", true) != Uploads || Folder("app", "", false) != Apps {
+	if Folder("", "image/png", false) != Images || Folder("", "image/png", true) != Uploads || Folder("app", "", false) != Apps || Folder("site", "", false) != Sites {
 		t.Fatal("folders")
 	}
 	if Extension("Report.PDF", "application/pdf") != ".pdf" || Extension("x.weird-long-ext", "") != "" {

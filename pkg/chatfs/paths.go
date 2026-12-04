@@ -17,6 +17,7 @@ var (
 
 const (
 	Apps       = chatpath.Apps
+	Sites      = chatpath.Sites
 	Uploads    = chatpath.Uploads
 	Slides     = chatpath.Slides
 	Pages      = chatpath.Pages

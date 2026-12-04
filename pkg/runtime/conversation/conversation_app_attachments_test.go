@@ -33,6 +33,11 @@ func (s *conversationAppContent) Open(_ context.Context, _ models.Scope, ref str
 
 func storeConversationApp(t *testing.T, store *sqlite.Store, content *conversationAppContent, scope models.Scope, version int64, files []appproject.File) {
 	t.Helper()
+	storeConversationProject(t, store, content, scope, version, files, appproject.AppArtifactType, appproject.MediaType)
+}
+
+func storeConversationProject(t *testing.T, store *sqlite.Store, content *conversationAppContent, scope models.Scope, version int64, files []appproject.File, artifactType, mediaType string) {
+	t.Helper()
 	project, err := appproject.New("Tracker", files)
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +48,7 @@ func storeConversationApp(t *testing.T, store *sqlite.Store, content *conversati
 	}
 	artifact := conversationTestArtifact()
 	artifact.ID, artifact.Version, artifact.Scope, artifact.Name = "app-1", version, scope, "Tracker"
-	artifact.Type, artifact.MediaType = conversationAppArtifactType, appproject.MediaType
+	artifact.Type, artifact.MediaType = artifactType, mediaType
 	artifact.ContentRef = "object-store:" + scope.ID + ":app-1:" + string(rune('0'+version))
 	artifact.SizeBytes, artifact.Digest = int64(len(data)), conversationTestDigest(string(data))
 	content.byRef[artifact.ContentRef] = string(data)
@@ -88,6 +93,20 @@ func TestConversationAppAttachmentIsTheReferencedVersion(t *testing.T) {
 	}
 	if strings.Contains(text, "<h1>third</h1>") || strings.Contains(text, "<h1>first</h1>") || content.opens != 1 {
 		t.Fatalf("expected version 2 read once, got (opens %d):\n%s", content.opens, text)
+	}
+}
+
+// A project migrated to a site reads like an app until the switch.
+func TestConversationAppAttachmentReadsSites(t *testing.T) {
+	for _, form := range [][2]string{{appproject.SiteArtifactType, appproject.SiteMediaType}, {"file", appproject.SiteMediaType}, {appproject.SiteArtifactType, "application/json"}} {
+		store, content := kerneltest.NewStore(t), &conversationAppContent{byRef: map[string]string{}}
+		scope := conversationTestArtifact().Scope
+		storeConversationProject(t, store, content, scope, 1, []appproject.File{appEntry("site")}, form[0], form[1])
+		reader := &AttachmentReader{artifacts: store, content: content}
+		text := appMessageText(t, reader.parts(t.Context(), &models.Conversation{ID: "chat", Scope: scope}, appMessage("edit", scope, 1), models.MaxUserEntryContentBytes))
+		if !strings.Contains(text, "appId=app-1") || !strings.Contains(text, "<h1>site</h1>") {
+			t.Fatalf("%v not read as a project:\n%s", form, text)
+		}
 	}
 }
 

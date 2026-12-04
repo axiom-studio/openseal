@@ -2,9 +2,9 @@ package models
 
 import (
 	"errors"
-	"regexp"
 	"strings"
 
+	"github.com/axiom-studio/openseal/pkg/appproject"
 	"github.com/axiom-studio/openseal/pkg/validation"
 )
 
@@ -16,8 +16,9 @@ type ScheduledAgentTask struct {
 	Goal            string `json:"goal"`
 	ConversationID  string `json:"conversationId"`
 	SourceMessageID string `json:"sourceMessageId"`
-	// AppID is the app this routine keeps up to date. It belongs to the same
-	// conversation and owner; each occurrence is told to save the app's data.
+	// AppID is the app or site this routine keeps up to date. It belongs to
+	// the same conversation and owner; each occurrence is told to save its
+	// data.
 	AppID string `json:"appId,omitempty"`
 	// Grants are the actions the user approved in the routine's brief; its
 	// runs perform them without asking. They come only from the approved
@@ -36,9 +37,6 @@ type ScheduledAgentTask struct {
 	Event *RoutineEventTrigger `json:"event,omitempty"`
 }
 
-// scheduledTaskAppID matches host-assigned app identifiers.
-var scheduledTaskAppID = regexp.MustCompile(`^app-[a-f0-9]{64}$`)
-
 func (t *ScheduledAgentTask) Validate() error {
 	if t == nil || strings.TrimSpace(t.Goal) == "" || len(t.Goal) > 16000 || !IsValidOpaqueIdentifier(t.ConversationID, 256) || !IsValidOpaqueIdentifier(t.SourceMessageID, 256) {
 		return errors.New("scheduled task requires bounded work and an originating conversation message")
@@ -46,7 +44,9 @@ func (t *ScheduledAgentTask) Validate() error {
 	if t.CreatedBy != "" && !IsValidOpaqueIdentifier(t.CreatedBy, 256) {
 		return errors.New("scheduled task creator is invalid")
 	}
-	if t.AppID != "" && !scheduledTaskAppID.MatchString(t.AppID) {
+	// removal: apps-sites contract. Accepts app-<hex> and site-<hex> until
+	// routines' app ids are migrated to site-<hex>.
+	if t.AppID != "" && !appproject.IsProjectID(t.AppID) {
 		return errors.New("scheduled task app must be an app ID from this chat")
 	}
 	if _, err := NormalizeRoutineGrants(t.Grants, false); err != nil {
