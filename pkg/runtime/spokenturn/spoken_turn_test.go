@@ -41,14 +41,19 @@ func TestModuleAddsSpokenReplyRules(t *testing.T) {
 		t.Fatalf("routing = %#v, want the speed preset", binding.Routing)
 	}
 	sections := binding.Prompt.Sections
-	if len(sections) != 3 || sections[0].ID != "conversation_channel" || sections[1].ID != "spoken_rules" || sections[1].Title != "Spoken replies" || sections[2].ID != "speak_first" {
+	if len(sections) != 2 || sections[0].ID != "conversation_channel" || sections[1].ID != "spoken_rules" || sections[1].Title != "Spoken replies" {
 		t.Fatalf("sections = %#v", sections)
 	}
 	text := sections[1].Text
 	if binding.Authority.VisualAllowed {
 		t.Fatal("a spoken Run may still show visuals")
 	}
-	for _, want := range []string{"response channel is spoken audio", "no visual blocks", "one short sentence you say before using tools", "reply with nothing at all", "not authenticated approval"} {
+	// The sentence said before tools leads the section, and covers a first
+	// step that only finds or loads a tool.
+	if !strings.HasPrefix(text, "This turn is a spoken conversation") || strings.Index(text, "first say one short, natural sentence") > 300 {
+		t.Errorf("spoken_rules does not open with the sentence before tools: %q", text)
+	}
+	for _, want := range []string{"first say one short, natural sentence", "in that same response", "only finding or loading a tool", "do not also send one with turn_report_progress", "no visual blocks", "Apart from that first sentence", "reply with nothing at all", "not authenticated approval"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("spoken_rules lacks %q: %q", want, text)
 		}

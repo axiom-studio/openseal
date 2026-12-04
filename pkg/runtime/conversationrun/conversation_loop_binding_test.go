@@ -70,7 +70,7 @@ func TestConversationLoopBindingAttachesSpokenTurnModule(t *testing.T) {
 		binding := f.bind(run, bindingProducer{}, runStartStandIn{})
 		sections := binding.Prompt.Sections
 		want := conversation.SystemSections(f.conversation, run)
-		if len(sections) != len(want)+2 || sections[len(want)].ID != "spoken_rules" || sections[len(want)+1].ID != "speak_first" {
+		if len(sections) != len(want)+1 || sections[len(sections)-1].ID != "spoken_rules" {
 			t.Fatalf("spoken chat sections = %#v", sections)
 		}
 		if binding.SpeakFirst == nil {
