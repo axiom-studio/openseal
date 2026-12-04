@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/axiom-studio/openseal/pkg/capability"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/control"
@@ -27,8 +28,8 @@ const (
 
 // PlanToolEntries builds the tool entries of a model step's assistant entry,
 // one per tool call in call order, for the loop's single
-// [assistant, tool×N] append. Each entry carries SideEffect, RepeatEffect and
-// ArgumentsDigest. A call with ArgumentsError or oversize arguments is
+// [assistant, tool×N] append. Each entry carries SideEffect, RepeatEffect,
+// ArgumentsDigest and, for an action that declares one, its Supersession. A call with ArgumentsError or oversize arguments is
 // appended already error/refused. assistant must carry its session, Run and
 // step identity; binding.Tools must be a claim executor from
 // StepToolDispatcher.ForClaim.
@@ -133,5 +134,24 @@ func (x *ClaimToolExecutor) planEntry(binding *agentrun.TurnRunnerBinding, entry
 		return err
 	}
 	tool.SideEffect = resolved.SideEffect
+	tool.Supersession = toolSupersession(resolved.Action)
 	return stampRepeatFields(tool, resolved.Subject)
+}
+
+// toolSupersession copies a governed action's Supersedes declaration onto its
+// tool entry. The group is the action on its binding, and a binding tool
+// adds its name, since each binding tool is its own operation.
+func toolSupersession(action *capability.ModelAction) *models.ToolSupersession {
+	if action == nil || action.Supersedes == nil {
+		return nil
+	}
+	group := action.SkillID + "." + action.Action
+	if action.BindingTool != nil {
+		group += "/" + action.BindingTool.Name
+	}
+	return &models.ToolSupersession{
+		Group:     group + "@" + action.BindingID,
+		Action:    action.Action,
+		KeyFields: append([]string(nil), action.Supersedes.KeyFields...),
+	}
 }
