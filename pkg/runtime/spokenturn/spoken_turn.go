@@ -68,6 +68,7 @@ func (m Module) Attach(trigger *models.ChannelMessage, binding *agentrun.TurnRun
 	// format (the answer_format section).
 	binding.Authority.VisualAllowed = false
 	binding.Surface = m.config.Surface
+	agentrun.DefaultSpeakFirst().Attach(binding)
 	if m.config.RoutingPriority != "" {
 		binding.Routing = &models.ModelStepRouting{Priority: m.config.RoutingPriority}
 	}

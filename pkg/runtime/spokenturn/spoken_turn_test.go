@@ -34,11 +34,14 @@ func TestModuleAddsSpokenReplyRules(t *testing.T) {
 	if !binding.Surface.ReadsOnly {
 		t.Fatalf("surface = %#v, want reads only", binding.Surface)
 	}
+	if binding.SpeakFirst == nil || *binding.SpeakFirst != agentrun.DefaultSpeakFirst() {
+		t.Fatalf("speak first = %#v, want the default policy", binding.SpeakFirst)
+	}
 	if binding.Routing == nil || binding.Routing.Priority != "speed" {
 		t.Fatalf("routing = %#v, want the speed preset", binding.Routing)
 	}
 	sections := binding.Prompt.Sections
-	if len(sections) != 2 || sections[0].ID != "conversation_channel" || sections[1].ID != "spoken_rules" || sections[1].Title != "Spoken replies" {
+	if len(sections) != 3 || sections[0].ID != "conversation_channel" || sections[1].ID != "spoken_rules" || sections[1].Title != "Spoken replies" || sections[2].ID != "speak_first" {
 		t.Fatalf("sections = %#v", sections)
 	}
 	text := sections[1].Text
