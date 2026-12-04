@@ -5,7 +5,9 @@
  *   const { rows } = useQuery<{ status: string; count: number }>("SELECT status, count(*) AS count FROM item GROUP BY status");
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type Row, type Run, type RunRequest, type RunState, type SqlValue, runAgent, watchQuery } from "./index.ts";
+import {
+  type CallSession, type Row, type Run, type RunRequest, type RunState, type SqlValue, type TranscriptEntry, calls, runAgent, watchQuery,
+} from "./index.ts";
 
 export function useRun() {
   const [state, setState] = useState<RunState | null>(null);
@@ -54,4 +56,47 @@ export function useQuery<T extends Row = Row>(sql: string, params: SqlValue[] = 
     }
   }, [sql, key]);
   return { rows, loading, error };
+}
+
+/** Pages of a listing that grows with loadMore. */
+function usePages<T>(load: (next?: string) => Promise<{ items: T[]; next?: string }>, key: string) {
+  const [items, setItems] = useState<T[]>([]);
+  const [next, setNext] = useState<string | undefined>(undefined);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
+  const fetchPage = useCallback(async (after?: string, append = false) => {
+    setLoading(true);
+    try {
+      const page = await load(after);
+      setItems(current => append ? [...current, ...page.items] : page.items);
+      setNext(page.next);
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause : new Error(String(cause)));
+    } finally {
+      setLoading(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  useEffect(() => { void fetchPage(); }, [fetchPage]);
+  const loadMore = useCallback(() => next === undefined ? Promise.resolve() : fetchPage(next, true), [fetchPage, next]);
+  return { items, loading, error, hasMore: next !== undefined, loadMore };
+}
+
+/** The viewer's calls and meetings with the app's Agent, newest first. */
+export function useCallSessions() {
+  const { items, ...rest } = usePages<CallSession>(async cursor => {
+    const page = await calls.list(cursor ? { cursor } : {});
+    return { items: page.sessions, next: page.nextCursor };
+  }, "calls");
+  return { sessions: items, ...rest };
+}
+
+/** What was said in one call session, oldest first. */
+export function useTranscript(callSessionId: string) {
+  const { items, ...rest } = usePages<TranscriptEntry>(async after => {
+    const page = await calls.transcript(callSessionId, after ? { afterSequence: Number(after) } : {});
+    return { items: page.entries, next: page.nextAfterSequence === undefined ? undefined : String(page.nextAfterSequence) };
+  }, callSessionId);
+  return { entries: items, ...rest };
 }

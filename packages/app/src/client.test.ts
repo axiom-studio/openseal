@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { db, postInteraction, routine, runAgent, useTransport, watchQuery } from "./index.ts";
+import { calls, db, postInteraction, routine, runAgent, useTransport, watchQuery } from "./index.ts";
 import { PROTOCOL_VERSION, type RequestMessage, type RunState, interactionRequestProblem } from "./protocol.ts";
 import { OpenSealAppError, type HostWindow, type Transport, frameTransport, httpTransport } from "./transport.ts";
 
@@ -245,4 +245,31 @@ test("only an app in its chat can report results", async () => {
   const transport = httpTransport({ baseUrl: "https://seal.example/api/apps/v1", appId: "app-1", appKey: "key",
     fetch: (async () => { throw new Error("should not be called"); }) as typeof fetch });
   await assert.rejects(transport.request("interaction.post", { values: { score: 1 } }), (error: unknown) => error instanceof OpenSealAppError && error.code === "not_allowed");
+});
+
+test("calls pages sessions and transcripts through the host", async () => {
+  const requests: Array<[string, any]> = [];
+  useTransport(fakeTransport((method, params) => {
+    requests.push([method, params]);
+    if (method === "calls.list") return { sessions: [{ id: "call-1", conversationId: "chat", kind: "meeting", title: "Courses", status: "ended", startedAt: "2026-12-04T10:00:00Z" }], nextCursor: "c2" };
+    return { session: { id: params.callSessionId }, entries: [{ messageId: "m1", sequence: 3, role: "person", text: "hi", at: "2026-12-04T10:00:01Z" }] };
+  }).transport);
+  const page = await calls.list({ limit: 10 });
+  assert.equal(page.sessions[0].title, "Courses");
+  const transcript = await calls.transcript(" call-1 ", { afterSequence: 2 });
+  assert.equal(transcript.entries[0].text, "hi");
+  assert.deepEqual(requests, [["calls.list", { limit: 10 }], ["calls.transcript", { callSessionId: "call-1", afterSequence: 2 }]]);
+  await assert.rejects(calls.list({ limit: 500 }), (error: OpenSealAppError) => error.code === "invalid_request");
+  await assert.rejects(calls.transcript(" "), (error: OpenSealAppError) => error.code === "invalid_request");
+});
+
+test("an exported app reads calls over HTTP", async () => {
+  const urls: string[] = [];
+  const transport = httpTransport({ baseUrl: "https://example.test/api", appId: "app-1", appKey: "key", fetch: (async (url: string) => {
+    urls.push(url);
+    return new Response(JSON.stringify({ sessions: [], entries: [] }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch });
+  await transport.request("calls.list", { cursor: "c2", limit: 5 });
+  await transport.request("calls.transcript", { callSessionId: "call/1", afterSequence: 7 });
+  assert.deepEqual(urls, ["https://example.test/api/apps/app-1/calls?cursor=c2&limit=5", "https://example.test/api/apps/app-1/calls/call%2F1/transcript?afterSequence=7"]);
 });

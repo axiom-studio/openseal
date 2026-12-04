@@ -12,12 +12,12 @@
  * configure() once with the OpenSeal address and its app key.
  */
 import {
-  type ExecResult, type Interaction, type Json, MAXIMUM_RUN_LABEL_LENGTH, type Row, type RunRequest, type RunState, type SqlValue, TERMINAL_STATUSES, interactionRequestProblem,
+  type CallSessionPage, type ExecResult, type Interaction, type Json, MAXIMUM_CALLS_PAGE, MAXIMUM_RUN_LABEL_LENGTH, type Row, type RunRequest, type RunState, type SqlValue, TERMINAL_STATUSES, type Transcript, interactionRequestProblem,
 } from "./protocol.ts";
 import { type HostWindow, type HttpOptions, OpenSealAppError, type Transport, frameTransport, httpTransport } from "./transport.ts";
 
-export type { AppErrorCode, ExecResult, Interaction, Json, Row, RunRequest, RunState, RunStatus, SqlValue, ThemeChange, ThemeScheme } from "./protocol.ts";
-export { MAXIMUM_INTERACTION_SUMMARY_LENGTH, MAXIMUM_INTERACTION_VALUES_BYTES, MAXIMUM_QUERY_ROWS, MAXIMUM_RUN_LABEL_LENGTH } from "./protocol.ts";
+export type { AppErrorCode, CallSession, CallSessionPage, ExecResult, Interaction, Json, Row, RunRequest, RunState, RunStatus, SqlValue, ThemeChange, ThemeScheme, Transcript, TranscriptEntry } from "./protocol.ts";
+export { MAXIMUM_CALLS_PAGE, MAXIMUM_INTERACTION_SUMMARY_LENGTH, MAXIMUM_INTERACTION_VALUES_BYTES, MAXIMUM_QUERY_ROWS, MAXIMUM_RUN_LABEL_LENGTH } from "./protocol.ts";
 export { OpenSealAppError } from "./transport.ts";
 export type { HttpOptions } from "./transport.ts";
 
@@ -206,4 +206,27 @@ export async function postInteraction(values: Record<string, Json>, options: { s
   const problem = interactionRequestProblem(request);
   if (problem) throw new OpenSealAppError("invalid_request", problem);
   return await current().request("interaction.post", request);
+}
+
+/**
+ * The calls the person viewing the app had with its Agent, and the meetings
+ * the Agent joined for them, with what was said in each.
+ */
+export const calls = {
+  /** One page of sessions, newest first; pass nextCursor for the next. */
+  async list(options: { cursor?: string; limit?: number } = {}): Promise<CallSessionPage> {
+    return await current().request("calls.list", pageRequest(options));
+  },
+  /** One page of a session's transcript, oldest first; pass nextAfterSequence for the next. */
+  async transcript(callSessionId: string, options: { afterSequence?: number; limit?: number } = {}): Promise<Transcript> {
+    if (!callSessionId.trim()) throw new OpenSealAppError("invalid_request", "Name the call session to read.");
+    return await current().request("calls.transcript", { callSessionId: callSessionId.trim(), ...pageRequest(options) });
+  },
+};
+
+function pageRequest<T extends { limit?: number }>(options: T): T {
+  if (options.limit !== undefined && (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > MAXIMUM_CALLS_PAGE)) {
+    throw new OpenSealAppError("invalid_request", `limit must be between 1 and ${MAXIMUM_CALLS_PAGE}.`);
+  }
+  return options;
 }

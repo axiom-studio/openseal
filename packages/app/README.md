@@ -27,6 +27,31 @@ text). The chat shows the request as one small row, the app's name and the
 label, that opens to the full message and values; without a label it shows
 the start of the message.
 
+## Calls and meetings
+
+An app can read the calls the person viewing it had with its Agent, and the
+meetings the Agent joined for them, to list them or show a transcript. Both
+are call sessions; `kind` (`"call"` or `"meeting"`), `title` and `platform`
+say which.
+
+```tsx
+import { calls } from "@openseal/app";
+import { useCallSessions, useTranscript } from "@openseal/app/react";
+
+const { sessions, hasMore, loadMore } = useCallSessions();      // newest first
+const { entries } = useTranscript(sessions[0]?.id ?? "");       // oldest first
+```
+
+- `calls.list({ cursor?, limit? })` resolves with `{ sessions, nextCursor? }`.
+  A session has its times, status and, once ended, `summary` with the number
+  of turns and replies, the duration and an optional one-line `outcome`.
+- `calls.transcript(callSessionId, { afterSequence?, limit? })` resolves with
+  `{ session, entries, nextAfterSequence? }`. An entry is a person's turn or
+  the Agent's reply: `role`, `speakerLabel` (empty when the speaker is
+  unknown), `text`, `at`, `provisional` while a turn is still being said, and
+  `heardCharacters` on a reply the listener cut off.
+- Pages hold at most `MAXIMUM_CALLS_PAGE` (50) items.
+
 ## The app's database
 
 Each app has a SQLite database for every person who uses it. Its tables come
