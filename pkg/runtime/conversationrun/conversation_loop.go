@@ -28,7 +28,6 @@ import (
 //   - PromptContribution: the static conversation system sections (§6.2);
 //   - the conversation flags of the control authority (§7);
 //   - Final: the chat delivery (CONV-08);
-//   - SpeakFirst: the opening update, unless the Run is a routine occurrence;
 //   - the turn modules (TurnModule), each attaching itself when the trigger
 //     asks for it.
 //
@@ -170,11 +169,6 @@ func (r *TurnRunner) bindConversationLoop(ctx context.Context, run *models.Agent
 	binding.AfterTool = loop.afterToolEntry
 	binding.Prompt.Sections = append(binding.Prompt.Sections, runtimeconversation.SystemSections(conversation, run)...)
 	binding.Final = conversationObservedFinal{loop: loop, inner: newConversationFinalHandler(r, stores.Sessions, stores.Actions, stores.Activity)}
-	if !models.RoutineOccurrenceRun(run) {
-		// Someone is waiting on the reply; a routine occurrence runs with
-		// nobody waiting and may end silent, so it opens with nothing.
-		agentrun.DefaultSpeakFirst().Attach(binding)
-	}
 	for _, module := range r.modules {
 		module.Attach(trigger, binding)
 	}

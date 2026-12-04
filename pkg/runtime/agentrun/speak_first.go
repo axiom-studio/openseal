@@ -2,12 +2,12 @@ package agentrun
 
 import "github.com/axiom-studio/openseal/pkg/models"
 
-// SpeakFirst is the opening-update policy of a Run a person is waiting on
-// (every Agent chat Run, typed or spoken). When the Run's first model step
-// calls tools, the short sentence the model wrote before those calls is said
-// to the person at once, as the Run's turn.commentary: a chat shows it as an
-// update above the reply, a call speaks it, an external channel posts it.
-// The person hears or reads something after one model step instead of after
+// SpeakFirst is the opening-update policy of a spoken Run (a call or meeting
+// turn; the spoken-turn module attaches it). When the Run's first model step
+// calls tools, the short sentence the model wrote before those calls is
+// spoken to the person at once, as the Run's turn.commentary. Typed chats and
+// external channels carry no policy.
+// The person hears something after one model step instead of after
 // every tool the answer needs. That sentence is then not also the step's
 // activity label, so it appears once.
 //
@@ -20,7 +20,7 @@ type SpeakFirst struct {
 	MaxChars int
 }
 
-// DefaultSpeakFirst is the policy of an Agent chat Run. MaxChars is the
+// DefaultSpeakFirst is the policy of a spoken Run. MaxChars is the
 // longest update the HelloSeal chat and call take as one spoken line.
 func DefaultSpeakFirst() SpeakFirst { return SpeakFirst{MaxChars: 280} }
 
