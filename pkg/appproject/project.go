@@ -1,15 +1,22 @@
-// Package appproject defines an OpenSeal app: a small TypeScript project an
+// Package appproject defines OpenSeal projects: small TypeScript projects an
 // Agent builds and edits file by file. A project is a set of UTF-8 text files
 // at relative paths; src/App.tsx exports the default component the host
 // renders. Each saved revision stores the whole project, so any revision can
-// be previewed, published, downloaded or restored on its own.
+// be previewed, downloaded or restored on its own.
 //
-// An app that keeps data has a database per person who uses it; its schema
+// A project is one of two kinds. An app belongs to an agent: it is how people
+// work with that agent, it lives in apps/<name>/ in any chat with the agent,
+// and it is private to whoever can use the agent. A site is a website made in
+// one chat, in sites/<name>/, and can be published at a public link.
+//
+// A project that keeps data has a database per person who uses it; its schema
 // is the project's schema.sql, a list of numbered migrations (see
 // SchemaFile).
 package appproject
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,10 +32,9 @@ import (
 const (
 	// Entry is the module whose default export the host renders.
 	Entry = "src/App.tsx"
-	// MediaType identifies a stored project revision.
+	// MediaType identifies a stored app revision.
 	MediaType = "application/vnd.openseal.app+json"
-	// SiteMediaType identifies a stored revision of a project saved as a
-	// site.
+	// SiteMediaType identifies a stored site revision.
 	SiteMediaType = "application/vnd.openseal.site+json"
 	// Schema is the stored revision format.
 	Schema = "openseal.dev/app/v1"
@@ -40,43 +46,99 @@ const (
 	MaximumEdits      = 200
 )
 
-// Artifact types and id prefixes of saved projects: the private, editable
-// project and the public snapshot made when it is published.
+// Artifact types and id prefixes of saved projects: an agent's app, a chat's
+// site and the public snapshot made when a site is published. Apps are never
+// published.
 const (
-	AppArtifactType          = "app"
-	PublishedAppArtifactType = "published_app"
-	SiteArtifactType         = "site"
-	PublicSiteArtifactType   = "public_site"
+	AppArtifactType        = "app"
+	SiteArtifactType       = "site"
+	PublicSiteArtifactType = "public_site"
 
-	AppIDPrefix          = "app-"
-	PublishedAppIDPrefix = "published-app-"
-	SiteIDPrefix         = "site-"
-	PublicSiteIDPrefix   = "public-site-"
+	AppIDPrefix        = "app-"
+	SiteIDPrefix       = "site-"
+	PublicSiteIDPrefix = "public-site-"
+
+	// removal: apps-sites contract. Publications made before the split;
+	// every one is migrated to public_site, and hosts still redirect their
+	// links.
+	PublishedAppArtifactType = "published_app"
+	PublishedAppIDPrefix     = "published-app-"
 )
 
 // Patterns of host-assigned project ids: a prefix and the hex sha256 of the
-// owner and the project's directory.
+// owner and the project's name (see AppID and SiteID).
 const (
 	AppIDPattern  = `^app-[a-f0-9]{64}$`
 	SiteIDPattern = `^site-[a-f0-9]{64}$`
-	// ProjectIDPattern matches either.
-	//
-	// removal: apps-sites contract. Tool inputs that take an app id accept a
-	// site id through this until sites have their own tools and fields.
+	// ProjectIDPattern matches either. Inputs that work on any project's
+	// data, such as the database tool and a routine's appId, take it.
 	ProjectIDPattern = `^(app|site)-[a-f0-9]{64}$`
+	// AppNamePattern is an app's name: its directory under apps/ in every
+	// chat with its agent, and with the agent the part of its id that
+	// stays the same in every copy of the agent.
+	AppNamePattern = `^[a-z0-9][a-z0-9-]{0,39}$`
 )
 
 var (
 	appID     = regexp.MustCompile(AppIDPattern)
 	siteID    = regexp.MustCompile(SiteIDPattern)
 	projectID = regexp.MustCompile(ProjectIDPattern)
+	appName   = regexp.MustCompile(AppNamePattern)
 )
 
-// IsProjectType reports whether an artifact type is a saved project.
-//
-// removal: apps-sites contract. Projects saved before the split are type
-// "app" until migrated to "site"; once every reader runs on migrated data,
-// "app" means only agent-owned apps and this dual read goes.
+// AppID is the id of an agent's app: app-<sha256(agentID \0 name)>. It
+// derives from the agent's stable id (its deployment id), never a chat, so
+// every chat with the agent saves the same app under the same name, and a
+// copy of the agent gets ids of its own.
+func AppID(agentID, name string) string { return projectIDFor(AppIDPrefix, agentID, name) }
+
+// SiteID is the id of a site made in a chat: site-<sha256(conversationID \0
+// directory)>, where directory is the site's path, such as sites/garden.
+func SiteID(conversationID, directory string) string {
+	return projectIDFor(SiteIDPrefix, conversationID, directory)
+}
+
+func projectIDFor(prefix, owner, name string) string {
+	sum := sha256.Sum256([]byte(owner + "\x00" + name))
+	return prefix + hex.EncodeToString(sum[:])
+}
+
+// IsAppName reports whether name is a valid app name.
+func IsAppName(name string) bool { return appName.MatchString(name) }
+
+// AppName returns the name of the app a save_app path names. The path must
+// be exactly apps/<name>: an app lives in the same directory in every chat
+// with its agent.
+func AppName(directory string) (string, error) {
+	clean, err := chatpath.Clean(directory)
+	if err != nil {
+		return "", err
+	}
+	name, ok := strings.CutPrefix(clean, chatpath.Apps)
+	if !ok || !IsAppName(name) {
+		return "", fmt.Errorf("an app's path is %s<name>, where name is 1-40 lowercase letters, digits and dashes, such as %stracker; got %q", chatpath.Apps, chatpath.Apps, directory)
+	}
+	return name, nil
+}
+
+// AppDirectory is where an app's source lives in a chat: apps/<name>.
+func AppDirectory(name string) string { return chatpath.Apps + name }
+
+// SiteDirectory returns the cleaned path of a site's directory. A site lives
+// under sites/, such as sites/garden.
+func SiteDirectory(directory string) (string, error) {
+	clean, err := chatpath.Clean(directory)
+	if err != nil {
+		return "", err
+	}
+	if rest, ok := strings.CutPrefix(clean, chatpath.Sites); !ok || rest == "" {
+		return "", fmt.Errorf("a site's path is a directory under %s, such as %sgarden; got %q", chatpath.Sites, chatpath.Sites, directory)
+	}
+	return clean, nil
+}
+
+// IsProjectType reports whether an artifact type is a saved project: an
+// agent's app or a chat's site.
 func IsProjectType(artifactType string) bool {
 	return artifactType == AppArtifactType || artifactType == SiteArtifactType
 }
@@ -91,10 +153,7 @@ func IsPublicationType(artifactType string) bool {
 }
 
 // IsProjectMediaType reports whether a media type is a stored project
-// revision; parameters are ignored.
-//
-// removal: apps-sites contract. MediaType stays only for agent-owned apps
-// once sites are migrated to SiteMediaType.
+// revision, an app's or a site's; parameters are ignored.
 func IsProjectMediaType(mediaType string) bool {
 	base, _, _ := strings.Cut(mediaType, ";")
 	base = strings.ToLower(strings.TrimSpace(base))
@@ -109,9 +168,6 @@ func IsSiteID(id string) bool { return siteID.MatchString(id) }
 
 // IsProjectID reports whether id is a host-assigned project id, app-<hex>
 // or site-<hex>.
-//
-// removal: apps-sites contract. Readers that take either form go once chat
-// projects are migrated to site-<hex> and sites have their own fields.
 func IsProjectID(id string) bool { return projectID.MatchString(id) }
 
 // Extensions an app may contain. Source is TypeScript; plain JavaScript is not
