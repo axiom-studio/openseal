@@ -31,7 +31,7 @@ import (
 
 type resolverCatalog struct {
 	// storedBindings are the stored Skill bindings per owner deployment.
-	storedBindings map[string][]*skill.Binding
+	storedBindings        map[string][]*skill.Binding
 	deployment            *kernelagent.AgentDeployment
 	deployments           []*kernelagent.AgentDeployment
 	definition            *kernelagent.AgentDefinition
@@ -1064,4 +1064,21 @@ func TestLoopBindingGoesStaleWhenAStoredConnectionChanges(t *testing.T) {
 	check(false, "back at the claimed revision")
 	catalog.storedBindings["researcher"] = nil
 	check(true, "the stored connection was removed")
+}
+
+// An Agent's apps are named in its instructions so it can open one by id.
+func TestHostedAgentInstructionsNameTheAgentsApps(t *testing.T) {
+	definition := &kernelagent.AgentDefinition{SystemPrompt: "Help.", Purpose: "Help people."}
+	for _, line := range hostedAgentInstructions(definition) {
+		if strings.Contains(line, "Your apps") {
+			t.Fatalf("an Agent without apps was told about apps: %q", line)
+		}
+	}
+	id := "app-" + strings.Repeat("a", 64)
+	definition.Apps = []kernelagent.AgentApp{{ID: id, Name: "tracker", Title: "Job tracker"}}
+	instructions := hostedAgentInstructions(definition)
+	last := instructions[len(instructions)-1]
+	if !strings.Contains(last, "open_app") || !strings.Contains(last, "- Job tracker: apps/tracker, appId "+id) {
+		t.Fatalf("apps instruction = %q", last)
+	}
 }

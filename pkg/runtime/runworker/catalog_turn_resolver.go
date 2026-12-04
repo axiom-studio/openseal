@@ -729,7 +729,25 @@ func hostedAgentInstructions(definition *kernelagent.AgentDefinition) []string {
 	if definition.Personality != "" {
 		instructions = append(instructions, "Personality: "+definition.Personality)
 	}
-	return append(instructions, definition.OperatingPrinciples...)
+	instructions = append(instructions, definition.OperatingPrinciples...)
+	if apps := agentAppsInstruction(definition.Apps); apps != "" {
+		instructions = append(instructions, apps)
+	}
+	return instructions
+}
+
+// agentAppsInstruction names the Agent's apps, so it can open one in a chat
+// that doesn't have its files (open_app takes the id) and knows which names
+// are taken.
+func agentAppsInstruction(apps []kernelagent.AgentApp) string {
+	if len(apps) == 0 {
+		return ""
+	}
+	lines := make([]string, len(apps))
+	for index, app := range apps {
+		lines[index] = fmt.Sprintf("- %s: apps/%s, appId %s", app.Title, app.Name, app.ID)
+	}
+	return "Your apps (call open_app with an appId to bring one into a chat whose files don't have it):\n" + strings.Join(lines, "\n")
 }
 
 func mergeOwnerModelActions(existing, owner []capability.ModelAction) ([]capability.ModelAction, map[string]struct{}, error) {
