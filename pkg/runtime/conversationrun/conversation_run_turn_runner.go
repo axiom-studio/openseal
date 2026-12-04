@@ -477,6 +477,7 @@ func (r *TurnRunner) postAgentResponseWithReferences(
 			Intent: models.MessageIntentAnswer, Content: content, Audience: models.ConversationAudience{Kind: models.ConversationAudienceChannel},
 			ReplyToMessageID: replyTo, ResolvesMessageID: resolves,
 			ResponseMode:   trigger.ResponseMode,
+			CallSessionID:  trigger.CallSessionID,
 			Mentions:       mentions,
 			References:     responseReferences,
 			RoutingReason:  routingReason,

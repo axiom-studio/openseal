@@ -129,7 +129,7 @@ func ProjectFailedConversationReply(ctx context.Context, store models.Conversati
 		Content:  runtimeconversation.TerminalRunFailureReply(ctx, store, store, run),
 		Audience: models.ConversationAudience{Kind: models.ConversationAudienceChannel}, ReplyToMessageID: replyTo, ResolvesMessageID: resolves,
 		BroadcastToChannel: replyTo != "" && (trigger.ThreadRootID == "" || trigger.BroadcastToChannel), ResponseMode: trigger.ResponseMode,
-		References: references, IdempotencyKey: key,
+		CallSessionID: trigger.CallSessionID, References: references, IdempotencyKey: key,
 	}
 	service := runtimeconversation.NewService(store)
 	posted, err := service.PostChannelMessage(ctx, request)
