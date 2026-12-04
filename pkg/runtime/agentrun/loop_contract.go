@@ -49,9 +49,6 @@ type TurnRunnerBinding struct {
 	// SpokenUpdates makes a step's lead text a spoken update
 	// (spoken_updates.go); nil = the lead text is always narration.
 	SpokenUpdates *SpokenUpdates
-	// Surface narrows the tools the Run's steps declare from the start; the
-	// zero value keeps the catalog's own pinning.
-	Surface ToolSurface
 	// Routing is the Run's routing preference, sent with each model step;
 	// nil keeps the Agent's own.
 	Routing *models.ModelStepRouting
@@ -62,15 +59,6 @@ type TurnRunnerBinding struct {
 	// reply); nil = act at once. A provisional call turn's Run holds until
 	// the turn is confirmed (callsession.TurnHold).
 	Hold ActionHold
-}
-
-// ToolSurface is how much of the authorized catalog a Run's steps declare
-// as tools from the first step. What it leaves out stays loadable with
-// load_capabilities; it never adds or removes authority.
-type ToolSurface struct {
-	// ReadsOnly pins only the capabilities declared read-only, so the
-	// first step's prompt is short.
-	ReadsOnly bool
 }
 
 // BindingFreshness tells the loop that a claim's binding no longer matches
