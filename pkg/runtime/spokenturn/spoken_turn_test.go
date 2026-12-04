@@ -34,6 +34,9 @@ func TestModuleAddsSpokenReplyRules(t *testing.T) {
 	if !binding.Surface.ReadsOnly {
 		t.Fatalf("surface = %#v, want reads only", binding.Surface)
 	}
+	if binding.Routing == nil || binding.Routing.Priority != "speed" {
+		t.Fatalf("routing = %#v, want the speed preset", binding.Routing)
+	}
 	sections := binding.Prompt.Sections
 	if len(sections) != 2 || sections[0].ID != "conversation_channel" || sections[1].ID != "spoken_rules" || sections[1].Title != "Spoken replies" {
 		t.Fatalf("sections = %#v", sections)

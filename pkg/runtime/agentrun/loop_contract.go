@@ -52,6 +52,9 @@ type TurnRunnerBinding struct {
 	// Surface narrows the tools the Run's steps declare from the start; the
 	// zero value keeps the catalog's own pinning.
 	Surface ToolSurface
+	// Routing is the Run's routing preference, sent with each model step;
+	// nil keeps the Agent's own.
+	Routing *models.ModelStepRouting
 	// Freshness reports whether the Agent deployment this binding was
 	// resolved from has changed since; nil = the binding never goes stale.
 	Freshness BindingFreshness

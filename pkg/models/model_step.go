@@ -83,6 +83,30 @@ type ModelStepRequest struct {
 	// SummaryInstruction is the kernel's compaction instruction. It is
 	// required when Purpose is summary and empty otherwise.
 	SummaryInstruction string `json:"summaryInstruction,omitempty"`
+	// Routing is the Run's preference for a model the gateway picks
+	// (Automatic); nil keeps the Agent's own. It never picks a model.
+	Routing *ModelStepRouting `json:"routing,omitempty"`
+}
+
+// ModelStepRouting is a Run's routing preference for its model steps.
+type ModelStepRouting struct {
+	// Priority names an Automatic priority preset ("speed") that replaces
+	// the Agent's saved priority for these steps. The host maps the name to
+	// its weights and refuses a name it does not know.
+	Priority string `json:"priority"`
+}
+
+// maximumRoutingPriorityLength bounds a priority preset name.
+const maximumRoutingPriorityLength = 32
+
+func (r *ModelStepRouting) validate() error {
+	if r == nil {
+		return nil
+	}
+	if len(r.Priority) == 0 || len(r.Priority) > maximumRoutingPriorityLength || strings.Trim(r.Priority, "abcdefghijklmnopqrstuvwxyz_") != "" {
+		return invalidModelStep("routing priority %q is not a preset name", r.Priority)
+	}
+	return nil
 }
 
 type ModelStepSystem struct {
@@ -284,6 +308,9 @@ func (r ModelStepRequest) validateIdentity() error {
 	}
 	if r.MaxOutputTokens < 0 {
 		return invalidModelStep("maxOutputTokens is negative")
+	}
+	if err := r.Routing.validate(); err != nil {
+		return err
 	}
 	if r.Purpose == ModelStepPurposeSummary {
 		if strings.TrimSpace(r.SummaryInstruction) == "" {

@@ -35,16 +35,16 @@ func toolNames(req models.ModelStepRequest) map[string]bool {
 }
 
 // The spoken-turn module attaches to a Run only through its trigger: a
-// spoken Run's steps carry the spoken reply rules and start from the
-// read-only tools, with the writes still loadable; a typed chat's steps
-// have neither.
+// spoken Run's steps carry the spoken reply rules, ask routing for speed and
+// start from the read-only tools, with the writes still loadable; a typed
+// chat's steps have none of it.
 func TestSpokenTurnModuleShapesOnlySpokenRuns(t *testing.T) {
 	looptest.EachStore(t, "spoken_turn_module", func(t *testing.T, store models.KernelStore) {
 		read, write := modelstep.HostToolName(workspace.OperationReadFile), modelstep.HostToolName(workspace.OperationWriteFile)
 
 		typed := spokenTurnStep(t, store, "")
-		if hasSection(typed, "spoken_rules") {
-			t.Fatal("a typed chat got the spoken reply rules")
+		if hasSection(typed, "spoken_rules") || typed.Routing != nil {
+			t.Fatalf("a typed chat got the spoken reply rules or routing %#v", typed.Routing)
 		}
 		if names := toolNames(typed); !names[read] || !names[write] {
 			t.Fatalf("typed chat tools = %v, want every host tool", names)
@@ -53,6 +53,9 @@ func TestSpokenTurnModuleShapesOnlySpokenRuns(t *testing.T) {
 		spoken := spokenTurnStep(t, store, spokenturn.ResponseMode)
 		if !hasSection(spoken, "spoken_rules") || !hasSection(spoken, "speak_first") {
 			t.Fatalf("spoken sections = %#v", spoken.System.Sections)
+		}
+		if spoken.Routing == nil || spoken.Routing.Priority != "speed" {
+			t.Fatalf("spoken routing = %#v, want the speed preset", spoken.Routing)
 		}
 		names := toolNames(spoken)
 		if !names[read] || names[write] || !names[modelstep.LoadCapabilitiesTool] {
