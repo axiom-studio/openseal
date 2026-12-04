@@ -37,6 +37,8 @@ const (
 	MaximumCallEndReasonBytes = models.MaximumCallEndReasonBytes
 	// MaximumCallLabelBytes bounds a session's title and platform.
 	MaximumCallLabelBytes = models.MaximumCallLabelBytes
+	// MaximumCallOutcomeBytes bounds a summary's outcome line.
+	MaximumCallOutcomeBytes = models.MaximumCallOutcomeBytes
 )
 
 var (
