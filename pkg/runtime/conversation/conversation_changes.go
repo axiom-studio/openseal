@@ -53,6 +53,9 @@ type ChangeSet struct {
 	// Runbooks are the live state of the routines shown by routine visuals
 	// in this conversation and of the scheduled tasks created from it.
 	Runbooks []*Runbook `json:"runbooks"`
+	// Calls are the conversation's call sessions and their open or
+	// withdrawn turns, sent whole when they change (CallsChanged).
+	Calls CallProjection `json:"calls"`
 	// ReactionEvents are durable deltas like Messages: conversation.reaction
 	// added/removed events stored after the cursor, in Sequence order, on
 	// messages the viewer can see. Each carries its message's current
@@ -69,6 +72,7 @@ type ChangeSet struct {
 	SkillSetupRequestsChanged  bool                         `json:"skillSetupRequestsChanged"`
 	RunbooksChanged            bool                         `json:"runbooksChanged"`
 	SurfaceInteractionsChanged bool                         `json:"surfaceInteractionsChanged"`
+	CallsChanged               bool                         `json:"callsChanged"`
 	Cursor                     string                       `json:"cursor"`
 	HasChanges                 bool                         `json:"hasChanges"`
 	HasMore                    bool                         `json:"hasMore"`
@@ -88,6 +92,7 @@ type conversationChangeCursor struct {
 	ApprovalDigest       string `json:"approvalDigest,omitempty"`
 	SkillSetupDigest     string `json:"skillSetupDigest,omitempty"`
 	RunbookDigest        string `json:"runbookDigest,omitempty"`
+	CallDigest           string `json:"callDigest,omitempty"`
 }
 
 type ChangeService struct {
@@ -285,6 +290,19 @@ func (s *ChangeService) ListChanges(ctx context.Context, req ChangeRequest) (*Ch
 		runbooks = []*Runbook{}
 	}
 
+	calls, err := s.listConversationCalls(ctx, req.Scope, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	callDigest, err := conversationCallProjectionDigest(calls)
+	if err != nil {
+		return nil, err
+	}
+	callsChanged := initial || callDigest != cursor.CallDigest
+	if !callsChanged {
+		calls = CallProjection{Sessions: []*models.CallSession{}, Turns: []*models.CallTurn{}}
+	}
+
 	activeAt := req.ActiveAt
 	if activeAt.IsZero() {
 		activeAt = s.now().UTC()
@@ -307,18 +325,18 @@ func (s *ChangeService) ListChanges(ctx context.Context, req ChangeRequest) (*Ch
 		Version: conversationChangeCursorVersion, ConversationID: conversationID,
 		ConversationRevision: conversation.Revision, MessageSequence: nextMessageSequence,
 		RoundRevision: nextRoundRevision, InteractionSequence: nextInteractionSequence, ReactionSequence: nextReactionSequence, RunDigest: runDigest, ActivityDigest: activityDigest, PresenceDigest: presenceDigest,
-		ApprovalDigest: approvalDigest, SkillSetupDigest: skillSetupDigest, RunbookDigest: runbookDigest,
+		ApprovalDigest: approvalDigest, SkillSetupDigest: skillSetupDigest, RunbookDigest: runbookDigest, CallDigest: callDigest,
 	}
 	encodedCursor, err := encodeConversationChangeCursor(next)
 	if err != nil {
 		return nil, err
 	}
 	hasChanges := initial || conversation.Revision != cursor.ConversationRevision || len(messages) > 0 || len(rounds) > 0 || len(interactions) > 0 || len(reactionEvents) > 0 ||
-		runsChanged || activityChanged || presenceChanged || approvalsChanged || skillSetupsChanged || runbooksChanged
+		runsChanged || activityChanged || presenceChanged || approvalsChanged || skillSetupsChanged || runbooksChanged || callsChanged
 	return &ChangeSet{
 		Conversation: models.CloneConversation(conversation), Messages: models.CloneChannelMessages(messages), Rounds: cloneParticipationRoundResults(rounds),
 		Runs: cloneAgentRuns(projectedRuns), Activity: cloneConversationActivity(projectedActivity), Presence: cloneConversationPresences(projectedPresence),
-		Approvals: approvals, SkillSetupRequests: skillSetups, Runbooks: runbooks,
+		Approvals: approvals, SkillSetupRequests: skillSetups, Runbooks: runbooks, Calls: calls, CallsChanged: callsChanged,
 		SurfaceInteractions: interactions, SurfaceInteractionsChanged: interactionsChanged, ReactionEvents: reactionEvents,
 		RunsChanged: runsChanged, ActivityChanged: activityChanged, PresenceChanged: presenceChanged,
 		ApprovalsChanged: approvalsChanged, SkillSetupRequestsChanged: skillSetupsChanged, RunbooksChanged: runbooksChanged,
