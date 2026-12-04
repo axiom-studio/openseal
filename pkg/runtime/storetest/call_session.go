@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -17,9 +18,11 @@ func RunCallSessionContract(t *testing.T, store models.CallSessionStore) {
 	ctx := context.Background()
 	scope := models.Scope{Kind: "tenant", ID: "1"}
 	start := time.Now().UTC().Truncate(time.Millisecond)
+	finn := models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "finn"}
+	ana := models.ConversationParticipant{Type: models.ConversationParticipantUser, ID: "7"}
 	session := func(id, conversationID string, at time.Time) *models.CallSession {
-		return &models.CallSession{ID: id, Scope: scope, ConversationID: conversationID, Kind: models.CallSessionCall,
-			StartedBy: models.ConversationParticipant{Type: models.ConversationParticipantUser, ID: "7"},
+		return &models.CallSession{ID: id, Scope: scope, ConversationID: conversationID, Kind: models.CallSessionCall, Owner: finn,
+			StartedBy: ana,
 			Status:    models.CallSessionActive, StartMessageID: "start-" + id, Revision: 1, StartedAt: at}
 	}
 	first, second := session("call-1", "chat", start), session("call-2", "chat", start.Add(time.Minute))
@@ -31,12 +34,37 @@ func RunCallSessionContract(t *testing.T, store models.CallSessionStore) {
 	if err := store.SaveCallSession(ctx, session("call-1", "chat", start), 0); !errors.Is(err, models.ErrCallSessionConflict) {
 		t.Fatalf("create twice: %v", err)
 	}
-	listed, err := store.ListCallSessions(ctx, scope, "chat", 10)
-	if err != nil || len(listed) != 2 || listed[0].ID != "call-2" || listed[1].ID != "call-1" {
-		t.Fatalf("list = %v, %v", listed, err)
+	ids := func(filter models.CallSessionFilter) []string {
+		t.Helper()
+		filter.Scope = scope
+		listed, err := store.ListCallSessions(ctx, filter)
+		if err != nil {
+			t.Fatalf("list %+v: %v", filter, err)
+		}
+		out := []string{}
+		for _, s := range listed {
+			out = append(out, s.ID)
+		}
+		return out
 	}
-	if limited, err := store.ListCallSessions(ctx, scope, "chat", 1); err != nil || len(limited) != 1 || limited[0].ID != "call-2" {
-		t.Fatalf("limited list = %v, %v", limited, err)
+	if got := ids(models.CallSessionFilter{ConversationID: "chat", Limit: 10}); !slices.Equal(got, []string{"call-2", "call-1"}) {
+		t.Fatalf("conversation list = %v", got)
+	}
+	if got := ids(models.CallSessionFilter{ConversationID: "chat", Limit: 1}); !slices.Equal(got, []string{"call-2"}) {
+		t.Fatalf("first page = %v", got)
+	}
+	if got := ids(models.CallSessionFilter{ConversationID: "chat", Limit: 10, Before: &models.CallSessionCursor{StartedAt: second.StartedAt, ID: second.ID}}); !slices.Equal(got, []string{"call-1"}) {
+		t.Fatalf("next page = %v", got)
+	}
+	if got := ids(models.CallSessionFilter{StartedBy: &ana, Owner: &finn, Limit: 10}); !slices.Equal(got, []string{"call-2", "call-3", "call-1"}) {
+		t.Fatalf("person's sessions with finn = %v", got)
+	}
+	other := models.ConversationParticipant{Type: models.ConversationParticipantUser, ID: "8"}
+	if got := ids(models.CallSessionFilter{StartedBy: &other, Limit: 10}); len(got) != 0 {
+		t.Fatalf("another person's sessions = %v", got)
+	}
+	if _, err := store.ListCallSessions(ctx, models.CallSessionFilter{Scope: scope, Limit: 10}); !errors.Is(err, models.ErrInvalidCallSession) {
+		t.Fatalf("unfiltered list: %v", err)
 	}
 	if _, err := store.GetCallSession(ctx, models.Scope{Kind: "tenant", ID: "2"}, "call-1"); !errors.Is(err, models.ErrCallSessionNotFound) {
 		t.Fatalf("another scope's session: %v", err)

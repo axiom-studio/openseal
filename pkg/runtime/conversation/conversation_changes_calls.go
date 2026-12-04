@@ -22,7 +22,7 @@ type CallProjection struct {
 
 func (s *ChangeService) listConversationCalls(ctx context.Context, scope models.Scope, conversationID string) (CallProjection, error) {
 	store := s.conversations.store
-	sessions, err := store.ListCallSessions(ctx, scope, conversationID, conversationCallProjectionLimit)
+	sessions, err := store.ListCallSessions(ctx, models.CallSessionFilter{Scope: scope, ConversationID: conversationID, Limit: conversationCallProjectionLimit})
 	if err != nil {
 		return CallProjection{}, err
 	}

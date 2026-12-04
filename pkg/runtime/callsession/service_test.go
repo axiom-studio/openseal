@@ -356,7 +356,7 @@ func TestConcurrentStartsOpenOneSession(t *testing.T) {
 			t.Fatalf("concurrent start: %v", err)
 		}
 	}
-	sessions, err := f.store.ListCallSessions(f.ctx, f.scope, f.conversation.ID, 10)
+	sessions, err := f.store.ListCallSessions(f.ctx, models.CallSessionFilter{Scope: f.scope, ConversationID: f.conversation.ID, Limit: 10})
 	if err != nil || len(sessions) != 1 {
 		t.Fatalf("sessions = %v, %v", sessions, err)
 	}

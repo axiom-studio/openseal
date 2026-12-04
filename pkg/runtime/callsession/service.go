@@ -95,10 +95,14 @@ func (s *Service) Start(ctx context.Context, req StartRequest) (*SessionResult, 
 	case !sameStart(existing, req):
 		return nil, fmt.Errorf("%w: session %s was started with other facts", models.ErrCallSessionConflict, req.CallSessionID)
 	}
+	chat, err := s.conversations.GetConversation(ctx, req.Scope, req.ConversationID)
+	if err != nil {
+		return nil, err
+	}
 	// The session is checked before its call line is posted, so a refused
 	// session leaves nothing behind.
 	session := &models.CallSession{
-		ID: req.CallSessionID, Scope: req.Scope, ConversationID: req.ConversationID, Kind: req.Kind, StartedBy: req.StartedBy,
+		ID: req.CallSessionID, Scope: req.Scope, ConversationID: req.ConversationID, Kind: req.Kind, Owner: chat.Owner, StartedBy: req.StartedBy,
 		BrowserSessionID: strings.TrimSpace(req.BrowserSessionID), Title: strings.TrimSpace(req.Title), Platform: strings.TrimSpace(req.Platform),
 		Status: models.CallSessionActive, Revision: 1, StartedAt: s.now().UTC(),
 	}
