@@ -22,18 +22,18 @@ func TestConversationSystemSectionsStableAcrossRuns(t *testing.T) {
 	conversation := &models.Conversation{ID: "conversation-1", Title: "Launch"}
 	first := &models.AgentRun{ID: "run-1", Kind: models.RunKindConversation, Owner: models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "agent-1"}, Goal: "first", SessionID: "session-1"}
 	second := &models.AgentRun{ID: "run-2", Kind: models.RunKindConversation, Owner: models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "agent-1"}, Goal: "second message", SessionID: "session-1", Revision: 9}
-	a, err := json.Marshal(SystemSections(conversation, first, false))
+	a, err := json.Marshal(SystemSections(conversation, first))
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := json.Marshal(SystemSections(conversation, second, false))
+	b, err := json.Marshal(SystemSections(conversation, second))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(a) != string(b) {
 		t.Fatalf("sections differ across Runs of one session:\n%s\n%s", a, b)
 	}
-	got := conversationSectionIDs(SystemSections(conversation, first, false))
+	got := conversationSectionIDs(SystemSections(conversation, first))
 	if strings.Join(got, ",") != "conversation_channel,conversation_attachments" {
 		t.Fatalf("ids = %v", got)
 	}
@@ -47,17 +47,16 @@ func TestExternalAndTeamSectionsIncludedByConversationKind(t *testing.T) {
 		name         string
 		conversation *models.Conversation
 		run          *models.AgentRun
-		spoken       bool
 		want         string
 	}{
-		{"plain", &models.Conversation{ID: "c"}, agentRun, false, "conversation_channel,conversation_attachments"},
-		{"external", external, agentRun, false, "conversation_channel,conversation_attachments,conversation_external_source"},
-		{"team", &models.Conversation{ID: "c"}, teamRun, false, "conversation_channel,conversation_attachments,team_channel"},
-		{"external team spoken", external, teamRun, true, "conversation_channel,conversation_attachments,conversation_external_source,team_channel,spoken_rules"},
-		{"non-external origin", &models.Conversation{ID: "c", Origin: &models.ConversationReference{Kind: models.ConversationReferenceAgentControl, ID: "agent-1"}}, agentRun, false, "conversation_channel,conversation_attachments"},
+		{"plain", &models.Conversation{ID: "c"}, agentRun, "conversation_channel,conversation_attachments"},
+		{"external", external, agentRun, "conversation_channel,conversation_attachments,conversation_external_source"},
+		{"team", &models.Conversation{ID: "c"}, teamRun, "conversation_channel,conversation_attachments,team_channel"},
+		{"external team", external, teamRun, "conversation_channel,conversation_attachments,conversation_external_source,team_channel"},
+		{"non-external origin", &models.Conversation{ID: "c", Origin: &models.ConversationReference{Kind: models.ConversationReferenceAgentControl, ID: "agent-1"}}, agentRun, "conversation_channel,conversation_attachments"},
 	}
 	for _, tc := range cases {
-		sections := SystemSections(tc.conversation, tc.run, tc.spoken)
+		sections := SystemSections(tc.conversation, tc.run)
 		if got := strings.Join(conversationSectionIDs(sections), ","); got != tc.want {
 			t.Errorf("%s: ids = %s, want %s", tc.name, got, tc.want)
 		}
@@ -67,7 +66,7 @@ func TestExternalAndTeamSectionsIncludedByConversationKind(t *testing.T) {
 			}
 		}
 	}
-	sections := SystemSections(external, teamRun, false)
+	sections := SystemSections(external, teamRun)
 	if sections[2].Text != ExternalSourceRules || sections[3].Text != teamChannelRules {
 		t.Fatalf("external/team texts not used: %+v", sections)
 	}
@@ -78,7 +77,7 @@ func TestSystemSectionsHaveNoFormWords(t *testing.T) {
 	teamRun := &models.AgentRun{ID: "run-1", Owner: models.ObjectiveOwner{Type: models.OwnerTypeTeam, ID: "team-1"}}
 	idPattern := regexp.MustCompile(`^[a-z0-9_.-]{1,64}$`)
 	seen := map[string]bool{}
-	for _, section := range SystemSections(external, teamRun, true) {
+	for _, section := range SystemSections(external, teamRun) {
 		if !idPattern.MatchString(section.ID) || seen[section.ID] {
 			t.Errorf("section id %q is invalid or repeated", section.ID)
 		}
@@ -96,35 +95,3 @@ func TestSystemSectionsHaveNoFormWords(t *testing.T) {
 	}
 }
 
-func TestSpokenRulesSectionKeepsAuthorityCaveat(t *testing.T) {
-	var spoken *models.ModelStepSystemSection
-	sections := SystemSections(&models.Conversation{ID: "c"}, &models.AgentRun{ID: "run-1"}, true)
-	for i := range sections {
-		if sections[i].ID == conversationSectionSpoken {
-			spoken = &sections[i]
-		}
-	}
-	if spoken == nil {
-		t.Fatalf("spoken_rules missing: %v", conversationSectionIDs(sections))
-	}
-	if !strings.HasPrefix(spoken.Text, models.SpokenResponseStyleInstruction) {
-		t.Fatalf("spoken_rules does not start with the spoken style: %q", spoken.Text)
-	}
-	if !strings.HasSuffix(spoken.Text, models.SpokenResponseAuthorityInstruction) {
-		t.Fatalf("spoken_rules lost the authority caveat: %q", spoken.Text)
-	}
-	if !strings.Contains(spoken.Text, "not authenticated approval") {
-		t.Fatalf("spoken_rules must say spoken speech is not approval: %q", spoken.Text)
-	}
-	if !strings.Contains(spoken.Text, "reply with nothing at all") {
-		t.Fatalf("spoken_rules must name the silent final answer: %q", spoken.Text)
-	}
-	if strings.Contains(spoken.Text, "runOutput") {
-		t.Fatalf("spoken_rules kept the old form wording: %q", spoken.Text)
-	}
-	for _, section := range SystemSections(&models.Conversation{ID: "c"}, &models.AgentRun{ID: "run-1"}, false) {
-		if section.ID == conversationSectionSpoken {
-			t.Fatal("spoken_rules included for a written reply")
-		}
-	}
-}
