@@ -49,9 +49,21 @@ type TurnRunnerBinding struct {
 	// SpeakFirst makes the first step's lead text the Run's opening update
 	// (speak_first.go); nil = the lead text is always narration.
 	SpeakFirst *SpeakFirst
+	// Surface narrows the tools the Run's steps declare from the start; the
+	// zero value keeps the catalog's own pinning.
+	Surface ToolSurface
 	// Freshness reports whether the Agent deployment this binding was
 	// resolved from has changed since; nil = the binding never goes stale.
 	Freshness BindingFreshness
+}
+
+// ToolSurface is how much of the authorized catalog a Run's steps declare
+// as tools from the first step. What it leaves out stays loadable with
+// load_capabilities; it never adds or removes authority.
+type ToolSurface struct {
+	// ReadsOnly pins only the capabilities declared read-only, so the
+	// first step's prompt is short.
+	ReadsOnly bool
 }
 
 // BindingFreshness tells the loop that a claim's binding no longer matches

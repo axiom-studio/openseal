@@ -126,7 +126,7 @@ func NewTurnRunner(
 	runner := &TurnRunner{
 		conversations: runtimeconversation.NewService(conversationStore, opts...), conversationStore: conversationStore, coordinator: coordinator,
 		config: normalized, agentTurns: normalized.AgentTurns, now: models.ClockFrom(opts),
-		modules: []TurnModule{spokenturn.New()},
+		modules: []TurnModule{spokenturn.New(spokenturn.DefaultConfig())},
 	}
 	if runs, ok := conversationStore.(models.RunCommandStore); ok {
 		runner.runs = agentrun.NewRunCommandService(runs, opts...)

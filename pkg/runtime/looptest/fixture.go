@@ -495,6 +495,13 @@ func (f *Fixture) planToolEntries(binding *agentrun.TurnRunnerBinding, session *
 // A Team chat returns the routed member's Run.
 func (f *Fixture) StartChat(text string) (*models.Conversation, *models.AgentRun) {
 	f.T.Helper()
+	return f.StartChatIn(text, "")
+}
+
+// StartChatIn is StartChat with the trigger's responseMode ("spoken" for a
+// call turn, "" for a typed message).
+func (f *Fixture) StartChatIn(text, responseMode string) (*models.Conversation, *models.AgentRun) {
+	f.T.Helper()
 	owner := models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: FixtureAgent}
 	if len(f.Config.Team) > 0 {
 		owner = models.ObjectiveOwner{Type: models.OwnerTypeTeam, ID: "team"}
@@ -505,7 +512,7 @@ func (f *Fixture) StartChat(text string) (*models.Conversation, *models.AgentRun
 	if err != nil {
 		f.T.Fatalf("create conversation: %v", err)
 	}
-	message := f.Post(conversation.ID, FixtureUser, text)
+	message := f.PostIn(conversation.ID, FixtureUser, text, responseMode)
 	run := f.ChatRun(conversation, message)
 	if conversation, err = f.Convs.GetConversation(f.Ctx, f.Scope, conversation.ID); err != nil {
 		f.T.Fatal(err)
@@ -567,6 +574,12 @@ func (f *Fixture) PostUser(conversationID, sender, text string) *models.ChannelM
 
 func (f *Fixture) Post(conversationID, sender, text string) *models.ChannelMessage {
 	f.T.Helper()
+	return f.PostIn(conversationID, sender, text, "")
+}
+
+// PostIn is Post with the message's responseMode.
+func (f *Fixture) PostIn(conversationID, sender, text, responseMode string) *models.ChannelMessage {
+	f.T.Helper()
 	conversation, err := f.Convs.GetConversation(f.Ctx, f.Scope, conversationID)
 	if err != nil {
 		f.T.Fatal(err)
@@ -574,7 +587,7 @@ func (f *Fixture) Post(conversationID, sender, text string) *models.ChannelMessa
 	posted, err := f.Convs.PostChannelMessage(f.Ctx, runtimeconversation.PostChannelMessageRequest{
 		Scope: f.Scope, ConversationID: conversationID, ExpectedRevision: conversation.Revision,
 		Sender: models.ConversationParticipant{Type: models.ConversationParticipantUser, ID: sender}, Intent: models.MessageIntentQuestion,
-		Content: text, Audience: models.ConversationAudience{Kind: models.ConversationAudienceChannel},
+		Content: text, Audience: models.ConversationAudience{Kind: models.ConversationAudienceChannel}, ResponseMode: responseMode,
 		IdempotencyKey: fmt.Sprintf("post-%s-%d", sender, conversation.Revision),
 	})
 	if err != nil {

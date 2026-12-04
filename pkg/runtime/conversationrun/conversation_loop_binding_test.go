@@ -76,3 +76,28 @@ func TestConversationLoopBindingAttachesSpokenTurnModule(t *testing.T) {
 		}
 	})
 }
+
+// Golden check: the turn modules leave a typed chat's binding byte-identical
+// to the binding of a runner without them. Only a spoken trigger changes it.
+func TestTypedChatBindingUnchangedByTurnModules(t *testing.T) {
+	forBindingStores(t, func(t *testing.T, f *bindingFixture) {
+		trigger := f.post("typed", "user-1", "What's on today?")
+		run := f.startRun(trigger)
+		with := f.bind(run, bindingProducer{}, runStartStandIn{})
+		modules := f.runner.modules
+		f.runner.modules = nil
+		without := f.bind(run, bindingProducer{}, runStartStandIn{})
+		f.runner.modules = modules
+		if len(modules) == 0 {
+			t.Fatal("the runner has no turn modules")
+		}
+		if !reflect.DeepEqual(moduleView(with), moduleView(without)) {
+			t.Fatalf("typed chat binding changed by the modules:\n%#v\nwant\n%#v", moduleView(with), moduleView(without))
+		}
+	})
+}
+
+// moduleView is what a turn module may change on a binding.
+func moduleView(binding *agentrun.TurnRunnerBinding) []interface{} {
+	return []interface{}{binding.Prompt, binding.Surface, binding.SpeakFirst, binding.Authority, binding.Model, binding.ModelActions}
+}
