@@ -484,11 +484,7 @@ func (r *stepToolRun) capabilities(ctx context.Context) (*modelstep.CapabilitySe
 				return
 			}
 		}
-		config := r.x.claim.CapabilityConfig
-		if r.binding != nil {
-			config = config.ForSurface(r.binding.Surface)
-		}
-		r.set = modelstep.NewPathCapabilitySet(LoopCapabilityCatalog(r.in.Run, r.binding, r.x.claim), path, config)
+		r.set = modelstep.NewPathCapabilitySet(LoopCapabilityCatalog(r.in.Run, r.binding, r.x.claim), path, r.x.claim.CapabilityConfig)
 	})
 	return r.set, r.setErr
 }
