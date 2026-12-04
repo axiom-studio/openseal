@@ -58,16 +58,16 @@ func TestMessageHeaderExactFormat(t *testing.T) {
 			"> Quoting Rio: \"the press list…\"\n" +
 			"(no text)\n" +
 			"Attached: guests.csv (artifact a_1 v2), a_2 (artifact a_2 v1)"
-		if got := renderConversationMessageBody(message, conversationAttributionUser, attached); got != want {
+		if got := renderConversationMessageBody(message, conversationAttributionUser, attached, nil); got != want {
 			t.Fatalf("body\n got %q\nwant %q", got, want)
 		}
 		message.Content = "Can you add Kim?"
 		message.Quote = &models.ChannelMessageQuote{MessageID: "m_40", SenderDisplayName: ""}
-		if got := renderConversationMessageBody(message, conversationAttributionUser, nil); !strings.HasSuffix(got, "\n> Quoting someone: \"\"\nCan you add Kim?") {
+		if got := renderConversationMessageBody(message, conversationAttributionUser, nil, nil); !strings.HasSuffix(got, "\n> Quoting someone: \"\"\nCan you add Kim?") {
 			t.Fatalf("anonymous quote: %q", got)
 		}
 		message.Quote = &models.ChannelMessageQuote{MessageID: "m_40", Unavailable: true}
-		if got := renderConversationMessageBody(message, conversationAttributionUser, nil); strings.Contains(got, "Quoting") {
+		if got := renderConversationMessageBody(message, conversationAttributionUser, nil, nil); strings.Contains(got, "Quoting") {
 			t.Fatalf("unavailable quote rendered: %q", got)
 		}
 	})
@@ -81,12 +81,12 @@ func TestPressedMessageNamesItsSourceForTheAgent(t *testing.T) {
 		References: []models.ConversationReference{{Kind: models.ConversationReferenceArtifact, ID: "app-1", Version: 1}}}
 	want := "[Maya (user u_7) · m_1 · 2026-12-03 18:37 UTC]\nRebuild the board now.\nInputs: {\"symbol\":\"TCS\"}\n" +
 		"(Sent from the app \u201cNSE Stock Board\u201d: pressed \u201cRebuild now\u201d.)"
-	if got := renderConversationMessageBody(message, conversationAttributionUser, nil); got != want {
+	if got := renderConversationMessageBody(message, conversationAttributionUser, nil, nil); got != want {
 		t.Fatalf("body\n got %q\nwant %q", got, want)
 	}
 	message.Content, message.Press = "Card response (quiz \"Capitals\"): picked \"Sydney\" (incorrect)",
 		&models.MessagePress{Kind: models.MessagePressVisual, SourceID: "visual-1", Label: "Answered A: Sydney", Result: models.MessagePressIncorrect}
-	if got := renderConversationMessageBody(message, conversationAttributionUser, nil); !strings.HasSuffix(got, "\n(Sent from the visual: pressed \u201cAnswered A: Sydney\u201d, incorrect.)") {
+	if got := renderConversationMessageBody(message, conversationAttributionUser, nil, nil); !strings.HasSuffix(got, "\n(Sent from the visual: pressed \u201cAnswered A: Sydney\u201d, incorrect.)") {
 		t.Fatalf("visual press: %q", got)
 	}
 }
@@ -178,7 +178,7 @@ func TestAttachmentPartsBudgetsAndImageRefs(t *testing.T) {
 	session := &models.AgentSession{ID: "session-1", Scope: f.scope, AgentID: "a_1"}
 	reader := &AttachmentReader{artifacts: f.store, content: f.content}
 
-	entry := readConversationMessageEntry(t.Context(), reader, conversation, session, "run-1", message, false)
+	entry := readConversationMessageEntry(t.Context(), reader, conversation, session, "run-1", message, false, nil)
 	if err := entry.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestMessageEntryStaysWithinUserEntryCap(t *testing.T) {
 	message := &models.ChannelMessage{ID: "m_1", Scope: f.scope, ConversationID: "chat", Sequence: 1,
 		Sender: models.ConversationParticipant{Type: models.ConversationParticipantUser, ID: "u"}, Content: strings.Repeat("c", 65536), CreatedAt: time.Now(), References: refs}
 	reader := &AttachmentReader{artifacts: f.store, content: f.content}
-	entry := readConversationMessageEntry(t.Context(), reader, &models.Conversation{ID: "chat", Scope: f.scope}, &models.AgentSession{ID: "s", Scope: f.scope}, "run", message, false)
+	entry := readConversationMessageEntry(t.Context(), reader, &models.Conversation{ID: "chat", Scope: f.scope}, &models.AgentSession{ID: "s", Scope: f.scope}, "run", message, false, nil)
 	if err := entry.Validate(); err != nil {
 		t.Fatalf("a full message with full attachments must still be a valid entry: %v", err)
 	}
@@ -265,7 +265,7 @@ func TestMessageEntryWithoutReaderHasOnlyTheText(t *testing.T) {
 	message := &models.ChannelMessage{ID: "m_2", Scope: conversationTestArtifact().Scope, ConversationID: "chat", Sequence: 2,
 		Sender: models.ConversationParticipant{Type: models.ConversationParticipantAgent, ID: "a_9"}, SenderDisplayName: "Rio", Content: "Done.",
 		CreatedAt: time.Date(2026, 11, 7, 9, 0, 0, 0, time.UTC)}
-	entry := readConversationMessageEntry(t.Context(), nil, nil, &models.AgentSession{ID: "s", AgentID: "a_1"}, "run", message, true)
+	entry := readConversationMessageEntry(t.Context(), nil, nil, &models.AgentSession{ID: "s", AgentID: "a_1"}, "run", message, true, nil)
 	if err := entry.Validate(); err != nil {
 		t.Fatal(err)
 	}

@@ -345,6 +345,7 @@ func (r *loopBindingResolution) identity(actionDeploymentID string) *agentrun.Tu
 	binding := &agentrun.TurnRunnerBinding{
 		DeploymentID: r.deployment.ID, ActionDeploymentID: actionDeploymentID,
 		DefinitionID: r.definition.ID, DefinitionVersion: r.definition.Version,
+		Commands:          r.definition.Commands,
 		BudgetReservation: models.BudgetUsage{Turns: 1},
 		ModelCredential:   deploymentModelCredential(r.deployment),
 	}

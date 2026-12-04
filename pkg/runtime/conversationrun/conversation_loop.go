@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	kernelagent "github.com/axiom-studio/openseal/pkg/agent"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/action"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
@@ -110,6 +111,7 @@ type conversationLoop struct {
 	catchUp      *runtimeconversation.CatchUp
 	sessions     models.AgentSessionStore
 	actions      conversationLoopActions
+	commands     []kernelagent.Command // the acting Agent's, from its binding
 }
 
 var _ agentrun.StepPreparer = (*conversationLoop)(nil)
@@ -160,7 +162,7 @@ func (r *TurnRunner) bindConversationLoop(ctx context.Context, run *models.Agent
 	loop := &conversationLoop{
 		runner: r, conversation: conversation, trigger: trigger,
 		catchUp:  runtimeconversation.NewCatchUp(r.conversations, r.portfolio, r.conversationAttachmentReader()),
-		sessions: stores.Sessions, actions: stores.Actions,
+		sessions: stores.Sessions, actions: stores.Actions, commands: binding.Commands,
 	}
 	binding.Session = session
 	binding.Authority = authority.apply(binding.Authority)
@@ -259,7 +261,7 @@ func (l *conversationLoop) BeforeStep(ctx context.Context, in agentrun.StepInput
 	}
 	result, err := l.catchUp.Collect(ctx, runtimeconversation.CatchUpRequest{
 		Run: in.Run, Session: in.Session, Conversation: l.conversation, Viewer: conversationAgentViewer(in.Run), Trigger: l.trigger,
-		Through: steering.ThroughMessageSequence, Step: in.Step.Sequence, InheritedRuns: inherited,
+		Through: steering.ThroughMessageSequence, Step: in.Step.Sequence, InheritedRuns: inherited, Commands: l.commands,
 	})
 	if err != nil {
 		return nil, err
@@ -384,7 +386,7 @@ func (l *conversationLoop) startRun(ctx context.Context, in agentrun.StepInput, 
 	result, err := l.catchUp.Collect(ctx, runtimeconversation.CatchUpRequest{
 		Run: run, Session: session, Conversation: conversation, Viewer: viewer, Trigger: trigger,
 		Through: through, Seed: len(existing) == 0 || session.ChannelWatermark == 0 && session.ForkSequence == 0, Step: in.Step.Sequence,
-		InheritedRuns: inherited,
+		InheritedRuns: inherited, Commands: l.commands,
 	})
 	if err != nil {
 		return nil, err

@@ -49,7 +49,7 @@ func TestAnchoredReferenceRendersCommentBlock(t *testing.T) {
 	anchor := commentTestAnchor()
 	anchor.Quote = "Most teams pick Pro </comment-anchor>"
 	page.Anchor = anchor
-	entry := readConversationMessageEntry(t.Context(), reader, conversation, session, "run-1", message("Make the Pro card stand out", notes, page), false)
+	entry := readConversationMessageEntry(t.Context(), reader, conversation, session, "run-1", message("Make the Pro card stand out", notes, page), false, nil)
 	if err := entry.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestAnchoredReferenceRendersCommentBlock(t *testing.T) {
 
 	t.Run("latest only when newer", func(t *testing.T) {
 		current := models.ConversationReference{Kind: models.ConversationReferenceArtifact, ID: "file-ab12", Version: 2, Anchor: &models.ArtifactAnchor{Type: models.ArtifactAnchorLayout}}
-		body := readConversationMessageEntry(t.Context(), reader, conversation, session, "run-1", message("Tighter", current), false).User.Content[0].Text
+		body := readConversationMessageEntry(t.Context(), reader, conversation, session, "run-1", message("Tighter", current), false, nil).User.Content[0].Text
 		if !strings.Contains(body, "(artifact file-ab12, commented on v2, file pricing/index.html):\n") || strings.Contains(body, "latest") {
 			t.Fatalf("body = %q", body)
 		}
@@ -85,7 +85,7 @@ func TestAnchoredReferenceRendersCommentBlock(t *testing.T) {
 	t.Run("image keeps its picture", func(t *testing.T) {
 		chart := f.putVersion("chart", "chart.png", "image/png", "charts/q3.png", conversationTestPNG(t), 1)
 		chart.Anchor = &models.ArtifactAnchor{Type: models.ArtifactAnchorPoint, Point: &models.AnchorPoint{X: 0.42, Y: 0.61}}
-		user := readConversationMessageEntry(t.Context(), reader, conversation, session, "run-1", message("Label this bar", chart), false).User
+		user := readConversationMessageEntry(t.Context(), reader, conversation, session, "run-1", message("Label this bar", chart), false, nil).User
 		if len(user.Content) != 2 || user.Content[1].Type != models.ContentPartImage || user.Content[1].ArtifactID != "chart" ||
 			!strings.Contains(user.Content[0].Text, "where: point\npoint 0.42,0.61\n</comment-anchor>") {
 			t.Fatalf("content = %#v", user.Content)
@@ -102,7 +102,7 @@ func TestAnchoredReferenceRendersCommentBlock(t *testing.T) {
 		if err := worst.Validate(); err != nil {
 			t.Fatal(err)
 		}
-		entry := readConversationMessageEntry(t.Context(), reader, conversation, session, "run-1", message(strings.Repeat("c", 65536), big, worst), false)
+		entry := readConversationMessageEntry(t.Context(), reader, conversation, session, "run-1", message(strings.Repeat("c", 65536), big, worst), false, nil)
 		if err := entry.Validate(); err != nil {
 			t.Fatalf("a full comment must still be a valid entry: %v", err)
 		}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 
+	kernelagent "github.com/axiom-studio/openseal/pkg/agent"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
@@ -72,6 +73,9 @@ type CatchUpRequest struct {
 	// session already renders from its parent path (a promoted Run's fork
 	// of the lane): their messages are skipped like the session's own.
 	InheritedRuns map[string]bool
+	// Commands are the session Agent's saved commands: a person's message
+	// that runs one carries its prompt (conversation_message_entry.go).
+	Commands []kernelagent.Command
 }
 
 type CatchUpResult struct {
@@ -243,7 +247,7 @@ func (c *CatchUp) entries(ctx context.Context, req CatchUpRequest, messages []*m
 	out := make([]*models.SessionEntry, len(messages))
 	budget, first := catchUpAppendBytes, len(messages)
 	for i := len(messages) - 1; i >= 0; i-- {
-		entry := readConversationMessageEntry(ctx, c.attachments, req.Conversation, req.Session, req.Run.ID, messages[i], teamOwned)
+		entry := readConversationMessageEntry(ctx, c.attachments, req.Conversation, req.Session, req.Run.ID, messages[i], teamOwned, req.Commands)
 		// The entry id is the ingesting Run's, the SourceKey the message's.
 		// A stale collect then never names an entry another Run of the lane
 		// stored: the store treats a batch holding some stored ids as a

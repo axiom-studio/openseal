@@ -3,6 +3,7 @@ package agentrun
 import (
 	"context"
 
+	kernelagent "github.com/axiom-studio/openseal/pkg/agent"
 	"github.com/axiom-studio/openseal/pkg/capability"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/skill"
@@ -17,13 +18,16 @@ type TurnRunnerBinding struct {
 	ActionDeploymentID string
 	DefinitionID       string
 	DefinitionVersion  string
-	ModelProvider      string
-	Model              string
-	ModelActions       []capability.ModelAction
-	RunbookOperations  []HostedRunbookOperation
-	PreparedRuntimes   []PreparedSkillRuntime
-	InputContextRefs   []string
-	BudgetReservation  models.BudgetUsage
+	// Commands are the Agent definition's saved commands. A chat Run's
+	// catch-up gives a person's "/name" message the command's prompt.
+	Commands          []kernelagent.Command
+	ModelProvider     string
+	Model             string
+	ModelActions      []capability.ModelAction
+	RunbookOperations []HostedRunbookOperation
+	PreparedRuntimes  []PreparedSkillRuntime
+	InputContextRefs  []string
+	BudgetReservation models.BudgetUsage
 	// ModelCredential is the deployment's model binding
 	// (deploymentModelCredential); kernel-issued model calls outside the
 	// step, such as the evidence grounding review, send it. nil on desktop.
