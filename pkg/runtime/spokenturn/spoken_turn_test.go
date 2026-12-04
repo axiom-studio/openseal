@@ -11,7 +11,7 @@ import (
 
 func chatBinding() *agentrun.TurnRunnerBinding {
 	return &agentrun.TurnRunnerBinding{
-		DeploymentID: "agent-1", Model: "axiomcloud/automatic",
+		DeploymentID: "agent-1", Model: "axiomcloud/automatic", Authority: agentrun.ControlAuthority{AgentID: "agent-1", VisualAllowed: true},
 		Prompt: agentrun.PromptContribution{Sections: []models.ModelStepSystemSection{{ID: "conversation_channel", Title: "Chat channel", Text: "rules"}}},
 	}
 }
@@ -42,7 +42,10 @@ func TestModuleAddsSpokenReplyRules(t *testing.T) {
 		t.Fatalf("sections = %#v", sections)
 	}
 	text := sections[1].Text
-	for _, want := range []string{"response channel is spoken audio", "reply with nothing at all", "not authenticated approval"} {
+	if binding.Authority.VisualAllowed {
+		t.Fatal("a spoken Run may still show visuals")
+	}
+	for _, want := range []string{"response channel is spoken audio", "no visual blocks", "one short sentence you say before using tools", "reply with nothing at all", "not authenticated approval"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("spoken_rules lacks %q: %q", want, text)
 		}
