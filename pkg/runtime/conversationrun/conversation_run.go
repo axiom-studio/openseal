@@ -69,6 +69,9 @@ type Scheduler struct {
 	// and runs, for the reads the services do not offer.
 	conversationStore models.ConversationStore
 	runStore          models.RunCommandStore
+	// forks ends a Run's subagent wait for a new message; nil when the run
+	// store keeps no dependency groups (no Run can wait on one then).
+	forks *agentrun.RunForkCoordinator
 	// now is the clock the scheduler gives the services it builds later.
 	now func() time.Time
 }
@@ -90,7 +93,12 @@ func NewScheduler(
 	if err != nil {
 		return nil, err
 	}
+	var forks *agentrun.RunForkCoordinator
+	if store, ok := runStore.(models.RunForkStore); ok {
+		forks = agentrun.NewRunForkCoordinator(store, opts...)
+	}
 	return &Scheduler{
+		forks:             forks,
 		conversations:     runtimeconversation.NewService(conversationStore, opts...),
 		runs:              agentrun.NewRunCommandService(runStore, opts...),
 		conversationStore: conversationStore,

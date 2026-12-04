@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"time"
 
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/portfolio"
@@ -38,6 +39,9 @@ type CreateRunWaitRequest struct {
 	ToolTransition           *models.ToolEntryTransitionRequest
 	RequireInterventionCount *int
 	Actor                    models.ActivityActor
+	// EndsOnMessage lets a new chat message for the source end the wait
+	// early (EndWaitForMessage); the targets keep running.
+	EndsOnMessage bool
 }
 
 // WaitGroupID is the id of the wait group of waitID.
@@ -87,7 +91,7 @@ func (c *RunForkCoordinator) CreateWait(ctx context.Context, req CreateRunWaitRe
 	}
 	parked := models.CloneAgentRun(source)
 	parked.Status = models.AgentRunStatusWaitingForDependency
-	parked.WakeCondition = &models.WakeCondition{Type: "run_dependencies", Reference: groupID}
+	parked.WakeCondition = &models.WakeCondition{Type: "run_dependencies", Reference: groupID, EndsOnMessage: req.EndsOnMessage}
 	parked.Revision++
 	parked.UpdatedAt = now
 	parked.LeaseOwner = ""
@@ -123,6 +127,85 @@ func (c *RunForkCoordinator) CreateWait(ctx context.Context, req CreateRunWaitRe
 		}
 	}
 	return result, nil
+}
+
+// waitEndedByMessageKey marks, in an edge's Result, an edge closed because
+// a new message ended the wait while its target was still running.
+const waitEndedByMessageKey = "endedByMessage"
+
+// EndWaitForMessage ends source's wait early for a new chat message
+// (WakeCondition.EndsOnMessage): every open edge of the wait group is closed
+// as canceled, marked with the message, and the last one wakes the source
+// through the usual dependency resolution. The target Runs are not touched;
+// they keep running and report their end the way they would without the
+// wait. A wait that does not end on a message, one already resolved, and one
+// created after the message (the Run has read it) are left alone. It
+// reports whether it closed an edge; a repeat after a partial end finishes
+// it.
+func (c *RunForkCoordinator) EndWaitForMessage(ctx context.Context, source *models.AgentRun, messageID string, messageAt time.Time) (bool, error) {
+	if c == nil || c.store == nil {
+		return false, errors.New("run fork store is not configured")
+	}
+	if source == nil || source.Status != models.AgentRunStatusWaitingForDependency || source.WakeCondition == nil ||
+		!source.WakeCondition.EndsOnMessage || source.WakeCondition.Type != "run_dependencies" || source.WakeCondition.Reference == "" {
+		return false, nil
+	}
+	ended := false
+	for attempt := 0; attempt < 4; attempt++ {
+		group, err := c.store.GetRunDependencyGroup(ctx, source.Scope, source.WakeCondition.Reference)
+		if errors.Is(err, models.ErrDependencyGroupNotFound) {
+			return ended, nil
+		}
+		if err != nil {
+			return ended, err
+		}
+		if group == nil || group.SourceRunID != source.ID || group.Status != models.RunDependencyGroupWaiting || group.CreatedAt.After(messageAt) {
+			return ended, nil
+		}
+		edges, err := c.store.ListRunDependencies(ctx, source.Scope, group.ID)
+		if err != nil {
+			return ended, err
+		}
+		conflict := false
+		for _, edge := range edges {
+			if edge.State != models.RunDependencyStatePending && edge.State != models.RunDependencyStateRunning {
+				continue
+			}
+			_, err := portfolio.NewDependencyCoordinator(c.store, models.WithClock(c.now)).ResolveRunDependency(ctx, portfolio.ResolveRunDependencyRequest{
+				Scope: source.Scope, GroupID: group.ID, DependencyID: edge.ID, ExpectedDependencyRevision: edge.Revision,
+				State: models.RunDependencyStateCanceled, Result: map[string]interface{}{waitEndedByMessageKey: messageID},
+				Error: "the wait ended early: a new message arrived", Visibility: models.ActivityVisibilityPrivate,
+				Actor: models.ActivityActor{Type: "system", ID: "run-fork-coordinator"},
+			})
+			switch {
+			case err == nil:
+				ended = true
+			case errors.Is(err, models.ErrRevisionConflict), errors.Is(err, models.ErrDependencyConflict), errors.Is(err, models.ErrInvalidRunTransition):
+				// A target ended at the same moment; read the group again.
+				conflict = true
+			default:
+				return ended, err
+			}
+			if conflict {
+				break
+			}
+		}
+		if !conflict {
+			return ended, nil
+		}
+	}
+	return ended, fmt.Errorf("end wait of run %s: %w", source.ID, models.ErrRevisionConflict)
+}
+
+// WaitEndedByMessage reports whether a wait group's edges were closed by
+// EndWaitForMessage.
+func WaitEndedByMessage(edges []*models.RunDependency) bool {
+	for _, edge := range edges {
+		if edge != nil && edge.State == models.RunDependencyStateCanceled && edge.Result[waitEndedByMessageKey] != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // resolveSourceWait resolves child's edge in the wait group its parent is
