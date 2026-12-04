@@ -213,7 +213,7 @@ func TestControlAuthorityFinalModesAndDeterministicRuns(t *testing.T) {
 		visual  bool
 	}{
 		"default": {map[string]interface{}{}, agentrun.FinalModeDefault, true},
-		"spoken":  {map[string]interface{}{"responseMode": "spoken"}, agentrun.FinalModeSpoken, false},
+		"spoken":  {map[string]interface{}{"responseMode": "spoken"}, agentrun.FinalModeSpoken, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			authority := resolveControlAuthorityForTest(t, AuthorityInput{
