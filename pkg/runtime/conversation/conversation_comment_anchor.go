@@ -20,6 +20,7 @@ const maxCommentAnchorPathLen = 512
 const (
 	commentedFile  = "file"
 	commentedApp   = "app"
+	commentedSite  = "site"
 	commentedImage = "image"
 )
 
@@ -28,6 +29,8 @@ const (
 func (r *AttachmentReader) describeCommented(ctx context.Context, artifact *models.Artifact, attached *conversationAttachedArtifact) {
 	mediaType, _, _ := mime.ParseMediaType(artifact.MediaType)
 	switch {
+	case isConversationAppArtifact(artifact) && isConversationSiteArtifact(artifact):
+		attached.Kind = commentedSite
 	case isConversationAppArtifact(artifact):
 		attached.Kind = commentedApp
 	case mediaType == "image/png" || mediaType == "image/jpeg":
@@ -62,8 +65,8 @@ func renderCommentAnchor(attached conversationAttachedArtifact) string {
 	}
 	if path := models.TruncateUTF8(attached.Path, maxCommentAnchorPathLen); path != "" {
 		label := "file"
-		if attached.Kind == commentedApp {
-			label = "app"
+		if attached.Kind == commentedApp || attached.Kind == commentedSite {
+			label = attached.Kind
 		}
 		about = append(about, label+" "+esc(path))
 	}
@@ -146,6 +149,8 @@ func commentAnchorNextStep(kind string) string {
 	switch kind {
 	case commentedApp:
 		return "Change that spot in place, then call save_app again so the app gets a new version."
+	case commentedSite:
+		return "Change that spot in place, then call save_site again so the site gets a new version."
 	default:
 		return "Change that spot in place, then link the file again in your answer so it gets a new version."
 	}
@@ -156,7 +161,7 @@ func commentAnchorNextStep(kind string) string {
 // escapes longest, the largest version, and the longest closing line.
 func commentAnchorReserve(ref models.ConversationReference) int {
 	worst := 0
-	for _, kind := range []string{commentedFile, commentedApp} {
+	for _, kind := range []string{commentedFile, commentedApp, commentedSite} {
 		worst = max(worst, len(renderCommentAnchor(conversationAttachedArtifact{
 			ID: ref.ID, Version: ref.Version, Latest: math.MaxInt64, Kind: kind, Anchor: ref.Anchor,
 			Name: strings.Repeat("&", conversationAttachedNameBytes), Path: strings.Repeat("&", maxCommentAnchorPathLen),

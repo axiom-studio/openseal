@@ -23,11 +23,11 @@ func (e *Engine) evaluateAgentActionAuthority(ctx context.Context, input action.
 		(input.Bound.Action.SideEffect == capability.SideEffectNone || input.Bound.Action.SideEffect == capability.SideEffectRead) {
 		return action.PolicyDecision{Disposition: action.DispositionAllow, Reason: "read-only action"}, nil
 	}
-	// These host-owned actions create bounded conversation artifacts or write
-	// the asking person's own app database. Public app publication and all
-	// unrelated writes still follow approval policy.
-	if input.Bound.Definition.ID == builtin.SkillID && input.Bound.Definition.Version == builtin.SkillVersion &&
-		(input.Bound.Action.Name == builtin.GenerateImage || input.Bound.Action.Name == builtin.GenerateVideo || input.Bound.Action.Name == builtin.SaveApp || input.Bound.Action.Name == builtin.Database || input.Bound.Action.Name == builtin.FindImage) {
+	// These host-owned actions create bounded conversation artifacts, save
+	// the Agent's own private apps or write the asking person's own project
+	// database. Public site publication and all unrelated writes still follow
+	// approval policy.
+	if input.Bound.Definition.ID == builtin.SkillID && input.Bound.Definition.Version == builtin.SkillVersion && boundedBuiltinAction(input.Bound.Action.Name) {
 		return action.PolicyDecision{Disposition: action.DispositionAllow, Reason: "create bounded conversation artifact"}, nil
 	}
 	// Remembering the asking user's own picture style changes only how their
@@ -151,4 +151,14 @@ func resourceWithinPrefix(resource, prefix string) bool {
 		return false
 	}
 	return strings.HasSuffix(allowedPath, "/") || len(candidatePath) == len(allowedPath) || candidatePath[len(allowedPath)] == '/'
+}
+
+// boundedBuiltinAction reports whether a built-in action only makes or
+// changes something private to this chat, this Agent or the asking person.
+func boundedBuiltinAction(name string) bool {
+	switch name {
+	case builtin.GenerateImage, builtin.GenerateVideo, builtin.SaveSite, builtin.SaveApp, builtin.OpenApp, builtin.Database, builtin.FindImage:
+		return true
+	}
+	return false
 }

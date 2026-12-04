@@ -21,12 +21,14 @@ func TestBoundedConversationArtifactsDoNotRequireApproval(t *testing.T) {
 	}{
 		{"generated image", builtin.SkillDefinition(), builtin.GenerateImage, ActionDispositionAllow},
 		{"generated video", builtin.SkillDefinition(), builtin.GenerateVideo, ActionDispositionAllow},
-		{"private app", builtin.SkillDefinition(), builtin.SaveApp, ActionDispositionAllow},
+		{"private site", builtin.SkillDefinition(), builtin.SaveSite, ActionDispositionAllow},
+		{"agent app", builtin.SkillDefinition(), builtin.SaveApp, ActionDispositionAllow},
+		{"open app", builtin.SkillDefinition(), builtin.OpenApp, ActionDispositionAllow},
 		{"app database", builtin.SkillDefinition(), builtin.Database, ActionDispositionAllow},
 		{"find place", builtin.SkillDefinition(), builtin.FindPlace, ActionDispositionAllow},
 		{"find image", builtin.SkillDefinition(), builtin.FindImage, ActionDispositionAllow},
 		{"picture style", builtin.SkillDefinition(), builtin.SetImageStyle, ActionDispositionAllow},
-		{"public app", builtin.SkillDefinition(), builtin.PublishApp, ActionDispositionRequireApproval},
+		{"public site", builtin.SkillDefinition(), builtin.PublishSite, ActionDispositionRequireApproval},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			decision, policyErr := engine.evaluateAgentActionAuthority(t.Context(), ActionPolicyInput{
