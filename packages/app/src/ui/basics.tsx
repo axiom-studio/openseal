@@ -20,12 +20,12 @@ function useKitFonts(): void {
 
 export interface PageProps extends Anchored {
   children: ReactNode;
-  /** How wide the content may grow: "narrow" for reading, "wide" (default) for boards and tables, "full" for edge to edge. */
+  /** How wide the content may grow: "full" (default) fills the frame the app is shown in, "wide" stops at 1200px, "narrow" is for reading. */
   width?: "narrow" | "wide" | "full";
 }
 
 /** The app's root: background, fonts, padding and the reading width. */
-export function Page({ children, width = "wide", anchor }: PageProps) {
+export function Page({ children, width = "full", anchor }: PageProps) {
   useKitFonts();
   const name = anchor ?? "page";
   return <div className="sui-page" data-width={width} data-anchor={name}><div className="sui-page-inner">{children}</div></div>;

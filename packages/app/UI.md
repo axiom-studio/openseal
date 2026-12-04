@@ -34,7 +34,7 @@ colours, fonts, corners and light or dark. The kit's components and every
 
 | Component | Key props |
 | --- | --- |
-| `Page` | `width?: "narrow" \| "wide" \| "full"` |
+| `Page` | `width?: "full" (default, fills the frame) \| "wide" (stops at 1200px) \| "narrow"` |
 | `Header` | `title`, `subtitle?`, `actions?` |
 | `Section` | `title?`, `actions?`, `layout?: "stack" \| "row" \| "grid"` |
 | `Board<T>` | `columns: {id, title, hint?}[]`, `items: T[]`, `groupBy` (a string field of T), `card: item => {title, subtitle?, meta?, children?}`, `onOpen?(item)`, `onMove?(item, toColumn)`, `emptyColumn?` |
