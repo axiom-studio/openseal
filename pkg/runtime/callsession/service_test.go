@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -149,6 +150,7 @@ func TestALineWithoutResponseIsASystemRow(t *testing.T) {
 	f := newCallFixture(t)
 	request := f.startRequest("meeting-1", models.CallSessionMeeting)
 	request.BrowserSessionID, request.Line.RequiresResponse, request.Line.Content = "browser-1", false, "Joined the meeting."
+	request.Title, request.Platform = " Courses ", "Google Meet"
 	started, err := f.calls.Start(f.ctx, request)
 	if err != nil {
 		t.Fatal(err)
@@ -156,8 +158,18 @@ func TestALineWithoutResponseIsASystemRow(t *testing.T) {
 	if line := started.Message.Message; line.Intent != models.MessageIntentSystem || line.RequiresResponse {
 		t.Fatalf("meeting line = %+v", line)
 	}
-	if started.Session.BrowserSessionID != "browser-1" || started.Session.Kind != models.CallSessionMeeting {
+	if started.Session.BrowserSessionID != "browser-1" || started.Session.Kind != models.CallSessionMeeting ||
+		started.Session.Title != "Courses" || started.Session.Platform != "Google Meet" {
 		t.Fatalf("meeting session = %+v", started.Session)
+	}
+	request.Title = "Other meeting"
+	if _, err := f.calls.Start(f.ctx, request); !errors.Is(err, models.ErrCallSessionConflict) {
+		t.Fatalf("restart under another title: %v", err)
+	}
+	request.Title = strings.Repeat("x", models.MaximumCallLabelBytes+1)
+	request.CallSessionID, request.Line.IdempotencyKey = "meeting-2", "meeting-2:start"
+	if _, err := f.calls.Start(f.ctx, request); !errors.Is(err, models.ErrInvalidCallSession) {
+		t.Fatalf("overlong title: %v", err)
 	}
 }
 
