@@ -488,12 +488,39 @@ type ToolEntry struct {
 	SurfacedTools []SurfacedTool `json:"surfacedTools,omitempty"`
 	// LoadedInstructions (load_capabilities only) are the canonical IDs of
 	// the instructions and runbooks whose text the load result carried.
-	LoadedInstructions []string        `json:"loadedInstructions,omitempty"`
-	OriginRef          string          `json:"originRef,omitempty"` // "command:<entryId>"
-	PinnedRun          json.RawMessage `json:"pinnedRun,omitempty"`
-	Directive          json.RawMessage `json:"directive,omitempty"` // ToolCallDirective (deterministic producers)
-	StartedAt          *time.Time      `json:"startedAt,omitempty"`
-	CompletedAt        *time.Time      `json:"completedAt,omitempty"`
+	LoadedInstructions []string `json:"loadedInstructions,omitempty"`
+	// Supersession is stamped when the entry is planned, from the governed
+	// action's Supersedes declaration. The model's view replaces this
+	// entry's result with a stub once a later entry of the same group
+	// succeeds with the same key (ProjectSessionPath R4); the stored result never
+	// changes.
+	Supersession *ToolSupersession `json:"supersession,omitempty"`
+	OriginRef    string            `json:"originRef,omitempty"` // "command:<entryId>"
+	PinnedRun    json.RawMessage   `json:"pinnedRun,omitempty"`
+	Directive    json.RawMessage   `json:"directive,omitempty"` // ToolCallDirective (deterministic producers)
+	StartedAt    *time.Time        `json:"startedAt,omitempty"`
+	CompletedAt  *time.Time        `json:"completedAt,omitempty"`
+}
+
+// ToolSupersession is a tool entry's copy of its action's result
+// supersession declaration. Entries supersede each other only within one
+// Group: the same skill, action (and binding tool) on the same binding.
+// KeyFields are top-level fields of the result's output whose values form
+// the key.
+type ToolSupersession struct {
+	Group     string   `json:"group"`
+	Action    string   `json:"action"`
+	KeyFields []string `json:"keyFields"`
+}
+
+// Clone returns a deep copy; nil stays nil.
+func (s *ToolSupersession) Clone() *ToolSupersession {
+	if s == nil {
+		return nil
+	}
+	out := *s
+	out.KeyFields = cloneStrings(s.KeyFields)
+	return &out
 }
 
 type ToolResultStatus string

@@ -177,6 +177,7 @@ func CloneSessionEntry(in *SessionEntry) *SessionEntry {
 		tool.Control = CloneRawMessage(in.Tool.Control)
 		tool.SurfacedTools = CloneSurfacedTools(in.Tool.SurfacedTools)
 		tool.LoadedInstructions = cloneStrings(in.Tool.LoadedInstructions)
+		tool.Supersession = in.Tool.Supersession.Clone()
 		tool.PinnedRun = CloneRawMessage(in.Tool.PinnedRun)
 		tool.Directive = CloneRawMessage(in.Tool.Directive)
 		tool.StartedAt = cloneTimePtr(in.Tool.StartedAt)
