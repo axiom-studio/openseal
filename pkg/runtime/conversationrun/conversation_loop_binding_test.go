@@ -101,5 +101,5 @@ func TestTypedChatBindingUnchangedByTurnModules(t *testing.T) {
 
 // moduleView is what a turn module may change on a binding.
 func moduleView(binding *agentrun.TurnRunnerBinding) []interface{} {
-	return []interface{}{binding.Prompt, binding.Surface, binding.Routing, binding.SpokenUpdates, binding.Authority, binding.Model, binding.ModelActions}
+	return []interface{}{binding.Prompt, binding.Routing, binding.SpokenUpdates, binding.Authority, binding.Model, binding.ModelActions}
 }
