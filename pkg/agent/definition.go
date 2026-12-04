@@ -136,6 +136,7 @@ type AgentDefinition struct {
 	Runbook             *runbook.Definition    `json:"runbook,omitempty"`
 	Channels            []ChannelRoute         `json:"channels,omitempty"`
 	Commands            []Command              `json:"commands,omitempty"`
+	Apps                []AgentApp             `json:"apps,omitempty"`
 	Amendments          AmendmentPolicy        `json:"amendments,omitempty"`
 	Provenance          DefinitionProvenance   `json:"provenance,omitempty"`
 	Digest              string                 `json:"digest,omitempty"`
@@ -275,6 +276,9 @@ func (d *AgentDefinition) Validate() error {
 		seenTemplates[template.ID] = true
 	}
 	if err := validateCommands(d.Commands); err != nil {
+		return err
+	}
+	if err := validateApps(d.Apps); err != nil {
 		return err
 	}
 	for name, ceiling := range d.Authority.BudgetCeilings {
