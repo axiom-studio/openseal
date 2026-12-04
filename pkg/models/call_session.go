@@ -49,6 +49,9 @@ const (
 	CallSessionEnded  CallSessionStatus = "ended"
 )
 
+// MaximumCallLabelBytes bounds a session's title and platform.
+const MaximumCallLabelBytes = 200
+
 // MaximumCallEndReasonBytes bounds the host's end reason ("hangup",
 // "meeting_left", "error").
 const MaximumCallEndReasonBytes = 64
@@ -62,15 +65,19 @@ type CallSession struct {
 	// meeting; that act is the consent to listen.
 	StartedBy ConversationParticipant `json:"startedBy"`
 	// BrowserSessionID is the browser session a meeting's audio runs through.
-	BrowserSessionID string            `json:"browserSessionId,omitempty"`
-	Status           CallSessionStatus `json:"status"`
-	StartMessageID   string            `json:"startMessageId,omitempty"`
-	EndMessageID     string            `json:"endMessageId,omitempty"`
-	EndReason        string            `json:"endReason,omitempty"`
-	Summary          *CallSummary      `json:"summary,omitempty"`
-	Revision         int64             `json:"revision"`
-	StartedAt        time.Time         `json:"startedAt"`
-	EndedAt          *time.Time        `json:"endedAt,omitempty"`
+	BrowserSessionID string `json:"browserSessionId,omitempty"`
+	// Title and Platform name a meeting as its host saw it ("Courses",
+	// "Google Meet"); a call from a chat has neither.
+	Title          string            `json:"title,omitempty"`
+	Platform       string            `json:"platform,omitempty"`
+	Status         CallSessionStatus `json:"status"`
+	StartMessageID string            `json:"startMessageId,omitempty"`
+	EndMessageID   string            `json:"endMessageId,omitempty"`
+	EndReason      string            `json:"endReason,omitempty"`
+	Summary        *CallSummary      `json:"summary,omitempty"`
+	Revision       int64             `json:"revision"`
+	StartedAt      time.Time         `json:"startedAt"`
+	EndedAt        *time.Time        `json:"endedAt,omitempty"`
 }
 
 // CallSummary is what an ended session said, counted by the kernel from
@@ -97,6 +104,11 @@ func (s *CallSession) Validate() error {
 	}
 	if err := s.StartedBy.Validate(); err != nil || s.StartedBy.Type != ConversationParticipantUser {
 		return fmt.Errorf("%w: a session is started by a person", ErrInvalidCallSession)
+	}
+	for _, label := range []string{s.Title, s.Platform} {
+		if len(label) > MaximumCallLabelBytes || strings.ContainsAny(label, "\r\n") || label != strings.TrimSpace(label) {
+			return fmt.Errorf("%w: title and platform are one short trimmed line", ErrInvalidCallSession)
+		}
 	}
 	if s.BrowserSessionID != "" && !IsValidOpaqueIdentifier(s.BrowserSessionID, 128) {
 		return fmt.Errorf("%w: browser session id must be portable", ErrInvalidCallSession)

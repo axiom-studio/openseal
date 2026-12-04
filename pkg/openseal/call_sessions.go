@@ -35,6 +35,8 @@ const (
 	CallTurnWithdrawn   = models.CallTurnWithdrawn
 	// MaximumCallEndReasonBytes bounds a session's end reason.
 	MaximumCallEndReasonBytes = models.MaximumCallEndReasonBytes
+	// MaximumCallLabelBytes bounds a session's title and platform.
+	MaximumCallLabelBytes = models.MaximumCallLabelBytes
 )
 
 var (

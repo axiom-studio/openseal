@@ -71,6 +71,9 @@ type StartRequest struct {
 	Kind             models.CallSessionKind
 	StartedBy        models.ConversationParticipant
 	BrowserSessionID string
+	// Title and Platform name a meeting ("Courses", "Google Meet").
+	Title            string
+	Platform         string
 	ExpectedRevision int64
 	Line             Line
 }
@@ -92,6 +95,16 @@ func (s *Service) Start(ctx context.Context, req StartRequest) (*SessionResult, 
 	case !sameStart(existing, req):
 		return nil, fmt.Errorf("%w: session %s was started with other facts", models.ErrCallSessionConflict, req.CallSessionID)
 	}
+	// The session is checked before its call line is posted, so a refused
+	// session leaves nothing behind.
+	session := &models.CallSession{
+		ID: req.CallSessionID, Scope: req.Scope, ConversationID: req.ConversationID, Kind: req.Kind, StartedBy: req.StartedBy,
+		BrowserSessionID: strings.TrimSpace(req.BrowserSessionID), Title: strings.TrimSpace(req.Title), Platform: strings.TrimSpace(req.Platform),
+		Status: models.CallSessionActive, Revision: 1, StartedAt: s.now().UTC(),
+	}
+	if err := session.Validate(); err != nil {
+		return nil, err
+	}
 	posted, err := s.conversations.PostChannelMessage(ctx, s.lineRequest(req.Scope, req.ConversationID, req.CallSessionID, req.ExpectedRevision, req.Line))
 	if err != nil {
 		return nil, err
@@ -99,11 +112,7 @@ func (s *Service) Start(ctx context.Context, req StartRequest) (*SessionResult, 
 	if existing != nil {
 		return &SessionResult{Session: existing, Message: posted}, nil
 	}
-	session := &models.CallSession{
-		ID: req.CallSessionID, Scope: req.Scope, ConversationID: req.ConversationID, Kind: req.Kind, StartedBy: req.StartedBy,
-		BrowserSessionID: strings.TrimSpace(req.BrowserSessionID), Status: models.CallSessionActive,
-		StartMessageID: posted.Message.ID, Revision: 1, StartedAt: posted.Message.CreatedAt,
-	}
+	session.StartMessageID, session.StartedAt = posted.Message.ID, posted.Message.CreatedAt
 	err = s.store.SaveCallSession(ctx, session, 0)
 	if errors.Is(err, models.ErrCallSessionConflict) {
 		// A concurrent start of the same session saved it first.
@@ -128,7 +137,8 @@ func (s *Service) startedConcurrently(ctx context.Context, req StartRequest, pos
 
 func sameStart(existing *models.CallSession, req StartRequest) bool {
 	return existing.ConversationID == req.ConversationID && existing.Kind == req.Kind && existing.StartedBy == req.StartedBy &&
-		existing.BrowserSessionID == strings.TrimSpace(req.BrowserSessionID)
+		existing.BrowserSessionID == strings.TrimSpace(req.BrowserSessionID) &&
+		existing.Title == strings.TrimSpace(req.Title) && existing.Platform == strings.TrimSpace(req.Platform)
 }
 
 type EndRequest struct {
