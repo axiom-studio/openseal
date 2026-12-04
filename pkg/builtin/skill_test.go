@@ -46,7 +46,7 @@ func TestProfileImageActionIsBoundedSelfOnlyWrite(t *testing.T) {
 
 func TestAppDatabaseAndPictureStyleActions(t *testing.T) {
 	d := SkillDefinition()
-	if d.Version != "2.13.0" {
+	if d.Version != "2.14.0" {
 		t.Fatalf("version = %s", d.Version)
 	}
 	for _, gone := range []string{"save_app_data", "read_app_data"} {
@@ -181,5 +181,20 @@ func TestCallSessionActionsOnlyRead(t *testing.T) {
 	}
 	if !strings.Contains(d.Prompt.Instructions, ListCallSessions) || !strings.Contains(d.Prompt.Instructions, ReadCallTranscript) {
 		t.Fatal("the prompt does not say when to read calls")
+	}
+}
+
+// A project migrated to a site keeps its database and saves until sites have
+// their own tools.
+func TestAppIDInputsTakeSiteIDs(t *testing.T) {
+	d := SkillDefinition()
+	pattern := func(schema map[string]interface{}) interface{} {
+		return schema["properties"].(map[string]interface{})["appId"].(map[string]interface{})["pattern"]
+	}
+	if got := pattern(d.Actions[Database].InputSchema); got != `^(app|site)-[a-f0-9]{64}$` {
+		t.Fatalf("database appId pattern %v", got)
+	}
+	if got := pattern(d.Actions[SaveApp].OutputSchema); got != `^(app|site)-[a-f0-9]{64}$` {
+		t.Fatalf("save_app appId pattern %v", got)
 	}
 }

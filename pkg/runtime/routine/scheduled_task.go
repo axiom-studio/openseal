@@ -24,8 +24,8 @@ import (
 
 func activationGoal(a *models.RunbookActivation, o *models.Objective) string {
 	if a.Task != nil {
-		if a.Task.AppID != "" {
-			return a.Task.Goal + "\n\nThis routine keeps app " + a.Task.AppID + " up to date: write its results as rows in the app's database with the database tool (operation exec, appId " + a.Task.AppID + "), checking its tables with operation schema first; the app shows new rows as soon as they are written."
+		if project := a.Task.ProjectID(); project != "" {
+			return a.Task.Goal + "\n\nThis routine keeps app " + project + " up to date: write its results as rows in the app's database with the database tool (operation exec, appId " + project + "), checking its tables with operation schema first; the app shows new rows as soon as they are written."
 		}
 		return a.Task.Goal
 	}
@@ -133,7 +133,9 @@ func scheduledTaskCreateAction() skill.Action {
 			"title": map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 240}, "goal": map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 16000, "description": "Self-contained work to perform on every occurrence, including the source to use and requested result. Do not include credentials or request another schedule."},
 			"trigger": scheduledTaskTriggerSchema(),
 			"appId": map[string]interface{}{
-				"type": "string", "pattern": `^app-[a-f0-9]{64}$`, "description": "The app from this chat that each occurrence refreshes. Pass it for every routine that keeps an app's data fresh; its runs write rows with the database tool.",
+				// removal: apps-sites contract. Takes a site id here until
+				// create_task has siteId; then this is AppIDPattern.
+				"type": "string", "pattern": appproject.ProjectIDPattern, "description": "The app from this chat that each occurrence refreshes. Pass it for every routine that keeps an app's data fresh; its runs write rows with the database tool.",
 			},
 			"brief": map[string]interface{}{
 				"type": "object", "additionalProperties": false, "required": []interface{}{"summary", "grants"},
@@ -375,7 +377,7 @@ func resolveScheduledTaskCreate(ctx context.Context, store RunbookActionStore, f
 	if runtimeconversation.RunAgentID(conversation, run) != run.AssignedAgentID {
 		return nil, nil, nil, errors.New("scheduled task creation requires a chat whose roster includes this Agent")
 	}
-	if task.AppID != "" {
+	if task.ProjectID() != "" {
 		if err := validateScheduledTaskApp(ctx, store, run, task); err != nil {
 			return nil, nil, nil, err
 		}
@@ -664,7 +666,7 @@ func validateScheduledTaskApp(ctx context.Context, store RunbookActionStore, run
 	if !ok {
 		return errors.New("apps are unavailable for routines on this host")
 	}
-	app, err := artifacts.GetArtifact(ctx, run.Scope, task.AppID, 0)
+	app, err := artifacts.GetArtifact(ctx, run.Scope, task.ProjectID(), 0)
 	// removal: apps-sites contract. Accepts type "app" and "site" until chat
 	// projects are migrated to "site".
 	if err != nil || app == nil || !appproject.IsProjectType(app.Type) || app.Provenance.Owner == nil || *app.Provenance.Owner != run.Owner ||

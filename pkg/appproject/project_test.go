@@ -184,4 +184,7 @@ func TestAppAndSiteFormsAreBothProjects(t *testing.T) {
 	if !IsProjectID("app-"+hex) || !IsProjectID("site-"+hex) || IsProjectID("public-site-"+hex) || IsProjectID("site-"+hex[2:]) || IsProjectID("page-"+hex) {
 		t.Fatal("project ids")
 	}
+	if !IsAppID("app-"+hex) || IsAppID("site-"+hex) || !IsSiteID("site-"+hex) || IsSiteID("app-"+hex) {
+		t.Fatal("app and site ids")
+	}
 }

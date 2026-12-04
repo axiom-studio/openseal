@@ -46,7 +46,12 @@ func TestScheduledTaskKeepsOnlyItsChatsAppUpToDate(t *testing.T) {
 			if err != nil || task.AppID != ours {
 				t.Fatalf("own app: task=%#v err=%v", task, err)
 			}
-			// A project migrated to a site keeps working for its routines.
+			// A project migrated to a site keeps working for its routines,
+			// and create_task takes its id.
+			properties := routine.RunbookManagementSkill().Actions[models.RunbookActionCreateTask].InputSchema["properties"].(map[string]interface{})
+			if pattern := properties["appId"].(map[string]interface{})["pattern"]; pattern != `^(app|site)-[a-f0-9]{64}$` {
+				t.Fatalf("create_task appId pattern %v", pattern)
+			}
 			site := "site-" + strings.Repeat("6", 64)
 			register(site, run.Owner, conversationID, "site")
 			if _, siteTask, _, err := routine.ResolveScheduledTaskCreate(t.Context(), store.(routine.RunbookActionStore), nil, routine.RoutineEventActions{}, run, "", withApp(site)); err != nil || siteTask.AppID != site {

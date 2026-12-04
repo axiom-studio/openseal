@@ -16,10 +16,9 @@ const (
 	SiteArtifactType         = appproject.SiteArtifactType
 	PublicSiteArtifactType   = appproject.PublicSiteArtifactType
 	// AppIDPattern matches host-assigned app identifiers.
-	AppIDPattern = `^app-[a-f0-9]{64}$`
-	// SiteIDPattern matches host-assigned site identifiers. Action schemas
-	// still take AppIDPattern; changing them needs a new skill version.
-	SiteIDPattern = `^site-[a-f0-9]{64}$`
+	AppIDPattern = appproject.AppIDPattern
+	// SiteIDPattern matches host-assigned site identifiers.
+	SiteIDPattern = appproject.SiteIDPattern
 	// MaximumDatabaseRows is the most rows one database query returns; the result
 	// says when more matched.
 	MaximumDatabaseRows = 200
@@ -49,7 +48,9 @@ func appActions() map[string]skill.Action {
 				"title": map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 300, "description": "The app's name; kept from the last save when omitted."},
 			}),
 			OutputSchema: object([]interface{}{"artifactRefs", "appId", "path", "previewPath"}, map[string]interface{}{
-				"artifactRefs": artifactRefs, "appId": map[string]interface{}{"type": "string", "pattern": AppIDPattern},
+				// removal: apps-sites contract. A migrated project saves as a
+				// site until save_site exists; then this is AppIDPattern.
+				"artifactRefs": artifactRefs, "appId": map[string]interface{}{"type": "string", "pattern": appproject.ProjectIDPattern},
 				"path": map[string]interface{}{"type": "string"}, "previewPath": map[string]interface{}{"type": "string"},
 			}),
 			SideEffect: skill.SideEffectWrite, Risk: skill.RiskLevelWrite, Idempotency: skill.IdempotencyRequired,
@@ -82,7 +83,9 @@ func databaseAction() skill.Action {
 			"operation exec runs one or more statements (INSERT, UPDATE, DELETE, INSERT ... ON CONFLICT DO UPDATE) in one transaction: all apply or none; the app updates as soon as it commits. " +
 			"operation schema lists the tables and their columns. Bind values with ? and params instead of writing them into the SQL; params work only with a single statement. Never change tables here: change schema.sql with a new migration and save_app.",
 		InputSchema: object([]interface{}{"appId", "operation"}, map[string]interface{}{
-			"appId":     map[string]interface{}{"type": "string", "pattern": AppIDPattern, "description": "The app's id, as save_app returned it."},
+			// removal: apps-sites contract. Takes a site id here until sites
+			// have their own field; then this is AppIDPattern.
+			"appId":     map[string]interface{}{"type": "string", "pattern": appproject.ProjectIDPattern, "description": "The app's id, as save_app returned it."},
 			"operation": map[string]interface{}{"type": "string", "enum": []interface{}{DatabaseQuery, DatabaseExec, DatabaseSchema}},
 			"sql":       map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumDatabaseSQLBytes, "description": "Required for query and exec."},
 			"params":    map[string]interface{}{"type": "array", "maxItems": MaximumDatabaseParams, "items": value, "description": "Values for the ? placeholders, in order."},

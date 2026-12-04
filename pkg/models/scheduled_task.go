@@ -16,10 +16,12 @@ type ScheduledAgentTask struct {
 	Goal            string `json:"goal"`
 	ConversationID  string `json:"conversationId"`
 	SourceMessageID string `json:"sourceMessageId"`
-	// AppID is the app or site this routine keeps up to date. It belongs to
-	// the same conversation and owner; each occurrence is told to save its
-	// data.
+	// AppID is the app this routine keeps up to date. It belongs to the same
+	// conversation and owner; each occurrence is told to save the app's data.
 	AppID string `json:"appId,omitempty"`
+	// SiteID is the site this routine keeps up to date, under the same rules
+	// as AppID. At most one of the two is set.
+	SiteID string `json:"siteId,omitempty"`
 	// Grants are the actions the user approved in the routine's brief; its
 	// runs perform them without asking. They come only from the approved
 	// create_task arguments and can only be cleared afterwards.
@@ -44,10 +46,16 @@ func (t *ScheduledAgentTask) Validate() error {
 	if t.CreatedBy != "" && !IsValidOpaqueIdentifier(t.CreatedBy, 256) {
 		return errors.New("scheduled task creator is invalid")
 	}
-	// removal: apps-sites contract. Accepts app-<hex> and site-<hex> until
-	// routines' app ids are migrated to site-<hex>.
+	if t.AppID != "" && t.SiteID != "" {
+		return errors.New("scheduled task keeps either an app or a site up to date, not both")
+	}
+	// removal: apps-sites contract. appId holding a site-<hex> goes once
+	// routines are migrated to siteId; then appId takes only app-<hex>.
 	if t.AppID != "" && !appproject.IsProjectID(t.AppID) {
 		return errors.New("scheduled task app must be an app ID from this chat")
+	}
+	if t.SiteID != "" && !appproject.IsSiteID(t.SiteID) {
+		return errors.New("scheduled task site must be a site ID from this chat")
 	}
 	if _, err := NormalizeRoutineGrants(t.Grants, false); err != nil {
 		return err
@@ -63,6 +71,14 @@ func (t *ScheduledAgentTask) Validate() error {
 		}
 	}
 	return validation.ValidateNoSensitiveInput(t.Goal)
+}
+
+// ProjectID is the app or site the routine keeps up to date, or "".
+func (t *ScheduledAgentTask) ProjectID() string {
+	if t.SiteID != "" {
+		return t.SiteID
+	}
+	return t.AppID
 }
 
 func CloneScheduledAgentTask(t *ScheduledAgentTask) *ScheduledAgentTask {
