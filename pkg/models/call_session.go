@@ -87,7 +87,15 @@ type CallSummary struct {
 	Turns           int   `json:"turns"`
 	Replies         int   `json:"replies"`
 	DurationSeconds int64 `json:"durationSeconds"`
+	// Outcome is one short line on what the call came to ("Booked a table
+	// for four on Friday"). The host that ends the session writes it (the
+	// call engine, from the transcript); a session ended without one has
+	// none. The kernel never generates it.
+	Outcome string `json:"outcome,omitempty"`
 }
+
+// MaximumCallOutcomeBytes bounds a summary's outcome line.
+const MaximumCallOutcomeBytes = 500
 
 func (s *CallSession) Validate() error {
 	if s == nil {
@@ -132,6 +140,9 @@ func (s *CallSession) Validate() error {
 		}
 	default:
 		return fmt.Errorf("%w: status must be active or ended", ErrInvalidCallSession)
+	}
+	if s.Summary != nil && (len(s.Summary.Outcome) > MaximumCallOutcomeBytes || strings.ContainsAny(s.Summary.Outcome, "\r\n")) {
+		return fmt.Errorf("%w: the outcome is one short line", ErrInvalidCallSession)
 	}
 	if len(s.EndReason) > MaximumCallEndReasonBytes || strings.ContainsAny(s.EndReason, "\r\n") {
 		return fmt.Errorf("%w: end reason is one short line", ErrInvalidCallSession)

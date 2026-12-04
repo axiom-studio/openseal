@@ -194,14 +194,30 @@ func TestTurnsAreSpokenMessagesOfAnActiveSession(t *testing.T) {
 
 func (f *callFixture) end(id string) *SessionResult {
 	f.t.Helper()
-	result, err := f.calls.End(f.ctx, EndRequest{
-		Scope: f.scope, ConversationID: f.conversation.ID, CallSessionID: id, Reason: "hangup", ExpectedRevision: f.revision(),
-		Line: Line{Sender: coordinator, SenderDisplayName: "Voice call", Content: "Voice call ended.", ResponseMode: "spoken", IdempotencyKey: id + ":end"},
-	})
+	result, err := f.calls.End(f.ctx, f.endRequest(id, ""))
 	if err != nil {
 		f.t.Fatalf("end: %v", err)
 	}
 	return result
+}
+
+func (f *callFixture) endRequest(id, outcome string) EndRequest {
+	return EndRequest{
+		Scope: f.scope, ConversationID: f.conversation.ID, CallSessionID: id, Reason: "hangup", Outcome: outcome, ExpectedRevision: f.revision(),
+		Line: Line{Sender: coordinator, SenderDisplayName: "Voice call", Content: "Voice call ended.", ResponseMode: "spoken", IdempotencyKey: id + ":end"},
+	}
+}
+
+func TestEndKeepsTheHostsOutcomeLine(t *testing.T) {
+	f := newCallFixture(t)
+	f.start("call-1", models.CallSessionCall)
+	if _, err := f.calls.End(f.ctx, f.endRequest("call-1", "Booked a table\nfor four")); !errors.Is(err, models.ErrInvalidCallSession) {
+		t.Fatalf("two-line outcome: %v", err)
+	}
+	ended, err := f.calls.End(f.ctx, f.endRequest("call-1", " Booked a table for four "))
+	if err != nil || ended.Session.Summary.Outcome != "Booked a table for four" {
+		t.Fatalf("end = %+v, %v", ended, err)
+	}
 }
 
 func TestProvisionalTurnConfirmedWithTheSameWords(t *testing.T) {

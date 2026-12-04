@@ -142,10 +142,13 @@ func sameStart(existing *models.CallSession, req StartRequest) bool {
 }
 
 type EndRequest struct {
-	Scope            models.Scope
-	ConversationID   string
-	CallSessionID    string
-	Reason           string
+	Scope          models.Scope
+	ConversationID string
+	CallSessionID  string
+	Reason         string
+	// Outcome is the optional one-line outcome of the call
+	// (CallSummary.Outcome), written by the host that ends it.
+	Outcome          string
 	ExpectedRevision int64
 	Line             Line
 }
@@ -165,6 +168,10 @@ func (s *Service) End(ctx context.Context, req EndRequest) (*SessionResult, erro
 		}
 		return &SessionResult{Session: session, Message: &models.ChannelMessageCommitResult{Message: message, Replayed: true}}, nil
 	}
+	outcome := strings.TrimSpace(req.Outcome)
+	if len(outcome) > models.MaximumCallOutcomeBytes || strings.ContainsAny(outcome, "\r\n") {
+		return nil, fmt.Errorf("%w: the outcome is one short line", models.ErrInvalidCallSession)
+	}
 	if err := s.withdrawOpenTurns(ctx, session); err != nil {
 		return nil, err
 	}
@@ -172,6 +179,7 @@ func (s *Service) End(ctx context.Context, req EndRequest) (*SessionResult, erro
 	if err != nil {
 		return nil, err
 	}
+	summary.Outcome = outcome
 	posted, err := s.conversations.PostChannelMessage(ctx, s.lineRequest(req.Scope, req.ConversationID, req.CallSessionID, req.ExpectedRevision, req.Line))
 	if err != nil {
 		return nil, err
