@@ -3,6 +3,7 @@ package conversationrun
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -44,9 +45,12 @@ func ExternalInboxItemIsFollowUp(item *models.ExternalConversationInboxItem, run
 // is proven against the task ledger. Any non-terminal state qualifies:
 // queued, planning, running and sleeping Runs see the message at their next
 // step; a pending approval is replaced by the message
-// (supersedeApprovalForMessage); Runs waiting for an event (credential,
-// setup, browser handoff), another Agent, a dependency, or paused by the user
-// keep waiting and see the message when they resume. Terminal Runs, Runs
+// (supersedeApprovalForMessage); a wait that ends on a message (a subagent
+// wait, WakeCondition.EndsOnMessage) ends and the Run reads the message at
+// once while its subagents keep working (endWaitForMessage); Runs waiting for
+// an event (credential, setup, browser handoff), another Agent, any other
+// dependency, or paused by the user keep waiting and see the message when
+// they resume. Terminal Runs, Runs
 // explaining their failure (FailureExplanation set) and pinned Runbook Runs
 // never absorb new messages.
 func conversationFollowUpRunEligible(ctx context.Context, store models.PortfolioStore, conversation *models.Conversation, run *models.AgentRun, lane string) (bool, error) {
@@ -157,13 +161,11 @@ func (s *Scheduler) deliverToConversationLane(ctx context.Context, conversation 
 		for _, run := range runs {
 			for _, intervention := range runOrEmpty(run).PendingInterventions {
 				if intervention.ID == interventionID {
-					// Replay finishes a supersede interrupted after delivery.
-					superseded, err := s.supersedeApprovalForMessage(ctx, run, message)
+					// Replay finishes a supersede or an ended wait
+					// interrupted after delivery.
+					run, err := s.applyMessageToWait(ctx, run, message)
 					if err != nil {
 						return nil, err
-					}
-					if superseded != nil {
-						run = superseded.Run
 					}
 					return &agentrun.CommandResult{Run: run}, nil
 				}
@@ -225,18 +227,48 @@ func (s *Scheduler) deliverToConversationLane(ctx context.Context, conversation 
 		if err != nil {
 			return nil, err
 		}
-		// A message that answers a pending approval replaces it: the action is
-		// not carried out and the Run resumes with the message.
-		superseded, err := s.supersedeApprovalForMessage(ctx, run, message)
+		run, err = s.applyMessageToWait(ctx, run, message)
 		if err != nil {
 			return nil, err
-		}
-		if superseded != nil {
-			run = superseded.Run
 		}
 		return &agentrun.CommandResult{Run: run, Event: event}, nil
 	}
 	return nil, models.ErrRevisionConflict
+}
+
+// applyMessageToWait applies a delivered message to what run waits on: a
+// pending approval the message answers is replaced by it (the action is not
+// carried out), and a wait that ends on a message ends (endWaitForMessage).
+// Either way the Run resumes with the message. It returns the Run as it is
+// after that.
+func (s *Scheduler) applyMessageToWait(ctx context.Context, run *models.AgentRun, message *models.ChannelMessage) (*models.AgentRun, error) {
+	superseded, err := s.supersedeApprovalForMessage(ctx, run, message)
+	if err != nil {
+		return nil, err
+	}
+	if superseded != nil {
+		return superseded.Run, nil
+	}
+	return s.endWaitForMessage(ctx, run, message)
+}
+
+// endWaitForMessage ends run's wait when it ends on a message (a subagent
+// wait): the Run is requeued and its wait_subagents call returns that a new
+// message arrived, while the subagents keep running and still report their
+// end. Only a wait the Run started before the message ends.
+func (s *Scheduler) endWaitForMessage(ctx context.Context, run *models.AgentRun, message *models.ChannelMessage) (*models.AgentRun, error) {
+	if run == nil || message == nil || !conversationRunHasFollowUp(run, message.ID) || run.Status != models.AgentRunStatusWaitingForDependency ||
+		run.WakeCondition == nil || !run.WakeCondition.EndsOnMessage {
+		return run, nil
+	}
+	if s.forks == nil {
+		return nil, fmt.Errorf("run %s waits on a dependency group, but the run store keeps none", run.ID)
+	}
+	ended, err := s.forks.EndWaitForMessage(ctx, run, message.ID, message.CreatedAt)
+	if err != nil || !ended {
+		return run, err
+	}
+	return s.runStore.GetAgentRun(ctx, run.Scope, run.ID)
 }
 
 // conversationLaneRuns lists the Runs that may take a follow-up in lane, in
