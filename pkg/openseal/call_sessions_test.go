@@ -70,6 +70,9 @@ func TestEngineCallSessionLifecycle(t *testing.T) {
 	if err != nil || len(transcript.Entries) != 0 {
 		t.Fatalf("transcript of a call whose only turn was withdrawn = %#v, %v", transcript, err)
 	}
+	if found, err := engine.FindCallSession(ctx, scope, "call-1"); err != nil || found.ConversationID != conversation.ID {
+		t.Fatalf("find = %#v, %v", found, err)
+	}
 	if _, err := engine.GetCallSession(ctx, scope, "another-chat", "call-1"); !errors.Is(err, ErrCallSessionNotFound) {
 		t.Fatalf("session read through another conversation: %v", err)
 	}

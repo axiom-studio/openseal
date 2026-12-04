@@ -98,6 +98,16 @@ func (e *Engine) GetCallSession(ctx context.Context, scope Scope, conversationID
 	return service.Get(ctx, scope, conversationID, callSessionID)
 }
 
+// FindCallSession reads a session by its id alone; the caller checks that
+// its reader may see it.
+func (e *Engine) FindCallSession(ctx context.Context, scope Scope, callSessionID string) (*CallSession, error) {
+	service, err := e.callSessions()
+	if err != nil {
+		return nil, err
+	}
+	return service.Find(ctx, scope, callSessionID)
+}
+
 // PostCallTurn posts what a speaker said in an active session, settled or
 // provisional.
 func (e *Engine) PostCallTurn(ctx context.Context, request PostCallTurnRequest) (*ChannelMessageCommitResult, error) {
