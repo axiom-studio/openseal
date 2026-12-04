@@ -14,6 +14,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	runtimeconversation "github.com/axiom-studio/openseal/pkg/runtime/conversation"
 	"github.com/axiom-studio/openseal/pkg/runtime/skillbinding"
+	"github.com/axiom-studio/openseal/pkg/runtime/spokenturn"
 )
 
 type TurnRunnerConfig struct {
@@ -104,6 +105,9 @@ type TurnRunner struct {
 	// behind runs (nil without runs).
 	conversationStore models.ConversationStore
 	runStore          models.RunCommandStore
+	// modules are the turn modules every Agent chat Run's binding is
+	// offered (bindConversationLoop).
+	modules []TurnModule
 }
 
 func NewTurnRunner(
@@ -122,6 +126,7 @@ func NewTurnRunner(
 	runner := &TurnRunner{
 		conversations: runtimeconversation.NewService(conversationStore, opts...), conversationStore: conversationStore, coordinator: coordinator,
 		config: normalized, agentTurns: normalized.AgentTurns, now: models.ClockFrom(opts),
+		modules: []TurnModule{spokenturn.New()},
 	}
 	if runs, ok := conversationStore.(models.RunCommandStore); ok {
 		runner.runs = agentrun.NewRunCommandService(runs, opts...)

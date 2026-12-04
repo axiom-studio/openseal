@@ -8,6 +8,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/conversation"
+	"github.com/axiom-studio/openseal/pkg/runtime/spokenturn"
 )
 
 func TestConversationLoopBindingSetsSeams(t *testing.T) {
@@ -28,7 +29,7 @@ func TestConversationLoopBindingSetsSeams(t *testing.T) {
 		if !authority.CanReact || !authority.CanAskUser || authority.ExternalChannelReply || authority.EffectiveFinalMode() != agentrun.FinalModeDefault {
 			t.Fatalf("authority = %#v", authority)
 		}
-		want := conversation.SystemSections(f.conversation, run, false)
+		want := conversation.SystemSections(f.conversation, run)
 		if len(binding.Prompt.Sections) != len(want) || binding.Prompt.Sections[0].ID != want[0].ID {
 			t.Fatalf("prompt sections = %#v", binding.Prompt.Sections)
 		}
@@ -51,6 +52,22 @@ func TestConversationLoopBindingSetsSeams(t *testing.T) {
 		}
 		if got := (ConversationLoopAuthority{}).apply(agentrun.ControlAuthority{CanAskUser: true, CanReact: true}); got.CanAskUser || got.CanReact {
 			t.Fatalf("a chat without the ask right kept it: %#v", got)
+		}
+	})
+}
+
+// Every chat Run's binding is offered the turn modules; the spoken-turn
+// module attaches its section after the conversation sections only when the
+// trigger is spoken.
+func TestConversationLoopBindingAttachesSpokenTurnModule(t *testing.T) {
+	forBindingStores(t, func(t *testing.T, f *bindingFixture) {
+		trigger := f.postAs("spoken", "user-1", "What's on today?", spokenturn.ResponseMode)
+		run := f.startRun(trigger)
+		binding := f.bind(run, bindingProducer{}, runStartStandIn{})
+		sections := binding.Prompt.Sections
+		want := conversation.SystemSections(f.conversation, run)
+		if len(sections) != len(want)+1 || sections[len(sections)-1].ID != "spoken_rules" {
+			t.Fatalf("spoken chat sections = %#v", sections)
 		}
 	})
 }

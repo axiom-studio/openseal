@@ -192,6 +192,12 @@ func (a bindingAgentTurns) ResolveTurnRunner(_ context.Context, run *models.Agen
 
 func (f *bindingFixture) post(key, userID, content string) *models.ChannelMessage {
 	f.t.Helper()
+	return f.postAs(key, userID, content, "")
+}
+
+// postAs posts content with the given responseMode ("" for a typed message).
+func (f *bindingFixture) postAs(key, userID, content, responseMode string) *models.ChannelMessage {
+	f.t.Helper()
 	current, err := f.service.GetConversation(f.ctx, f.conversation.Scope, f.conversation.ID)
 	if err != nil {
 		f.t.Fatal(err)
@@ -200,6 +206,7 @@ func (f *bindingFixture) post(key, userID, content string) *models.ChannelMessag
 		Scope: current.Scope, ConversationID: current.ID, ExpectedRevision: current.Revision,
 		Sender: models.ConversationParticipant{Type: models.ConversationParticipantUser, ID: userID}, Intent: models.MessageIntentQuestion,
 		Content: content, Audience: models.ConversationAudience{Kind: models.ConversationAudienceChannel}, IdempotencyKey: key,
+		ResponseMode: responseMode,
 	})
 	if err != nil {
 		f.t.Fatal(err)

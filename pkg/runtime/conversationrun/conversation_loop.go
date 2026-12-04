@@ -27,7 +27,9 @@ import (
 //   - AfterTool: the artifact receipt of each governed call (§8.4);
 //   - PromptContribution: the static conversation system sections (§6.2);
 //   - the conversation flags of the control authority (§7);
-//   - Final: the chat delivery (CONV-08).
+//   - Final: the chat delivery (CONV-08);
+//   - the turn modules (TurnModule), each attaching itself when the trigger
+//     asks for it.
 //
 // bindConversationLoop also opens the lane session (get-or-create), because
 // the loop loads the session path before any preparer runs.
@@ -39,7 +41,6 @@ type ConversationLoopAuthority struct {
 	ExternalChannelReply       bool // answer-preview streaming for connector chats
 	CanReact                   bool // react tool offered (true for every Agent chat Run)
 	ApprovalMode               models.ConversationApprovalMode
-	Spoken                     bool // the spoken system section; agentrun.FinalModeSpoken comes from ResolveControlAuthority
 }
 
 // conversationLoopAuthority computes the §7 flags of an Agent chat Run.
@@ -50,10 +51,7 @@ func (r *TurnRunner) conversationLoopAuthority(ctx context.Context, run *models.
 	if run == nil {
 		return ConversationLoopAuthority{}, fmt.Errorf("%w: run is required", models.ErrInvalidAgentRun)
 	}
-	authority := ConversationLoopAuthority{
-		CanReact: true,
-		Spoken:   run.Context["responseMode"] == "spoken",
-	}
+	authority := ConversationLoopAuthority{CanReact: true}
 	_, conversation, trigger, err := runtimeconversation.WorkOrigin(ctx, r.portfolio, r.conversationStore, run)
 	if err != nil {
 		return ConversationLoopAuthority{}, err
@@ -169,9 +167,21 @@ func (r *TurnRunner) bindConversationLoop(ctx context.Context, run *models.Agent
 	binding.Preparers = append(binding.Preparers, loop)
 	binding.ToolCheck = loop.checkToolCall
 	binding.AfterTool = loop.afterToolEntry
-	binding.Prompt.Sections = append(binding.Prompt.Sections, runtimeconversation.SystemSections(conversation, run, authority.Spoken)...)
+	binding.Prompt.Sections = append(binding.Prompt.Sections, runtimeconversation.SystemSections(conversation, run)...)
 	binding.Final = conversationObservedFinal{loop: loop, inner: newConversationFinalHandler(r, stores.Sessions, stores.Actions, stores.Activity)}
+	for _, module := range r.modules {
+		module.Attach(trigger, binding)
+	}
 	return nil
+}
+
+// TurnModule is behavior a chat Run gets on top of its binding when the
+// message it answers asks for it, such as a spoken reply
+// (spokenturn.Module). Attach decides from trigger alone and leaves binding
+// untouched when it does not apply; it contributes only through the
+// binding's seams.
+type TurnModule interface {
+	Attach(trigger *models.ChannelMessage, binding *agentrun.TurnRunnerBinding)
 }
 
 // conversationObservedFinal is the chat delivery (CONV-08) behind the read
