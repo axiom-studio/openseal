@@ -25,6 +25,11 @@ type (
 	WithdrawCallTurnRequest = callsession.WithdrawRequest
 	CallReplyCut            = models.CallReplyCut
 	CutCallReplyRequest     = callsession.CutRequest
+	ListCallSessionsRequest = callsession.ListRequest
+	CallSessionPage         = callsession.ListPage
+	CallTranscriptRequest   = callsession.TranscriptRequest
+	CallTranscript          = callsession.Transcript
+	CallTranscriptEntry     = callsession.TranscriptEntry
 )
 
 const (
@@ -125,4 +130,23 @@ func (e *Engine) CutCallReply(ctx context.Context, request CutCallReplyRequest) 
 		return nil, err
 	}
 	return service.Cut(ctx, request)
+}
+
+// ListCallSessions lists call sessions newest first: a conversation's, a
+// person's, an owner's, or any combination.
+func (e *Engine) ListCallSessions(ctx context.Context, request ListCallSessionsRequest) (*CallSessionPage, error) {
+	service, err := e.callSessions()
+	if err != nil {
+		return nil, err
+	}
+	return service.List(ctx, request)
+}
+
+// ReadCallTranscript reads what was said in a call session, oldest first.
+func (e *Engine) ReadCallTranscript(ctx context.Context, request CallTranscriptRequest) (*CallTranscript, error) {
+	service, err := e.callSessions()
+	if err != nil {
+		return nil, err
+	}
+	return service.Transcript(ctx, request)
 }

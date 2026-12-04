@@ -62,6 +62,14 @@ func TestEngineCallSessionLifecycle(t *testing.T) {
 	if err != nil || ended.Session.Status != CallSessionEnded || ended.Session.Summary.Turns != 0 {
 		t.Fatalf("end = %#v, %v", ended, err)
 	}
+	listed, err := engine.ListCallSessions(ctx, ListCallSessionsRequest{Scope: scope, StartedBy: &ana})
+	if err != nil || len(listed.Sessions) != 1 || listed.Sessions[0].ID != "call-1" {
+		t.Fatalf("list = %#v, %v", listed, err)
+	}
+	transcript, err := engine.ReadCallTranscript(ctx, CallTranscriptRequest{Scope: scope, ConversationID: conversation.ID, CallSessionID: "call-1"})
+	if err != nil || len(transcript.Entries) != 0 {
+		t.Fatalf("transcript of a call whose only turn was withdrawn = %#v, %v", transcript, err)
+	}
 	if _, err := engine.GetCallSession(ctx, scope, "another-chat", "call-1"); !errors.Is(err, ErrCallSessionNotFound) {
 		t.Fatalf("session read through another conversation: %v", err)
 	}
