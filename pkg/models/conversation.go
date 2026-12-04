@@ -382,9 +382,16 @@ type ChannelMessage struct {
 	ParticipationRoundID string                    `json:"participationRoundId,omitempty"`
 	// RoutingReason says why the router picked this member to answer ("owns
 	// the press list"). Set only on a routed member's answer.
-	RoutingReason string    `json:"routingReason,omitempty"`
-	Historical    bool      `json:"historical,omitempty"`
-	CreatedAt     time.Time `json:"createdAt"`
+	RoutingReason string `json:"routingReason,omitempty"`
+	// CallSessionID tags a message said in a call session (CallSession):
+	// its call line, turns, replies and end row.
+	CallSessionID string `json:"callSessionId,omitempty"`
+	// Provisional marks a call turn posted before its speaker finished. Its
+	// CallTurn says whether it was confirmed or withdrawn; a withdrawn turn
+	// is hidden from transcripts and from every later context.
+	Provisional bool      `json:"provisional,omitempty"`
+	Historical  bool      `json:"historical,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
 	// Reactions are filled on read from the reaction store. They are never
 	// part of the stored message, its validation or its idempotency.
 	Reactions []MessageReaction `json:"reactions,omitempty"`
@@ -720,6 +727,12 @@ func (m *ChannelMessage) Validate() error {
 	if len(m.RoutingReason) > MaximumRoutingReasonBytes || strings.ContainsAny(m.RoutingReason, "\r\n") ||
 		m.RoutingReason != "" && m.Sender.Type != ConversationParticipantAgent {
 		return fmt.Errorf("%w: a routing reason is one short line on an Agent's answer", ErrInvalidConversation)
+	}
+	if m.CallSessionID != "" && !IsValidOpaqueIdentifier(m.CallSessionID, 128) {
+		return fmt.Errorf("%w: call session id must be portable", ErrInvalidConversation)
+	}
+	if m.Provisional && (m.CallSessionID == "" || m.Sender.Type != ConversationParticipantUser) {
+		return fmt.Errorf("%w: only a person's call turn can be provisional", ErrInvalidConversation)
 	}
 	for _, id := range []string{m.ThreadRootID, m.ReplyToMessageID, m.ResolvesMessageID, m.SupersedesMessageID, m.ParticipationRoundID} {
 		if id != "" && !IsValidOpaqueIdentifier(id, 128) {
