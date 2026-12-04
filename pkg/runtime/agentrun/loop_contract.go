@@ -46,7 +46,7 @@ type TurnRunnerBinding struct {
 	Prompt     PromptContribution // kernel-authored system parts from the owning section
 	ToolCheck  ToolCallCheck      // optional (conversation CheckToolCall)
 	AfterTool  AfterToolEntryHook // optional (conversation artifact receipts)
-	// SpokenUpdates makes the first step's lead text the Run's opening update
+	// SpokenUpdates makes a step's lead text a spoken update
 	// (spoken_updates.go); nil = the lead text is always narration.
 	SpokenUpdates *SpokenUpdates
 	// Surface narrows the tools the Run's steps declare from the start; the

@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"sync/atomic"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/axiom-studio/openseal/pkg/models"
@@ -14,15 +15,15 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/spokenturn"
 )
 
-// Speak first (agentrun.SpokenUpdates): in a spoken Run, the sentence the
-// first step writes before its tool calls is said to the person at once, as
-// turn.commentary, before any tool runs. It is not also the step's
-// narration, and the answer is its own message, so nothing is heard twice.
-// Later steps keep their text as narration.
-func TestSpokenOpeningUpdateIsCommentaryBeforeTheFirstTool(t *testing.T) {
+// Spoken updates (agentrun.SpokenUpdates): in a spoken Run, the sentence
+// each step writes before its tool calls is said to the person at once, as a
+// turn.commentary event of its own, before that step's tools run. It is not
+// also the step's narration, and the answer is its own message, so nothing
+// is heard twice.
+func TestSpokenUpdatesAreCommentaryBeforeEachStepsTools(t *testing.T) {
 	const opening = "Let me look up issue 4."
 	const later = "Checking issue 5 as well."
-	looptest.EachStore(t, "speak_first_chat", func(t *testing.T, store models.KernelStore) {
+	looptest.EachStore(t, "spoken_updates_chat", func(t *testing.T, store models.KernelStore) {
 		f := looptest.NewFixture(t, store, looptest.WithRules(
 			&looptest.ModelRule{Name: "open", Times: 1, Reply: func(v looptest.StepView) models.ModelStepResult {
 				return looptest.Act(opening, looptest.Call(looptest.GovernedTool(v, "lookup"), map[string]any{"id": "4"}))
@@ -33,27 +34,29 @@ func TestSpokenOpeningUpdateIsCommentaryBeforeTheFirstTool(t *testing.T) {
 			&looptest.ModelRule{Name: "answer", Reply: func(looptest.StepView) models.ModelStepResult { return looptest.Say("Both issues are open.") }},
 		))
 		conversation, run := f.StartChatIn("Are issues 4 and 5 open?", spokenturn.ResponseMode)
-		var heard atomic.Bool
+		var heard []string
 		f.Dispatch.On("lookup", func(in agentrun.ActionDispatchInput) (map[string]interface{}, error) {
-			if commentary := f.Events(run.ID, activity.EventTurnCommentary); len(commentary) == 1 && commentary[0].Summary == opening {
-				heard.Store(true)
+			var said []string
+			for _, event := range f.Events(run.ID, activity.EventTurnCommentary) {
+				said = append(said, event.Summary)
 			}
+			heard = append(heard, strings.Join(said, "|"))
 			return map[string]interface{}{"status": "open"}, nil
 		})
 		f.MustStatus(f.DriveToRest(run.ID, 4), models.AgentRunStatusCompleted)
-		if !heard.Load() {
-			t.Fatal("the opening update was not written before the first tool ran")
+		if want := []string{opening, opening + "|" + later}; !slices.Equal(heard, want) {
+			t.Fatalf("updates heard before each lookup = %q, want %q", heard, want)
 		}
 		steps := f.SortedSteps(run.ID)
-		if len(steps) != 3 || steps[0].OutputSummary != "" || steps[1].OutputSummary != later {
+		if len(steps) != 3 || steps[0].OutputSummary != "" || steps[1].OutputSummary != "" {
 			t.Fatalf("step summaries = %q", stepSummaries(steps))
 		}
 		commentary := f.Events(run.ID, activity.EventTurnCommentary)
-		if len(commentary) != 1 || commentary[0].Summary != opening || commentary[0].TurnID != steps[0].ID {
+		if len(commentary) != 2 || commentary[0].Summary != opening || commentary[0].TurnID != steps[0].ID ||
+			commentary[1].Summary != later || commentary[1].TurnID != steps[1].ID || commentary[0].ID == commentary[1].ID {
 			t.Fatalf("turn.commentary = %#v", commentary)
 		}
-		narration := f.Events(run.ID, activity.EventTurnNarration)
-		if len(narration) != 1 || narration[0].Summary != later || narration[0].TurnID != steps[1].ID {
+		if narration := f.Events(run.ID, activity.EventTurnNarration); len(narration) != 0 {
 			t.Fatalf("turn.narration = %#v", narration)
 		}
 		messages := f.Messages(conversation.ID)
@@ -63,10 +66,10 @@ func TestSpokenOpeningUpdateIsCommentaryBeforeTheFirstTool(t *testing.T) {
 	})
 }
 
-// Text next to a control call is not an opening: ask_user, task starts and
-// progress reports speak for themselves.
-func TestSpokenOpeningSkipsControlCalls(t *testing.T) {
-	looptest.EachStore(t, "speak_first_control", func(t *testing.T, store models.KernelStore) {
+// Text next to a control call that speaks for itself is not a spoken
+// update: ask_user, task starts and progress reports say their own line.
+func TestSpokenUpdateSkipsControlCallsThatSpeak(t *testing.T) {
+	looptest.EachStore(t, "spoken_updates_control", func(t *testing.T, store models.KernelStore) {
 		f := looptest.NewFixture(t, store, looptest.WithRules(
 			&looptest.ModelRule{Name: "report", Times: 1, Reply: func(v looptest.StepView) models.ModelStepResult {
 				return looptest.Act("Starting on it.",
@@ -90,10 +93,10 @@ func TestSpokenOpeningSkipsControlCalls(t *testing.T) {
 	})
 }
 
-// A Run nobody is waiting on (an objective Run here) gets no opening: its
-// first step's text stays narration.
-func TestWorkRunHasNoOpeningUpdate(t *testing.T) {
-	looptest.EachStore(t, "speak_first_work", func(t *testing.T, store models.KernelStore) {
+// A Run nobody is waiting on (an objective Run here) gets no spoken
+// update: its steps' text stays narration.
+func TestWorkRunHasNoSpokenUpdate(t *testing.T) {
+	looptest.EachStore(t, "spoken_updates_work", func(t *testing.T, store models.KernelStore) {
 		f := looptest.NewFixture(t, store, looptest.WithRules(
 			&looptest.ModelRule{Name: "lookup", Times: 1, Reply: func(v looptest.StepView) models.ModelStepResult {
 				return looptest.Act("Looking it up.", looptest.Call(looptest.GovernedTool(v, "lookup"), map[string]any{"id": "7"}))
@@ -111,7 +114,7 @@ func TestWorkRunHasNoOpeningUpdate(t *testing.T) {
 	})
 }
 
-// A typed chat has no opening update: its first step's lead text is that
+// A typed chat has no spoken update: its first step's lead text is that
 // step's narration (turn.narration), never turn.commentary, exactly as
 // before speak first existed, and its step prompt is byte-identical to
 // testdata/typed_chat_first_step.json, recorded from the code before speak

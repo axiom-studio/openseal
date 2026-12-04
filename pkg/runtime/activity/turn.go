@@ -37,8 +37,8 @@ type TurnAction struct {
 const EventTurnNarration = "turn.narration"
 
 // EventTurnCommentary is the public activity event of an update said to the
-// person while the Run keeps working (turn_report_progress, a Run's opening
-// update). Chats show it, calls speak it and connectors post it.
+// person while the Run keeps working (turn_report_progress, a spoken
+// Run's spoken updates). Chats show it, calls speak it and connectors post it.
 const EventTurnCommentary = "turn.commentary"
 
 type BeginAgentTurnRequest struct {
@@ -81,7 +81,7 @@ type StepModelRecord struct {
 	// OutputSummary is the narration: the step's assistant text when it has
 	// tool calls, else "". Cut to 2000 bytes on a rune boundary.
 	OutputSummary string
-	// SpokenUpdate says the narration is the Run's opening update
+	// SpokenUpdate says the narration is a spoken update
 	// (agentrun.SpokenUpdates): it is written as turn.commentary, said to the
 	// person, and the row keeps no OutputSummary, so it shows once.
 	SpokenUpdate    bool
