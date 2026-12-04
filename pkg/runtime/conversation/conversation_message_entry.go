@@ -3,9 +3,12 @@ package conversation
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
+	kernelagent "github.com/axiom-studio/openseal/pkg/agent"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 )
@@ -126,9 +129,10 @@ func MessageTime(at time.Time) string {
 }
 
 // renderConversationMessageBody is the header, the quote line, the content,
-// the builder parameters lines, the "Attached:" line when files are attached
-// and a comment block per anchored reference.
-func renderConversationMessageBody(message *models.ChannelMessage, attribution string, attached []conversationAttachedArtifact) string {
+// the <command> block when a person runs one of commands, the builder
+// parameters lines, the "Attached:" line when files are attached and a
+// comment block per anchored reference.
+func renderConversationMessageBody(message *models.ChannelMessage, attribution string, attached []conversationAttachedArtifact, commands []kernelagent.Command) string {
 	lines := []string{renderConversationMessageHeader(message, attribution)}
 	if quote := message.Quote; quote != nil && !quote.Unavailable {
 		who := quote.SenderDisplayName
@@ -143,6 +147,7 @@ func renderConversationMessageBody(message *models.ChannelMessage, attribution s
 	} else if message.BuilderParameters == nil {
 		lines = append(lines, conversationMessageNoText)
 	}
+	lines = append(lines, renderCommandRun(message, commands)...)
 	lines = append(lines, renderAgentBuilderParameters(message.BuilderParameters)...)
 	lines = append(lines, renderMessagePress(message.Press)...)
 	var names, comments []string
@@ -167,9 +172,9 @@ func renderConversationMessageBody(message *models.ChannelMessage, attribution s
 // conversationMessageEntry is the user entry of one channel message in a
 // session. Its id and source key derive from the message id, so ingesting the
 // same message twice into one session is a no-op append.
-func conversationMessageEntry(sessionID, runID string, message *models.ChannelMessage, attribution string, attachments conversationMessageAttachments) *models.SessionEntry {
+func conversationMessageEntry(sessionID, runID string, message *models.ChannelMessage, attribution string, attachments conversationMessageAttachments, commands []kernelagent.Command) *models.SessionEntry {
 	content := make([]models.ContentPart, 0, 1+len(attachments.Parts))
-	content = append(content, models.ContentPart{Type: models.ContentPartText, Text: renderConversationMessageBody(message, attribution, attachments.Attached)})
+	content = append(content, models.ContentPart{Type: models.ContentPartText, Text: renderConversationMessageBody(message, attribution, attachments.Attached, commands)})
 	content = append(content, attachments.Parts...)
 	sourceKey := models.ChannelMessageSourceKey(message.ID)
 	entry := &models.SessionEntry{
@@ -189,14 +194,59 @@ func conversationMessageEntry(sessionID, runID string, message *models.ChannelMe
 // user entry. The attachments get what is left of MaxUserEntryContentBytes
 // after the message text and the largest "Attached:" line its references can
 // produce.
-func readConversationMessageEntry(ctx context.Context, reader *AttachmentReader, conversation *models.Conversation, session *models.AgentSession, runID string, message *models.ChannelMessage, teamOwned bool) *models.SessionEntry {
+func readConversationMessageEntry(ctx context.Context, reader *AttachmentReader, conversation *models.Conversation, session *models.AgentSession, runID string, message *models.ChannelMessage, teamOwned bool, commands []kernelagent.Command) *models.SessionEntry {
 	attribution := conversationMessageAttribution(message, session, teamOwned)
-	budget := models.MaxUserEntryContentBytes - len(renderConversationMessageBody(message, attribution, nil)) - conversationAttachedLineReserve(message)
+	budget := models.MaxUserEntryContentBytes - len(renderConversationMessageBody(message, attribution, nil, commands)) - conversationAttachedLineReserve(message)
 	var attachments conversationMessageAttachments
 	if reader != nil {
 		attachments = reader.parts(ctx, conversation, message, budget)
 	}
-	return conversationMessageEntry(session.ID, runID, message, attribution, attachments)
+	return conversationMessageEntry(session.ID, runID, message, attribution, attachments, commands)
+}
+
+// leadingMention is a bot mention a channel message may start with: Slack's
+// <@U123> or a plain @name.
+var leadingMention = regexp.MustCompile(`^(?:<@[^>]*>|@\S+)`)
+
+// invokedCommandName is the name of "/name" when text, after leading
+// whitespace and one leading mention, starts with it and "/name" is followed
+// by the end or whitespace; "" otherwise.
+func invokedCommandName(text string) string {
+	text = strings.TrimLeftFunc(text, unicode.IsSpace)
+	text = strings.TrimLeftFunc(leadingMention.ReplaceAllLiteralString(text, ""), unicode.IsSpace)
+	rest, ok := strings.CutPrefix(text, "/")
+	if !ok {
+		return ""
+	}
+	if end := strings.IndexFunc(rest, unicode.IsSpace); end >= 0 {
+		rest = rest[:end]
+	}
+	return rest
+}
+
+// renderCommandRun is the <command> block of a person's message that runs
+// one of the Agent's saved commands: the model reads the saved prompt and
+// fills its blanks from what the person wrote after "/name". Any other
+// "/word" is ordinary text. The message itself stays as typed.
+func renderCommandRun(message *models.ChannelMessage, commands []kernelagent.Command) []string {
+	if message == nil || message.Sender.Type != models.ConversationParticipantUser || len(commands) == 0 {
+		return nil
+	}
+	name := invokedCommandName(message.Content)
+	if name == "" {
+		return nil
+	}
+	for _, command := range commands {
+		if command.Name != name {
+			continue
+		}
+		instruction := "The person ran the /" + name + " command. Do what its prompt says."
+		if len(command.Blanks) > 0 {
+			instruction = "The person ran the /" + name + " command. Do what its prompt says, filling each {blank} from what they wrote after the command. Ask only for a blank you cannot fill."
+		}
+		return []string{`<command name="` + name + `">`, instruction, "Prompt:", command.Prompt, "</command>"}
+	}
+	return nil
 }
 
 // conversationAttachedLineReserve bounds the "Attached:" line and the comment

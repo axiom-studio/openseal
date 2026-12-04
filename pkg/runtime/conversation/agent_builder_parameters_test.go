@@ -171,10 +171,10 @@ func TestAgentBuilderParametersConversationMessageEntryLine(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			message := &models.ChannelMessage{ID: "m_1", Sender: user, SenderDisplayName: "Maya", CreatedAt: at, Content: test.content, BuilderParameters: test.params}
-			if got := renderConversationMessageBody(message, conversationAttributionUser, nil); got != test.want {
+			if got := renderConversationMessageBody(message, conversationAttributionUser, nil, nil); got != test.want {
 				t.Fatalf("body\n got %q\nwant %q", got, test.want)
 			}
-			entry := conversationMessageEntry("session", "run", message, conversationAttributionUser, conversationMessageAttachments{})
+			entry := conversationMessageEntry("session", "run", message, conversationAttributionUser, conversationMessageAttachments{}, nil)
 			if entry.User == nil || len(entry.User.Content) != 1 || entry.User.Content[0].Text != test.want {
 				t.Fatalf("entry = %#v", entry.User)
 			}
