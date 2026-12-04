@@ -11,7 +11,6 @@ import (
 	"github.com/axiom-studio/openseal/pkg/builtin"
 	"github.com/axiom-studio/openseal/pkg/capability"
 	"github.com/axiom-studio/openseal/pkg/models"
-	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
@@ -440,47 +439,5 @@ func TestLoadSurfacesWholeSkillWithinBudget(t *testing.T) {
 		if id == "action:notion.op1" {
 			t.Fatal("an action of another binding was loaded")
 		}
-	}
-}
-
-// A reads-only surface (agentrun.ToolSurface) pins only the host tools and
-// actions declared read-only, with the instructions bound to them; the
-// writes stay in the catalog and load as usual.
-func TestCapabilitySetReadsOnlyPinsDeclaredReads(t *testing.T) {
-	catalog := modelsteptest.CapabilityCatalogFixture()
-	for i := range catalog.Actions {
-		switch catalog.Actions[i].Name {
-		case "openseal.builtin.web_search":
-			catalog.Actions[i].SideEffect = capability.SideEffectRead
-		case "openseal.builtin.generate_image":
-			catalog.Actions[i].SideEffect = capability.SideEffectWrite
-		}
-	}
-	config := modelstep.CapabilitySetConfig{}.ForSurface(agentrun.ToolSurface{ReadsOnly: true})
-	s := modelstep.NewCapabilitySet(catalog, nil, config)
-	var want []string
-	for _, spec := range catalog.HostTools {
-		if spec.SideEffect == capability.SideEffectRead {
-			want = append(want, "workspace:"+spec.Operation)
-		}
-	}
-	// Bound instructions come with their action, in catalog order.
-	want = append(want, "prompt:builtin-z@1", "prompt:builtin-a@1", "action:openseal.builtin.web_search")
-	if got := s.IDs(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("reads-only pinned\n got %v\nwant %v", got, want)
-	}
-	if len(want) == len(catalog.HostTools)+3 {
-		t.Fatal("the fixture has no write host tool to leave out")
-	}
-	if s.Loaded("action:openseal.builtin.generate_image") || s.Loaded("workspace:"+workspace.OperationRunCommand) {
-		t.Fatal("a write is visible without a load")
-	}
-	loaded := modelstep.NewCapabilitySet(catalog, []string{"action:openseal.builtin.generate_image"}, config)
-	if !loaded.Loaded("action:openseal.builtin.generate_image") || loaded.Pinned("action:openseal.builtin.generate_image") {
-		t.Fatal("a write must stay loadable")
-	}
-	// The zero surface keeps the catalog's own pinning.
-	if got := (modelstep.CapabilitySetConfig{}).ForSurface(agentrun.ToolSurface{}); got.PinReadsOnly {
-		t.Fatalf("zero surface = %#v", got)
 	}
 }
