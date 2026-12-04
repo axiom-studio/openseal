@@ -195,6 +195,11 @@ type WakeCondition struct {
 	WakeAt    *time.Time             `json:"wakeAt,omitempty"`
 	Reference string                 `json:"reference,omitempty"`
 	Predicate map[string]interface{} `json:"predicate,omitempty"`
+	// EndsOnMessage says a new chat message for the Run ends this wait
+	// early: the Run is requeued to read it, and whatever it waited on keeps
+	// going. A subagent wait sets it, so a person is never left unanswered
+	// while the Run waits on its helpers.
+	EndsOnMessage bool `json:"endsOnMessage,omitempty"`
 }
 
 // AgentRunIntervention is durable operator steering. It records an explicit
