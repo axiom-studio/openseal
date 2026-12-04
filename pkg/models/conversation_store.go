@@ -168,6 +168,8 @@ type ConversationStore interface {
 	CommitChannelMessage(ctx context.Context, record ChannelMessageCommitRecord) (*ChannelMessageCommitResult, error)
 	GetChannelMessage(ctx context.Context, scope Scope, conversationID, messageID string) (*ChannelMessage, error)
 	FindChannelMessageByIdempotencyKey(ctx context.Context, scope Scope, conversationID, key string) (*ChannelMessage, error)
+	// ListChannelMessages leaves out withdrawn call turns (CallTurnWithdrawn):
+	// they are not part of the conversation for any reader.
 	ListChannelMessages(ctx context.Context, filter ChannelMessageFilter) ([]*ChannelMessage, error)
 	CommitParticipationRound(ctx context.Context, record ParticipationRoundCommitRecord) (*ParticipationRoundResult, error)
 	GetParticipationRound(ctx context.Context, scope Scope, conversationID, roundID string) (*ParticipationRoundResult, error)
@@ -187,6 +189,7 @@ type ConversationStore interface {
 	ListSurfaceInteractions(ctx context.Context, filter SurfaceInteractionFilter) ([]*SurfaceInteraction, error)
 	ListLatestSurfaceInteractions(ctx context.Context, filter LatestSurfaceInteractionFilter) ([]*SurfaceInteraction, error)
 	ConversationReactionStore
+	CallSessionStore
 	// Terminal failure reports read the Run's session log and its action
 	// calls to name what stopped the attempt, and note the reply there.
 	AgentSessionStore

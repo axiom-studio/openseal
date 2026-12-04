@@ -394,7 +394,7 @@ func (s *Store) ListChannelMessages(ctx context.Context, filter models.ChannelMe
 	if conversation == nil {
 		return nil, models.ErrConversationNotFound
 	}
-	query := `SELECT payload FROM channel_messages WHERE scope_kind = ? AND scope_id = ? AND conversation_id = ? AND sequence > ?`
+	query := `SELECT payload FROM channel_messages WHERE scope_kind = ? AND scope_id = ? AND conversation_id = ? AND sequence > ?` + sqliteWithoutWithdrawnCallTurns
 	args := []interface{}{filter.Scope.Kind, filter.Scope.ID, filter.ConversationID, filter.AfterSequence}
 	if filter.BeforeSequence > 0 {
 		query += ` AND sequence < ?`
