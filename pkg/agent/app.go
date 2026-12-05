@@ -160,8 +160,11 @@ func newAgentApps(current, requested []AgentApp) ([]AgentApp, error) {
 // version and a retry finds its own amendment.
 func agentAppsVersion(base string, added []AgentApp) string {
 	hash := sha256.New()
+	// Names and titles are part of the content: an agent whose definition is
+	// the same in every tenant (Finn) can add a same-named app with another
+	// title, and that must be a different immutable version.
 	for _, app := range added {
-		hash.Write([]byte(app.ID + "\x00"))
+		hash.Write([]byte(app.ID + "\x00" + app.Name + "\x00" + app.Title + "\x00"))
 	}
 	suffix := ".app." + hex.EncodeToString(hash.Sum(nil)[:6])
 	base = strings.TrimSpace(base)
