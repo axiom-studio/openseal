@@ -393,15 +393,7 @@ func (w *DeliveryWorker) markDelivered(
 	providerMessageID, summary string,
 ) error {
 	now := w.now().UTC()
-	// Ephemeral status acknowledgements identify a thread, not a message.
-	// Recording them as outbound messages collides with earlier progress or
-	// reply mappings that share the thread timestamp. A streamed preview's
-	// message is mapped by the committed reply that finishes it, and a
-	// deleted message needs no mapping.
-	_, preview := externalAnswerStreamPreview(delivery)
-	// A reaction belongs to an already mapped message and maps nothing new.
-	reaction := delivery.Operation == capability.ConversationDeliveryReactionAdd || delivery.Operation == capability.ConversationDeliveryReactionRemove
-	if delivery.Operation != capability.ConversationDeliveryTypingIndicator && delivery.Operation != capability.ConversationDeliveryMessageDelete && !preview && !reaction {
+	if externalDeliveryMapsMessage(delivery) {
 		mapping := &models.ExternalMessageMapping{
 			Scope: delivery.Scope, EndpointID: delivery.EndpointID, Direction: models.ExternalMessageOutbound,
 			ExternalMessageID: providerMessageID, ConversationID: delivery.ConversationID, ChannelMessageID: delivery.ChannelMessageID,
@@ -435,6 +427,25 @@ func (w *DeliveryWorker) markDelivered(
 	}
 	*delivery = *next
 	return nil
+}
+
+// externalDeliveryMapsMessage reports whether delivery puts its canonical
+// channel message on the provider, so its provider message becomes that
+// message's outbound mapping. An endpoint holds one such provider message per
+// channel message.
+//
+// Ephemeral status acknowledgements identify a thread, not a message.
+// Recording them as outbound messages collides with earlier progress or reply
+// mappings that share the thread timestamp. A streamed preview's message is
+// mapped by the committed reply that finishes it, and a deleted message needs
+// no mapping. A reaction belongs to an already mapped message and maps
+// nothing new.
+func externalDeliveryMapsMessage(delivery *models.ExternalConversationDelivery) bool {
+	if _, preview := externalAnswerStreamPreview(delivery); preview {
+		return false
+	}
+	return delivery.Operation == capability.ConversationDeliveryMessageSend ||
+		delivery.Operation == capability.ConversationDeliveryMessageUpdate
 }
 
 func (w *DeliveryWorker) markFailed(

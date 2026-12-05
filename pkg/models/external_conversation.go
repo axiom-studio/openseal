@@ -681,14 +681,15 @@ type ExternalConversationInboxFilter struct {
 }
 
 type ExternalConversationDeliveryFilter struct {
-	Scope           Scope
-	EndpointID      string
-	ConversationID  string
-	CorrelationKind string
-	CorrelationID   string
-	Statuses        []ExternalConversationDeliveryStatus
-	Limit           int
-	Offset          int
+	Scope            Scope
+	EndpointID       string
+	ConversationID   string
+	ChannelMessageID string
+	CorrelationKind  string
+	CorrelationID    string
+	Statuses         []ExternalConversationDeliveryStatus
+	Limit            int
+	Offset           int
 }
 
 // ExternalConversationTransportStore is the durable inbox, mapping, and

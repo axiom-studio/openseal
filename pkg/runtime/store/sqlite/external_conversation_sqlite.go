@@ -710,6 +710,10 @@ func (s *Store) ListExternalConversationDeliveries(ctx context.Context, filter m
 		query += ` AND conversation_id=?`
 		args = append(args, filter.ConversationID)
 	}
+	if filter.ChannelMessageID != "" {
+		query += ` AND channel_message_id=?`
+		args = append(args, filter.ChannelMessageID)
+	}
 	if filter.CorrelationKind != "" {
 		query += ` AND json_extract(payload,'$.correlation.kind')=?`
 		args = append(args, filter.CorrelationKind)

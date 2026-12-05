@@ -86,3 +86,40 @@ func TestExternalThreadStatusKeepsQueuedFollowupWorking(t *testing.T) {
 		t.Fatalf("another thread prevented clearing: %v %v", busy, err)
 	}
 }
+
+// An update the progress worker already sent is also one the reply worker
+// projects for the Run. The endpoint must get it once, whichever path sends
+// it first.
+func TestExternalCommentarySentOnceWhenReplyWorkerProjectsRunMessages(t *testing.T) {
+	fixture := newRunProgressWorkerFixture(t, "slack", []capability.ConversationDeliveryOperation{capability.ConversationDeliveryMessageSend})
+	progress, err := NewRunProgressAcknowledgementWorker(fixture.store, fixture.catalog, RunProgressAcknowledgementRendererFunc(func(context.Context, agentrun.RunProgressAcknowledgementRequest) (string, error) {
+		t.Fatal("public commentary triggered a model call")
+		return "", nil
+	}), RunProgressAcknowledgementWorkerConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtimeactivity.NewRunActivityService(fixture.store, fixture.store).AppendActivity(t.Context(), &models.ActivityEvent{
+		Scope: fixture.endpoint.Scope, RunID: fixture.run.ID, EventType: "turn.commentary", Summary: "Mockup is rendered.",
+		Actor: models.ActivityActor{Type: "worker", ID: "test"}, Visibility: models.ActivityVisibilityScope,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	commentary, err := progress.ProcessCommentaryScope(t.Context(), fixture.endpoint.Scope)
+	if err != nil || len(commentary) != 1 || commentary[0].Operation != capability.ConversationDeliveryMessageSend {
+		t.Fatalf("commentary deliveries = %#v, %v", commentary, err)
+	}
+	replies, err := NewReplyWorker(fixture.store, fixture.catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := replies.ProcessScope(t.Context(), fixture.endpoint.Scope, 10); err != nil {
+		t.Fatal(err)
+	}
+	sends, err := fixture.store.ListExternalConversationDeliveries(t.Context(), models.ExternalConversationDeliveryFilter{
+		Scope: fixture.endpoint.Scope, EndpointID: fixture.endpoint.ID, ChannelMessageID: commentary[0].ChannelMessageID, Limit: 100,
+	})
+	if err != nil || len(sends) != 1 || sends[0].ID != commentary[0].ID {
+		t.Fatalf("commentary message enqueued %d times: %#v %v", len(sends), sends, err)
+	}
+}

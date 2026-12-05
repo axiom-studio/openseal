@@ -337,11 +337,48 @@ func (s *TransportService) Enqueue(ctx context.Context, req EnqueueExternalConve
 		Status:      models.ExternalConversationDeliveryPending, MaximumAttempts: maximumAttempts, AvailableAt: now,
 		Revision: 1, CreatedAt: now, UpdatedAt: now,
 	}
+	if sent, err := s.messageAlreadySent(ctx, delivery); err != nil || sent != nil {
+		if err != nil {
+			return nil, err
+		}
+		return &EnqueueExternalConversationDeliveryResult{Delivery: sent, Replayed: true}, nil
+	}
 	stored, replayed, err := s.store.EnqueueExternalConversationDelivery(ctx, delivery)
 	if err != nil {
 		return nil, err
 	}
 	return &EnqueueExternalConversationDeliveryResult{Delivery: stored, Replayed: replayed}, nil
+}
+
+// messageAlreadySent returns the delivery that already puts delivery's
+// channel message on its endpoint under another idempotency key. Several
+// workers project the same message (the progress worker sends the updates it
+// posts, and the reply worker sends every update the Run posted), and an
+// endpoint maps one provider message per channel message, so a second send
+// would post a duplicate the provider keeps. A failed or canceled delivery
+// never reached the provider and does not count.
+func (s *TransportService) messageAlreadySent(ctx context.Context, delivery *models.ExternalConversationDelivery) (*models.ExternalConversationDelivery, error) {
+	if delivery.Operation != capability.ConversationDeliveryMessageSend || !externalDeliveryMapsMessage(delivery) {
+		return nil, nil
+	}
+	existing, err := s.store.ListExternalConversationDeliveries(ctx, models.ExternalConversationDeliveryFilter{
+		Scope: delivery.Scope, EndpointID: delivery.EndpointID,
+		ConversationID: delivery.ConversationID, ChannelMessageID: delivery.ChannelMessageID,
+		Statuses: []models.ExternalConversationDeliveryStatus{
+			models.ExternalConversationDeliveryPending, models.ExternalConversationDeliveryRetry,
+			models.ExternalConversationDeliveryLeased, models.ExternalConversationDeliveryDelivered,
+		},
+		Limit: 500,
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, candidate := range existing {
+		if candidate != nil && candidate.IdempotencyKey != delivery.IdempotencyKey && externalDeliveryMapsMessage(candidate) {
+			return candidate, nil
+		}
+	}
+	return nil, nil
 }
 
 func externalConversationDeliveryOrderingKey(

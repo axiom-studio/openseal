@@ -676,6 +676,11 @@ func (s *Store) ListExternalConversationDeliveries(ctx context.Context, filter m
 		args = append(args, filter.ConversationID)
 		placeholder++
 	}
+	if filter.ChannelMessageID != "" {
+		query += fmt.Sprintf(` AND channel_message_id=$%d`, placeholder)
+		args = append(args, filter.ChannelMessageID)
+		placeholder++
+	}
 	if filter.CorrelationKind != "" {
 		query += fmt.Sprintf(` AND payload->'correlation'->>'kind'=$%d`, placeholder)
 		args = append(args, filter.CorrelationKind)
