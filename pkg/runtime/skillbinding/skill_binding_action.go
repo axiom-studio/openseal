@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -544,19 +545,29 @@ func ExactSkillDefinition(ctx context.Context, catalog *skill.Catalog, id, versi
 // Candidate is the binding a model-proposed upsert writes. A
 // model never adds, changes or removes credentials: the candidate keeps the
 // current binding's, and only a person's card or route attaches them.
+// Action switches are a person's too: the candidate keeps the current
+// binding's, and an action the model allows is switched on.
 func Candidate(scope skill.ScopeReference, deploymentID string, args UpsertArguments, current *skill.Binding) *skill.Binding {
 	var credentials map[string]skill.CredentialReference
-	if current != nil {
-		credentials = maps.Clone(current.Credentials)
-	}
+	switches, disabled := false, []string(nil)
 	allowed := append([]string(nil), args.AllowedActions...)
 	sort.Strings(allowed)
+	if current != nil {
+		credentials = maps.Clone(current.Credentials)
+		switches = current.ActionSwitches
+		for _, name := range current.DisabledActions {
+			if !slices.Contains(allowed, name) {
+				disabled = append(disabled, name)
+			}
+		}
+	}
 	adapters := append([]string(nil), args.EnabledConversationAdapters...)
 	sort.Strings(adapters)
 	return &skill.Binding{
 		ID: args.BindingID, Scope: scope, DeploymentID: deploymentID,
 		SkillID: args.SkillID, SkillVersion: args.SkillVersion, SourceIdentity: args.SourceIdentity,
-		AllowedActions: allowed, EnablePrompt: args.EnablePrompt, EnabledConversationAdapters: adapters, MaximumRisk: args.MaximumRisk,
+		AllowedActions: allowed, ActionSwitches: switches, DisabledActions: disabled, EnablePrompt: args.EnablePrompt,
+		EnabledConversationAdapters: adapters, MaximumRisk: args.MaximumRisk,
 		ArgumentRestrictions: args.ArgumentRestrictions, Credentials: credentials, Config: args.Config,
 	}
 }
@@ -587,6 +598,7 @@ func SecretSafeBindingPreview(binding *skill.Binding) interface{} {
 	return map[string]interface{}{
 		"id": binding.ID, "skillId": binding.SkillID, "skillVersion": binding.SkillVersion, "sourceIdentity": binding.SourceIdentity,
 		"disabled": binding.Disabled, "allowedActions": append([]string(nil), binding.AllowedActions...), "enablePrompt": binding.EnablePrompt,
+		"actionSwitches": binding.ActionSwitches, "disabledActions": append([]string(nil), binding.DisabledActions...),
 		"enabledConversationAdapters": append([]string(nil), binding.EnabledConversationAdapters...),
 		"maximumRisk":                 binding.MaximumRisk, "argumentRestrictions": binding.ArgumentRestrictions, "config": binding.Config,
 		"credentials": credentials, "revision": binding.Revision,
@@ -627,7 +639,8 @@ func (d *ActionDispatcher) replayedDisable(ctx context.Context, scope skill.Scop
 // a model-proposed upsert can set.
 func SameManagedSkillBinding(left, right *skill.Binding) bool {
 	return left.SkillID == right.SkillID && left.SkillVersion == right.SkillVersion && left.SourceIdentity == right.SourceIdentity &&
-		reflect.DeepEqual(left.AllowedActions, right.AllowedActions) && left.EnablePrompt == right.EnablePrompt &&
+		reflect.DeepEqual(left.AllowedActions, right.AllowedActions) && left.ActionSwitches == right.ActionSwitches &&
+		slices.Equal(left.DisabledActions, right.DisabledActions) && left.EnablePrompt == right.EnablePrompt &&
 		reflect.DeepEqual(left.EnabledConversationAdapters, right.EnabledConversationAdapters) && left.MaximumRisk == right.MaximumRisk &&
 		reflect.DeepEqual(left.ArgumentRestrictions, right.ArgumentRestrictions) && reflect.DeepEqual(left.Credentials, right.Credentials) && reflect.DeepEqual(left.Config, right.Config)
 }
