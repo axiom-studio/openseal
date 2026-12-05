@@ -151,6 +151,45 @@ export interface Transcript {
   nextAfterSequence?: number;
 }
 
+/** At most 12 of the app's own items in one menu. */
+export const MAXIMUM_MENU_ITEMS = 12;
+/** At most 60 characters in a menu item's label. */
+export const MAXIMUM_MENU_LABEL_LENGTH = 60;
+/** At most 300 characters describing what was right-clicked. */
+export const MAXIMUM_MENU_ABOUT_LENGTH = 300;
+/** At most 4,000 characters of selected text offered for Copy. */
+export const MAXIMUM_MENU_SELECTION_LENGTH = 4000;
+
+/** One action the app offers on what was right-clicked. id: 1–64 chars of [A-Za-z0-9._:-]; label: 1–60 chars, one line. */
+export interface MenuItem {
+  id: string;
+  label: string;
+  /** Drawn as a destructive action, such as Delete. */
+  danger?: boolean;
+  /** Shown but not choosable. */
+  disabled?: boolean;
+}
+
+/**
+ * A right-click inside the app's frame. The host cannot see clicks in the
+ * frame, so the app asks it to draw HelloSeal's menu there: the app's items
+ * first, then the host's own ("Ask <Agent> about this", "Copy", "Reload app").
+ */
+export interface MenuRequest {
+  /** Pointer position in CSS pixels relative to the frame's viewport (clientX/clientY). */
+  x: number;
+  y: number;
+  /** The app's own actions, in order; may be empty (ids unique). */
+  items: MenuItem[];
+  /** What was right-clicked, in a few words (e.g. "Senior Backend Engineer · Monzo"); the host offers to ask the Agent about it. ≤300 chars. */
+  about?: string;
+  /** Text the person selected in the app; the host offers Copy. ≤4000 chars. */
+  selection?: string;
+}
+
+/** The app item picked, or null when the menu closed or the host handled the choice. */
+export interface MenuChoice { id: string | null }
+
 export interface Methods {
   "run.start": { params: RunRequest; result: RunState };
   "run.get": { params: { runId: string }; result: RunState };
@@ -164,6 +203,8 @@ export interface Methods {
   "calls.list": { params: CallListRequest; result: CallSessionPage };
   /** What was said in one of them, oldest first. */
   "calls.transcript": { params: TranscriptRequest; result: Transcript };
+  /** Draw HelloSeal's right-click menu; answers once the person picks or closes it. */
+  "menu.open": { params: MenuRequest; result: MenuChoice };
 }
 export type Method = keyof Methods;
 
@@ -331,6 +372,45 @@ export function interactionRequestProblem(request: unknown): string | undefined 
       return `A result summary must be text of at most ${MAXIMUM_INTERACTION_SUMMARY_LENGTH} characters.`;
     }
     if (/[\u0000-\u001f\u007f-\u009f]/.test(summary.trim())) return "A result summary must be one line of plain text.";
+  }
+  return undefined;
+}
+
+const MENU_ITEM_ID = /^[A-Za-z0-9._:-]{1,64}$/;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const characters = (text: string) => [...text].length;
+
+/**
+ * Why a menu request would be refused, or undefined when it is valid: a
+ * finite position, at most 12 items with unique ids and one-line labels of
+ * at most 60 characters, and about and selection within their limits.
+ * Apps and hosts check the same.
+ */
+export function menuRequestProblem(request: unknown): string | undefined {
+  if (!plainObject(request)) return "A menu needs a position and items.";
+  const { x, y, items, about, selection } = request;
+  if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return "A menu needs the pointer's x and y.";
+  if (!Array.isArray(items)) return "Menu items must be a list.";
+  if (items.length > MAXIMUM_MENU_ITEMS) return `A menu has at most ${MAXIMUM_MENU_ITEMS} items.`;
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (!plainObject(item)) return "A menu item needs an id and a label.";
+    const { id, label, danger, disabled } = item;
+    if (typeof id !== "string" || !MENU_ITEM_ID.test(id)) return "A menu item id is 1 to 64 letters, digits or . _ : -.";
+    if (ids.has(id)) return `Menu item ids must be unique; "${id}" repeats.`;
+    ids.add(id);
+    if (typeof label !== "string" || !label.trim() || characters(label) > MAXIMUM_MENU_LABEL_LENGTH || CONTROL.test(label)) {
+      return `A menu item label is one line of at most ${MAXIMUM_MENU_LABEL_LENGTH} characters.`;
+    }
+    if ((danger !== undefined && typeof danger !== "boolean") || (disabled !== undefined && typeof disabled !== "boolean")) {
+      return "A menu item's danger and disabled are true or false.";
+    }
+  }
+  if (about !== undefined && (typeof about !== "string" || characters(about) > MAXIMUM_MENU_ABOUT_LENGTH)) {
+    return `A menu's about is text of at most ${MAXIMUM_MENU_ABOUT_LENGTH} characters.`;
+  }
+  if (selection !== undefined && (typeof selection !== "string" || characters(selection) > MAXIMUM_MENU_SELECTION_LENGTH)) {
+    return `A menu's selection is text of at most ${MAXIMUM_MENU_SELECTION_LENGTH} characters.`;
   }
   return undefined;
 }

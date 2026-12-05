@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { calls, db, postInteraction, routine, runAgent, useTransport, watchQuery } from "./index.ts";
-import { PROTOCOL_VERSION, type RequestMessage, type RunState, interactionRequestProblem } from "./protocol.ts";
+import { calls, configure, db, openMenu, postInteraction, routine, runAgent, useTransport, watchQuery } from "./index.ts";
+import { PROTOCOL_VERSION, type RequestMessage, type RunState, interactionRequestProblem, menuRequestProblem } from "./protocol.ts";
 import { OpenSealAppError, type HostWindow, type Transport, frameTransport, httpTransport } from "./transport.ts";
 
 afterEach(() => useTransport(undefined));
@@ -272,4 +272,82 @@ test("an exported app reads calls over HTTP", async () => {
   await transport.request("calls.list", { cursor: "c2", limit: 5 });
   await transport.request("calls.transcript", { callSessionId: "call/1", afterSequence: 7 });
   assert.deepEqual(urls, ["https://example.test/api/apps/app-1/calls?cursor=c2&limit=5", "https://example.test/api/apps/app-1/calls/call%2F1/transcript?afterSequence=7"]);
+});
+
+/** Runs body as if inside a HelloSeal frame with the given selected text. */
+async function inFrame(selection: string, body: () => Promise<void>) {
+  const global = globalThis as { window?: unknown };
+  global.window = { parent: {}, getSelection: () => ({ toString: () => selection }) };
+  try { await body(); } finally { delete global.window; }
+}
+
+const menuEvent = (shiftKey = false) => {
+  const event = { clientX: 120, clientY: 48, shiftKey, prevented: false, preventDefault() { event.prevented = true; } };
+  return event;
+};
+
+test("openMenu leaves the browser's menu outside HelloSeal", async () => {
+  const event = menuEvent();
+  assert.equal(await openMenu(event, [{ id: "a", label: "A" }]), null);
+  assert.equal(event.prevented, false);
+  await inFrame("", async () => {
+    configure({ baseUrl: "https://seal.example/api", appId: "app-1", appKey: "key", fetch: (async () => { throw new Error("should not be called"); }) as typeof fetch });
+    const exported = menuEvent();
+    assert.equal(await openMenu(exported, [{ id: "a", label: "A" }]), null);
+    assert.equal(exported.prevented, false);
+  });
+});
+
+test("openMenu leaves the browser's menu when Shift is held", async () => {
+  useTransport(fakeTransport(() => { throw new Error("should not be called"); }).transport);
+  await inFrame("", async () => {
+    const event = menuEvent(true);
+    assert.equal(await openMenu(event, [{ id: "a", label: "A" }]), null);
+    assert.equal(event.prevented, false);
+  });
+});
+
+test("openMenu asks the host for its menu and resolves with the app item picked", async () => {
+  const sent: unknown[] = [];
+  let answer: unknown = { id: "applied" };
+  useTransport(fakeTransport((method, params) => { sent.push([method, params]); return answer; }).transport);
+  await inFrame("  Senior Backend Engineer\n ", async () => {
+    const event = menuEvent();
+    const items = [{ id: "applied", label: "Mark as applied" }, { id: "drop", label: "Remove", danger: true }];
+    const choice = openMenu(event, items, { about: "  Senior Backend Engineer · Monzo " });
+    assert.equal(event.prevented, true, "prevented before the host answers");
+    assert.equal(await choice, "applied");
+    assert.deepEqual(sent, [["menu.open", { x: 120, y: 48, items, about: "Senior Backend Engineer · Monzo", selection: "Senior Backend Engineer" }]]);
+    answer = { id: null };
+    assert.equal(await openMenu(menuEvent()), null);
+    answer = { id: "not-offered" };
+    assert.equal(await openMenu(menuEvent(), items), null);
+  });
+  useTransport(fakeTransport(() => { throw new OpenSealAppError("invalid_request", "Unknown request menu.open."); }).transport);
+  await inFrame("", async () => assert.equal(await openMenu(menuEvent(), [{ id: "a", label: "A" }]), null));
+});
+
+test("openMenu refuses invalid items and keeps the browser's menu", async () => {
+  useTransport(fakeTransport(() => { throw new Error("should not be called"); }).transport);
+  await inFrame("", async () => {
+    const invalid = (error: unknown) => error instanceof OpenSealAppError && error.code === "invalid_request";
+    for (const items of [
+      [{ id: "a", label: "A" }, { id: "a", label: "B" }],
+      [{ id: "has space", label: "A" }],
+      [{ id: "a", label: "x".repeat(61) }],
+      [{ id: "a", label: "two\nlines" }],
+      Array.from({ length: 13 }, (_, n) => ({ id: `i${n}`, label: "Item" })),
+    ]) {
+      const event = menuEvent();
+      await assert.rejects(openMenu(event, items), invalid);
+      assert.equal(event.prevented, false);
+    }
+  });
+  assert.equal(menuRequestProblem({ x: 1, y: 2, items: [], about: "a".repeat(300), selection: "b".repeat(4000) }), undefined);
+  assert.notEqual(menuRequestProblem({ x: Number.NaN, y: 2, items: [] }), undefined);
+});
+
+test("an exported app has no HelloSeal menu", async () => {
+  const transport = httpTransport({ baseUrl: "https://seal.example/api", appId: "app-1", appKey: "key", fetch: (async () => { throw new Error("should not be called"); }) as typeof fetch });
+  await assert.rejects(transport.request("menu.open", { x: 0, y: 0, items: [] }), (error: unknown) => error instanceof OpenSealAppError && error.code === "not_available");
 });

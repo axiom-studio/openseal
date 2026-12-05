@@ -150,6 +150,13 @@ screen.
   types. It follows the box as it scrolls, resizes or slides in a Sheet.
   Outside OpenSeal it stays empty.
 
+- Right-click shows HelloSeal's menu ("Ask <Agent> about this", Copy,
+  Reload app) anywhere the app does not open its own with `openMenu`. To
+  name what a place is, so "Ask" means that thing, put `data-about` on your
+  own element around it, in a few words (kit components do not take it):
+  `<div data-about={`${job.title} · ${job.company}`}><Card … /></div>`. Text
+  fields keep the browser's menu, and Shift + right-click always does.
+
 ## Tokens
 
 All colours, fonts and shapes are CSS variables on `:root`, light and dark.

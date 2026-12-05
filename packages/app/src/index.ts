@@ -7,32 +7,41 @@
  *   const run = await runAgent({ message: "Research NVDA", values: { ticker: "NVDA" } });
  *   const result = await run.done();
  *   await postInteraction({ score: 8, of: 10 }, { summary: "Scored 8 out of 10" });
+ *   <li onContextMenu={event => openMenu(event, [{ id: "done", label: "Mark done" }]).then(id => id === "done" && finish())}>
  *
  * Inside the chat's canvas it talks to the host page. A downloaded app calls
  * configure() once with the OpenSeal address and its app key.
  */
 import {
-  type CallSessionPage, type ExecResult, type Interaction, type Json, MAXIMUM_CALLS_PAGE, MAXIMUM_RUN_LABEL_LENGTH, type Row, type RunRequest, type RunState, type SqlValue, TERMINAL_STATUSES, type Transcript, interactionRequestProblem,
+  type CallSessionPage, type ExecResult, type Interaction, type Json, MAXIMUM_CALLS_PAGE, MAXIMUM_MENU_ABOUT_LENGTH, MAXIMUM_MENU_SELECTION_LENGTH, MAXIMUM_RUN_LABEL_LENGTH,
+  type MenuItem, type MenuRequest, type Row, type RunRequest, type RunState, type SqlValue, TERMINAL_STATUSES, type Transcript, interactionRequestProblem, menuRequestProblem,
 } from "./protocol.ts";
 import { type HostWindow, type HttpOptions, OpenSealAppError, type Transport, frameTransport, httpTransport } from "./transport.ts";
 
-export type { AppErrorCode, CallSession, CallSessionPage, ExecResult, Interaction, Json, Row, RunRequest, RunState, RunStatus, SqlValue, ThemeChange, ThemeScheme, Transcript, TranscriptEntry } from "./protocol.ts";
-export { MAXIMUM_CALLS_PAGE, MAXIMUM_INTERACTION_SUMMARY_LENGTH, MAXIMUM_INTERACTION_VALUES_BYTES, MAXIMUM_QUERY_ROWS, MAXIMUM_RUN_LABEL_LENGTH } from "./protocol.ts";
+export type { AppErrorCode, CallSession, CallSessionPage, ExecResult, Interaction, Json, MenuChoice, MenuItem, MenuRequest, Row, RunRequest, RunState, RunStatus, SqlValue, ThemeChange, ThemeScheme, Transcript, TranscriptEntry } from "./protocol.ts";
+export {
+  MAXIMUM_CALLS_PAGE, MAXIMUM_INTERACTION_SUMMARY_LENGTH, MAXIMUM_INTERACTION_VALUES_BYTES, MAXIMUM_MENU_ABOUT_LENGTH, MAXIMUM_MENU_ITEMS,
+  MAXIMUM_MENU_LABEL_LENGTH, MAXIMUM_MENU_SELECTION_LENGTH, MAXIMUM_QUERY_ROWS, MAXIMUM_RUN_LABEL_LENGTH,
+} from "./protocol.ts";
 export { OpenSealAppError } from "./transport.ts";
 export type { HttpOptions } from "./transport.ts";
 
 let transport: Transport | undefined;
 let pollMs = 2_000;
+/** Set by configure(): the app runs outside HelloSeal even when framed by some other page. */
+let exported = false;
 
 /** Use the OpenSeal API directly. Needed only outside OpenSeal. */
 export function configure(options: HttpOptions): void {
   transport = httpTransport(options);
+  exported = true;
   pollMs = Math.max(500, options.pollMs ?? 2_000);
 }
 
 /** For tests and custom hosts. */
 export function useTransport(next: Transport | undefined, options: { pollMs?: number } = {}): void {
   transport = next;
+  exported = false;
   pollMs = Math.max(0, options.pollMs ?? pollMs);
 }
 
@@ -222,4 +231,43 @@ function pageRequest<T extends { limit?: number }>(options: T): T {
     throw new OpenSealAppError("invalid_request", `limit must be between 1 and ${MAXIMUM_CALLS_PAGE}.`);
   }
   return options;
+}
+
+/** The part of a mouse event openMenu reads; a React or DOM contextmenu event fits. */
+export interface MenuEvent {
+  clientX: number;
+  clientY: number;
+  shiftKey?: boolean;
+  /** The element right-clicked; openMenu ignores it, the kit's page-wide menu reads its data-about. */
+  target?: unknown;
+  preventDefault(): void;
+}
+
+const cut = (text: string, maximum: number) => [...text].slice(0, maximum).join("");
+
+/**
+ * Show HelloSeal's right-click menu for what the event hit: the app's items,
+ * then "Ask <Agent> about this" when about names it, Copy when text is
+ * selected, and Reload app. Resolves with the id of the app item picked, or
+ * null. Outside HelloSeal, or with Shift held, the browser's own menu shows
+ * and it resolves null.
+ *
+ *   onContextMenu={event => openMenu(event, [{ id: "applied", label: "Mark as applied" }], { about: job.title }).then(id => id === "applied" && markApplied(job))}
+ */
+export function openMenu(event: MenuEvent, items: MenuItem[] = [], options: { about?: string } = {}): Promise<string | null> {
+  if (event.shiftKey || exported || !embeddedWindow()) return Promise.resolve(null);
+  const about = typeof options.about === "string" ? cut(options.about.trim(), MAXIMUM_MENU_ABOUT_LENGTH) : "";
+  const selected = (globalThis as { window?: Window }).window?.getSelection?.()?.toString().trim() ?? "";
+  const selection = cut(selected, MAXIMUM_MENU_SELECTION_LENGTH);
+  const request: MenuRequest = { x: event.clientX, y: event.clientY, items, ...(about ? { about } : {}), ...(selection ? { selection } : {}) };
+  const problem = menuRequestProblem(request);
+  // A broken menu leaves the browser's menu in place rather than showing nothing.
+  if (problem) return Promise.reject(new OpenSealAppError("invalid_request", problem));
+  // Before any await: the browser decides whether to show its menu when the handler returns.
+  event.preventDefault();
+  // A host that predates menus answers with an error; the person just sees no menu.
+  return current().request("menu.open", request).then(
+    choice => typeof choice?.id === "string" && items.some(item => item.id === choice.id) ? choice.id : null,
+    () => null,
+  );
 }

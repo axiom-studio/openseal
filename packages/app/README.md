@@ -92,6 +92,32 @@ await postInteraction({ score: 8, of: 10, topic: "times tables" }, { summary: "S
 most 200 characters. Only an app in its own chat can report; elsewhere the
 request fails with `not_allowed`.
 
+## Right-click menu
+
+Inside HelloSeal a right-click shows HelloSeal's own menu. The frame keeps
+the host from seeing clicks, so the app asks for it with `openMenu` from its
+`onContextMenu`; the host draws the app's items first, then its own: "Ask
+<Agent> about this" (when `about` names what was clicked), Copy (when text is
+selected) and Reload app. It resolves with the id of the app item picked, or
+`null`.
+
+```tsx
+import { openMenu } from "@openseal/app";
+
+<li onContextMenu={event => openMenu(event, [{ id: "applied", label: "Mark as applied" }], { about: job.title }).then(id => id === "applied" && markApplied(job))}>
+```
+
+- An item is `{ id, label, danger?, disabled? }`: ids of 1 to 64 letters,
+  digits or `. _ : -`, unique; labels one line of at most 60 characters; at
+  most `MAXIMUM_MENU_ITEMS` (12). Invalid items reject with
+  `invalid_request` and the browser's menu shows.
+- `about` is a few words naming the thing (at most 300 characters); the
+  selected text is sent for Copy (at most 4,000).
+- Outside HelloSeal, in a downloaded app, or with Shift held, the browser's
+  own menu shows and `openMenu` resolves `null`.
+- With `@openseal/app/ui` every place that does not open its own menu gets
+  HelloSeal's, and `data-about="…"` on an element names it (see UI.md).
+
 ## Components
 
 `@openseal/app/ui` has components in HelloSeal's look (Page, Board, Sheet,

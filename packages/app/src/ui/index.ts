@@ -5,11 +5,14 @@
  *
  *   import { Page, Header, Board, Sheet } from "@openseal/app/ui";
  *
- * Inside a host's frame the kit follows the host's look (theme.ts).
+ * Inside a host's frame the kit follows the host's look (theme.ts) and
+ * shows the host's right-click menu where the app shows none (context-menu.ts).
  */
+import { followContextMenus } from "./context-menu.ts";
 import { followHostTheme } from "./theme.ts";
 
 followHostTheme();
+followContextMenus();
 
 export type { Anchored } from "./anchor.ts";
 export { Badge, Button, Card, Chip, Empty, Header, Page, Section, Stat } from "./basics.tsx";

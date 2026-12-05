@@ -5,6 +5,7 @@ import { groupItems, isMove } from "./board-columns.ts";
 import { compactNumber, labelIndexes, linePath, niceTicks, scale, valueRange } from "./chart-scale.ts";
 import { parseInline, parseMarkdown, safeHref } from "./markdown.ts";
 import { intersect, slotFor } from "./browser-slot.ts";
+import { fallbackMenu } from "./context-menu.ts";
 import { themeTokens } from "./theme.ts";
 
 test("anchors prefer the given name, then the id or label, then the position", () => {
@@ -92,4 +93,20 @@ test("a browser slot is whole pixels and shows only the part inside its clipping
   assert.deepEqual(slotFor("b", { x: 20, y: 40, width: 300, height: 200 }, [sheetBody], viewport).clip, { x: 20, y: 100, width: 300, height: 140 });
   assert.equal(slotFor("b", { x: 20, y: -150, width: 300, height: 200 }, [sheetBody], viewport).visible, false);
   assert.deepEqual(intersect({ x: 0, y: 0, width: 10, height: 10 }, { x: 20, y: 0, width: 5, height: 5 }), { x: 20, y: 0, width: 0, height: 5 });
+});
+
+test("the page-wide menu names what was clicked and leaves form fields and handled clicks alone", () => {
+  const element = (matches: Record<string, string | null>) => ({
+    closest: (selector: string) => {
+      const key = Object.keys(matches).find(part => selector.includes(part));
+      return key ? { closest: () => null, getAttribute: () => matches[key] } : null;
+    },
+    getAttribute: () => null,
+  });
+  const event = (target: unknown, extra: object = {}) => ({ clientX: 0, clientY: 0, target, preventDefault() {}, ...extra });
+  assert.deepEqual(fallbackMenu(event(element({ "[data-about]": " Monzo · Backend " }))), { about: "Monzo · Backend" });
+  assert.deepEqual(fallbackMenu(event({ parentElement: element({}) })), {});
+  assert.equal(fallbackMenu(event(element({ textarea: null }))), undefined);
+  assert.equal(fallbackMenu(event(element({}), { defaultPrevented: true })), undefined);
+  assert.equal(fallbackMenu(event(element({}), { shiftKey: true })), undefined);
 });

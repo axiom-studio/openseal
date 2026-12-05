@@ -39,7 +39,7 @@ const nextId = () => `${Date.now().toString(36)}-${(sequence++).toString(36)}-${
  * permissions before acting.
  */
 export function frameTransport(win: HostWindow, timeoutMs = 30_000): Transport {
-  const pending = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  const pending = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> | undefined }>();
   const listeners = new Map<EventName, Set<Listener<EventName>>>();
   win.addEventListener("message", event => {
     if (event.source !== win.parent) return;
@@ -60,7 +60,8 @@ export function frameTransport(win: HostWindow, timeoutMs = 30_000): Transport {
       const id = nextId();
       const message: RequestMessage = { kind: "openseal-app-request", version: PROTOCOL_VERSION, id, method, params };
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
+        // A menu is answered when the person picks or closes it, however long that takes.
+        const timer = method === "menu.open" ? undefined : setTimeout(() => {
           pending.delete(id);
           reject(new OpenSealAppError("unavailable", "OpenSeal did not answer in time."));
         }, timeoutMs);
@@ -137,6 +138,8 @@ export function httpTransport(options: HttpOptions): Transport {
         case "calls.list": return send("GET", `/calls${query({ cursor: p.cursor, limit: p.limit })}`);
         case "calls.transcript": return send("GET", `/calls/${encodeURIComponent(p.callSessionId)}/transcript${query({ afterSequence: p.afterSequence, limit: p.limit })}`);
         case "interaction.post": return Promise.reject(new OpenSealAppError("not_allowed", "Only an app in its chat can report results to its Agent."));
+        // An exported app keeps the browser's own right-click menu.
+        case "menu.open": return Promise.reject(new OpenSealAppError("not_available", "HelloSeal's menu is drawn only inside HelloSeal."));
         default: return Promise.reject(new OpenSealAppError("invalid_request", `Unknown request ${String(method)}.`));
       }
     },
