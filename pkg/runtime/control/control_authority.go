@@ -67,7 +67,6 @@ func ResolveControlAuthority(ctx context.Context, in AuthorityInput) (agentrun.C
 	chatReply := strings.TrimSpace(conversationID) != "" && strings.TrimSpace(triggerID) != ""
 	voiceCall := run.Context["voiceCallStarted"] == true
 
-	// A spoken reply shows nothing; the spoken-turn module withdraws visuals.
 	authority.VisualAllowed = true
 	authority.CanReportProgress = true
 	authority.CanWait = !chatReply
