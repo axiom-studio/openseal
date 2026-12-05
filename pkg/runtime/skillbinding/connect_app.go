@@ -693,7 +693,7 @@ func skillAppBindingOf(ctx context.Context, catalog *skill.Catalog, scope models
 }
 
 // SkillAppBinding returns owner's enabled binding of the Skill app when
-// every account its allowed actions need is available for actingUser, with
+// every account its effective actions need is available for actingUser, with
 // the binding's model action names. Nil when the app is not connected.
 func SkillAppBinding(ctx context.Context, catalog *skill.Catalog, accounts AccountAvailability, scope models.Scope, owner models.ObjectiveOwner, actingUser, skillID string) (*skill.Binding, []string, error) {
 	binding, err := skillAppBindingOf(ctx, catalog, scope, owner, skillID)
@@ -710,8 +710,9 @@ func SkillAppBinding(ctx context.Context, catalog *skill.Catalog, accounts Accou
 		return nil, nil, err
 	}
 	requirements := map[string]skill.CredentialRequirement{}
-	tools := make([]string, 0, len(binding.AllowedActions))
-	for _, name := range binding.AllowedActions {
+	effective := skill.EffectiveActions(binding, definition)
+	tools := make([]string, 0, len(effective))
+	for _, name := range effective {
 		action, ok := definition.Actions[name]
 		if !ok || action.HostOnly {
 			continue

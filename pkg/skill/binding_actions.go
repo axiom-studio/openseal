@@ -1,6 +1,7 @@
 package skill
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -73,4 +74,23 @@ func validateDisabledActions(binding *Binding, definition *Definition) error {
 		}
 	}
 	return nil
+}
+
+// BindingEffectiveActions returns EffectiveActions of binding on the exact
+// definition it is bound to. A disabled binding grants none.
+func (c *Catalog) BindingEffectiveActions(ctx context.Context, binding *Binding) ([]string, error) {
+	if c == nil {
+		return nil, errors.New("skill catalog is not configured")
+	}
+	if binding == nil || binding.Disabled {
+		return nil, nil
+	}
+	definition, err := c.definitionFor(ctx, binding.SkillID, binding.SkillVersion, binding.SourceIdentity)
+	if err != nil {
+		return nil, err
+	}
+	if definition == nil {
+		return nil, fmt.Errorf("skill definition %s@%s of binding %s is not registered", binding.SkillID, binding.SkillVersion, binding.ID)
+	}
+	return EffectiveActions(binding, definition), nil
 }

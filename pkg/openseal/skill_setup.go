@@ -217,15 +217,12 @@ func (e *Engine) ResolveSkillSetupRequest(ctx context.Context, scope models.Scop
 		if binding == nil || binding.Disabled || binding.SkillID != r.SkillID || binding.SkillVersion != r.SkillVersion || binding.SourceIdentity != r.SourceIdentity || (r.BindingID != "" && r.BindingID != binding.ID) || binding.Revision <= r.BindingRevision {
 			return nil, errors.New("the requested Skill configuration has not been saved")
 		}
+		effective, err := e.skills.BindingEffectiveActions(ctx, binding)
+		if err != nil {
+			return nil, err
+		}
 		for _, action := range r.RequiredActions {
-			found := false
-			for _, allowed := range binding.AllowedActions {
-				if allowed == action {
-					found = true
-					break
-				}
-			}
-			if !found {
+			if !slices.Contains(effective, action) {
 				return nil, errors.New("requested Skill actions have not been enabled")
 			}
 		}

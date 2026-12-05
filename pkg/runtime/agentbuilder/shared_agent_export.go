@@ -103,27 +103,29 @@ func (i *AgentInstaller) exportSharedSkill(ctx context.Context, binding *skill.B
 		return nil, nil, fmt.Errorf("skill %s@%s of binding %s is not registered", binding.SkillID, binding.SkillVersion, binding.ID)
 	}
 	channels := sharedSkillChannels(definition, binding)
+	// The copy is granted exactly the actions the binding grants now.
+	actions := skill.EffectiveActions(binding, definition)
 	// The external conversation skill is the channel itself.
-	if binding.SkillID == sharedAgentExternalConversationSkillID || len(binding.AllowedActions) == 0 && !binding.EnablePrompt {
+	if binding.SkillID == sharedAgentExternalConversationSkillID || len(actions) == 0 && !binding.EnablePrompt {
 		return nil, channels, nil
 	}
 	// The exported skill has its adapters off, which is also how a slot is
 	// judged person-allowed.
 	probe := &skill.Binding{
 		SkillID: binding.SkillID, SkillVersion: binding.SkillVersion, SourceIdentity: binding.SourceIdentity,
-		AllowedActions: binding.AllowedActions, EnablePrompt: binding.EnablePrompt,
+		AllowedActions: actions, EnablePrompt: binding.EnablePrompt,
 	}
-	requirements := sharedSkillRequirements(definition, binding.AllowedActions, binding.EnablePrompt, func(slot string) bool {
+	requirements := sharedSkillRequirements(definition, actions, binding.EnablePrompt, func(slot string) bool {
 		_, ok := binding.Credentials[slot]
 		return ok
 	})
 	shared := &SharedAgentExportSkill{
 		SharedAgentSkill: SharedAgentSkill{
 			SkillID: binding.SkillID, SkillVersion: binding.SkillVersion, SourceIdentity: binding.SourceIdentity,
-			Name: definition.Name, AllowedActions: sortedStrings(binding.AllowedActions), EnablePrompt: binding.EnablePrompt,
+			Name: definition.Name, AllowedActions: actions, EnablePrompt: binding.EnablePrompt,
 			Config: models.CloneJSONObject(binding.Config),
 		},
-		Risk: catalogGrantRisk(definition, binding.AllowedActions),
+		Risk: catalogGrantRisk(definition, actions),
 	}
 	for _, slot := range sortedKeys(requirements) {
 		requirement := requirements[slot]

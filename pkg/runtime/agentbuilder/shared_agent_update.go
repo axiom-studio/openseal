@@ -346,7 +346,7 @@ func (i *AgentInstaller) resolveSharedAgentSkillDiff(ctx context.Context, scope 
 			return nil, err
 		}
 		if definition != nil {
-			risk = catalogGrantRisk(definition, binding.AllowedActions)
+			risk = catalogGrantRisk(definition, skill.EffectiveActions(binding, definition))
 		}
 		result[binding.ID] = risk
 	}
@@ -465,9 +465,9 @@ func sameSharedAgentSkill(left, right SharedAgentSkill) bool {
 
 // sharedAgentBindingMatches reports whether the copy's binding still holds
 // value's version, actions, prompt and Config, i.e. the adopter did not
-// change it.
+// change it. Turning on action switches is a change.
 func sharedAgentBindingMatches(binding *skill.Binding, value SharedAgentSkill) bool {
-	return strings.TrimSpace(binding.SkillVersion) == strings.TrimSpace(value.SkillVersion) &&
+	return !binding.ActionSwitches && strings.TrimSpace(binding.SkillVersion) == strings.TrimSpace(value.SkillVersion) &&
 		strings.TrimSpace(binding.SourceIdentity) == strings.TrimSpace(value.SourceIdentity) &&
 		binding.EnablePrompt == value.EnablePrompt &&
 		equalStrings(sortedStrings(models.TrimmedUniqueStrings(binding.AllowedActions)), sortedStrings(models.TrimmedUniqueStrings(value.AllowedActions))) &&

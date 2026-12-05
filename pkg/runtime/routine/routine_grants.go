@@ -140,7 +140,7 @@ func resolveRoutineBriefGrants(ctx context.Context, catalog GrantCatalog, owners
 			continue
 		}
 		spec := definition.BindingTools
-		for _, name := range binding.AllowedActions {
+		for _, name := range skill.EffectiveActions(binding, definition) {
 			identity := models.RoutineGrantIdentity(binding.SkillID, name)
 			if spec.RoutesAction(name) {
 				if _, exists := routed[identity]; !exists {
@@ -158,7 +158,7 @@ func resolveRoutineBriefGrants(ctx context.Context, catalog GrantCatalog, owners
 		for _, tool := range binding.Tools {
 			base := spec.Action(tool.Effect)
 			action, ok := definition.Actions[base]
-			if !ok || !models.MatchesStringFilter(binding.AllowedActions, base) {
+			if !ok || !skill.ActionEffective(binding, definition, base) {
 				continue
 			}
 			identity := skill.BindingToolModelName(definition, binding, tool.Name)

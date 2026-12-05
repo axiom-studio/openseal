@@ -605,10 +605,6 @@ func runbookVerificationEnvironment(definition *kernelagent.AgentDefinition, bin
 		if skillDefinition == nil {
 			continue
 		}
-		allowed := make(map[string]bool, len(binding.AllowedActions))
-		for _, action := range binding.AllowedActions {
-			allowed[action] = true
-		}
 		actionNames := make([]string, 0, len(skillDefinition.Actions))
 		for actionName := range skillDefinition.Actions {
 			actionNames = append(actionNames, actionName)
@@ -620,7 +616,7 @@ func runbookVerificationEnvironment(definition *kernelagent.AgentDefinition, bin
 			environment.Actions = append(environment.Actions, runbook.ResolvedAction{
 				SkillID: binding.SkillID, SkillVersion: binding.SkillVersion, SourceIdentity: binding.SourceIdentity,
 				Action: actionName, BindingID: binding.ID, BindingRevision: binding.Revision,
-				Enabled: !binding.Disabled, Allowed: allowed[actionName], MaximumRisk: binding.MaximumRisk,
+				Enabled: !binding.Disabled, Allowed: skill.ActionEffective(binding, skillDefinition, actionName), MaximumRisk: binding.MaximumRisk,
 				Risk: action.Risk, SideEffect: action.SideEffect, Idempotency: action.Idempotency,
 				RequiredCredentials: append([]capability.CredentialRequirement(nil), action.Credentials...),
 				BoundCredentials:    maps.Clone(binding.Credentials), CompensationAction: action.CompensationAction,

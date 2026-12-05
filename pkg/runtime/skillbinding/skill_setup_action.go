@@ -260,8 +260,14 @@ func (d *ActionDispatcher) requestSkillSetup(ctx context.Context, input agentrun
 		if r.Status == "resolved" && a.Kind != "reauthorize" && phase == models.SkillSetupPhaseConfiguration && currentBinding != nil &&
 			!currentBinding.Disabled && r.SkillID == a.SkillID && r.SkillVersion == a.SkillVersion && r.SourceIdentity == a.SourceIdentity &&
 			r.ResolvedBindingID == currentBinding.ID && r.ResolvedBindingRevision == currentBinding.Revision &&
-			(!a.EnablePrompt || currentBinding.EnablePrompt) && skillSetupActionsGranted(currentBinding, a.RequiredActions) {
-			return SkillSetupRequestResult(r)
+			(!a.EnablePrompt || currentBinding.EnablePrompt) {
+			granted, err := skillSetupActionsGranted(ctx, d.catalog, currentBinding, a.RequiredActions)
+			if err != nil {
+				return nil, err
+			}
+			if granted {
+				return SkillSetupRequestResult(r)
+			}
 		}
 		if r.Status == "pending" && r.Kind == a.Kind && r.SkillID == a.SkillID && r.SkillVersion == a.SkillVersion && r.SourceIdentity == a.SourceIdentity && r.BindingID == a.BindingID && r.BindingRevision == bindingRevision && (r.Phase == phase || (r.Phase == "" && phase == models.SkillSetupPhaseConfiguration)) && (r.BindingVersion == bindingVersion || (r.BindingVersion == "" && phase == models.SkillSetupPhaseConfiguration)) && slices.Equal(r.RequiredActions, a.RequiredActions) && r.EnablePrompt == a.EnablePrompt {
 			return SkillSetupRequestResult(r)
@@ -293,13 +299,17 @@ func (d *ActionDispatcher) requestSkillSetup(ctx context.Context, input agentrun
 	}
 	return SkillSetupRequestResult(r)
 }
-func skillSetupActionsGranted(binding *skill.Binding, actions []string) bool {
+func skillSetupActionsGranted(ctx context.Context, catalog *skill.Catalog, binding *skill.Binding, actions []string) (bool, error) {
+	effective, err := catalog.BindingEffectiveActions(ctx, binding)
+	if err != nil {
+		return false, err
+	}
 	for _, action := range actions {
-		if !slices.Contains(binding.AllowedActions, action) {
-			return false
+		if !slices.Contains(effective, action) {
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
 }
 
 // SkillSetupRequestResult is the action output for a saved setup request.
@@ -349,11 +359,13 @@ func (d *ActionDispatcher) listSkillSetupRequests(ctx context.Context, run *mode
 				return nil, bindingErr
 			}
 			if binding != nil && binding.SkillID == r.SkillID && binding.SkillVersion == r.SkillVersion && binding.SourceIdentity == r.SourceIdentity {
-				enabledActions := []string{}
-				if !binding.Disabled {
-					enabledActions = append(enabledActions, binding.AllowedActions...)
+				enabledActions, err := d.catalog.BindingEffectiveActions(ctx, binding)
+				if err != nil {
+					return nil, err
 				}
-				sort.Strings(enabledActions)
+				if enabledActions == nil {
+					enabledActions = []string{}
+				}
 				item["bindingAccess"] = map[string]interface{}{"enabled": !binding.Disabled, "enabledActions": enabledActions, "promptEnabled": !binding.Disabled && binding.EnablePrompt}
 			}
 		}
