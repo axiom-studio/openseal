@@ -363,3 +363,37 @@ func TestSkillSetupOriginDeniesTaskWithoutEntry(t *testing.T) {
 		})
 	}
 }
+
+func TestSkillSetupOriginOfSubagentIsItsChatRunsMessage(t *testing.T) {
+	store, _ := kerneltest.NewSQLiteFileStore(t)
+	start := skillSetupTaskStart(t, store)
+	parent, err := store.GetAgentRun(t.Context(), start.Scope, start.SourceRunID)
+	if err != nil || parent == nil {
+		t.Fatalf("get chat run: %#v %v", parent, err)
+	}
+	newChild := func(id, agentID string) *models.AgentRun {
+		child := models.CloneAgentRun(parent)
+		child.ID = id
+		child.ParentRunID = parent.ID
+		child.Source = models.RunSourceFork
+		child.Kind = models.RunKindAgentWork
+		child.ConcurrencyKey = "fork:" + id
+		child.AssignedAgentID = agentID
+		if err := store.CreateAgentRun(t.Context(), child); err != nil {
+			t.Fatal(err)
+		}
+		return child
+	}
+	child := newChild("subagent-child", parent.AssignedAgentID)
+	conversationID, messageID, err := skillbinding.SkillSetupConversationOrigin(t.Context(), store, child, child.AssignedAgentID, child.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conversationID != parent.Context[models.ConversationRunConversationIDContextKey] || messageID != parent.Context[models.ConversationRunTriggerIDContextKey] {
+		t.Fatalf("origin = %q %q, want the chat Run's conversation and trigger message", conversationID, messageID)
+	}
+	other := newChild("subagent-other-agent", "other-agent")
+	if _, _, err := skillbinding.SkillSetupConversationOrigin(t.Context(), store, other, other.AssignedAgentID, other.Owner); err == nil {
+		t.Fatal("a child on another Agent took the chat Run's origin")
+	}
+}
