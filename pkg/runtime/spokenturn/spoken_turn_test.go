@@ -37,8 +37,9 @@ func TestModuleAddsSpokenReplyRules(t *testing.T) {
 	if binding.SpokenUpdates == nil || *binding.SpokenUpdates != agentrun.DefaultSpokenUpdates() {
 		t.Fatalf("speak first = %#v, want the default policy", binding.SpokenUpdates)
 	}
-	if binding.Routing == nil || binding.Routing.Priority != "speed" {
-		t.Fatalf("routing = %#v, want the speed preset", binding.Routing)
+	if binding.Routing == nil || binding.Routing.Priority != "speed" || binding.Routing.Step == nil ||
+		*binding.Routing.Step != (models.ModelStepRoutingStep{Kind: "tools", Difficulty: "easy", AnswerTokens: 80}) {
+		t.Fatalf("routing = %#v, want the speed preset for short, easy tool steps", binding.Routing)
 	}
 	sections := binding.Prompt.Sections
 	if len(sections) != 2 || sections[0].ID != "conversation_channel" || sections[1].ID != "spoken_rules" || sections[1].Title != "Spoken replies" {

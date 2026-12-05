@@ -124,7 +124,7 @@ func (p *CatalogModelStepPreparer) PrepareModelStep(ctx context.Context, in agen
 		DefinitionVersion: binding.DefinitionVersion,
 		ModelCredential:   p.config.ModelCredential,
 		Model:             binding.Model,
-		Routing:           cloneRouting(binding.Routing),
+		Routing:           binding.Routing.Clone(),
 		System:            p.system(binding, set, tools),
 		Tools:             tools,
 		Stream:            p.stream(ctx, binding),
@@ -301,14 +301,6 @@ func (p *CatalogModelStepPreparer) stream(ctx context.Context, binding *agentrun
 		ExternalChannelReply: binding.Authority.ExternalChannelReply,
 		Spoken:               binding.Authority.EffectiveFinalMode() == agentrun.FinalModeSpoken,
 	}
-}
-
-func cloneRouting(routing *models.ModelStepRouting) *models.ModelStepRouting {
-	if routing == nil {
-		return nil
-	}
-	clone := *routing
-	return &clone
 }
 
 // loopCapabilityToolName is the toolName argument of ExecuteLoadCapabilities:
