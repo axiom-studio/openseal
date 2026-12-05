@@ -46,7 +46,7 @@ func TestProfileImageActionIsBoundedSelfOnlyWrite(t *testing.T) {
 
 func TestAppDatabaseAndPictureStyleActions(t *testing.T) {
 	d := SkillDefinition()
-	if d.Version != "3.0.0" {
+	if d.Version != "3.1.0" {
 		t.Fatalf("version = %s", d.Version)
 	}
 	for _, gone := range []string{"save_app_data", "read_app_data"} {
@@ -67,6 +67,9 @@ func TestAppDatabaseAndPictureStyleActions(t *testing.T) {
 	}
 	if image := d.Actions[GenerateImage].InputSchema["properties"].(map[string]interface{})["style"].(map[string]interface{}); image["maxLength"] != MaximumImageStyleRunes {
 		t.Fatalf("generate_image style = %#v", image)
+	}
+	if !strings.Contains(d.Prompt.Instructions, "pass them as images instead of describing them") {
+		t.Fatal("the prompt must say to pass pictures to generate_image to edit them or follow their likeness")
 	}
 }
 

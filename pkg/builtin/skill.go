@@ -15,7 +15,7 @@ import (
 
 const (
 	SkillID                 = "openseal.builtin"
-	SkillVersion            = "3.0.0"
+	SkillVersion            = "3.1.0"
 	ReadAttachment          = "read_attachment"
 	ReadConversationHistory = "read_conversation_history"
 	GenerateProfileImage    = "generate_profile_image"
@@ -32,6 +32,9 @@ const (
 	FindImage               = "find_image"
 	// MaximumVideoSeconds is the longest clip generate_video asks for.
 	MaximumVideoSeconds = 15
+	// MaximumImageInputs is how many images generate_image takes to work
+	// from.
+	MaximumImageInputs = 4
 	// MaximumImageStyleRunes bounds a picture style, such as "cartoon".
 	MaximumImageStyleRunes = 60
 )
@@ -43,7 +46,7 @@ Files a tool returns, such as screenshots, images, PDFs or audio from a connecte
 
 - Pages: write a complete HTML document under pages/, such as pages/report.html, then link it in your answer.
 - Decks, documents, PDFs and spreadsheets: you can make real .docx, .xlsx, .pptx and PDF files, so never tell the user you can't or offer text to paste instead. Build them in the chat's secure VM with run_command and real tools, which give far better results than hand-written files. PowerPoint with python-pptx (save as slides/name.pptx), Word with python-docx, PDFs with weasyprint from HTML or reportlab, Excel with openpyxl, charts with matplotlib or seaborn saved as images and placed in the file. Write the script to a file, run it, read any error and fix it, then link the result in your answer. The chat shows .pptx, .docx and .xlsx files as they are, so link the file itself; make a PDF copy only when asked for one. Decks are always real PowerPoint files; never write a deck as HTML.
-- Images: generate_image saves one in this chat's files; link it in your answer to show it, such as ![A red fox at dusk](images/fox.png), not as a visual block; pass path to choose where it goes. The user's saved picture style applies automatically; when they ask for a style to stick, remember it with set_image_style.
+- Images: generate_image saves one in this chat's files; link it in your answer to show it, such as ![A red fox at dusk](images/fox.png), not as a visual block; pass path to choose where it goes. To edit a picture, or to make one in the likeness or style of pictures in this chat's files, pass them as images instead of describing them. The user's saved picture style applies automatically; when they ask for a style to stick, remember it with set_image_style.
 - Videos: generate_video makes one short clip with sound and saves it in this chat's files; it takes a minute or more, so call it once per clip and link the result in your answer, such as [Fox at dusk](media/fox-at-dusk.mp4). Keep the default length unless the person asks for longer: every second costs. To bring a picture to life, pass it as image.
 - Spreadsheets: build them in the VM with openpyxl, with real formulas, number formats, column widths, frozen headers, filters and charts where they help, and save as .xlsx. For a large CSV or Excel input, query it in the VM with duckdb or pandas and keep only what the answer needs.
 - Charts in files (a deck, document, PDF, page or report): draw them in the VM with matplotlib or seaborn from the real data, save PNG or SVG under images/ and place them in the file. A chart that is the answer itself is a visual block in your answer, not an image.
@@ -117,9 +120,12 @@ func SkillDefinition() *skill.Definition {
 				Retry: skill.ActionRetryPolicy{MaxAttempts: 1},
 			},
 			GenerateImage: {
-				Name: GenerateImage, Description: "Generate one image and save it in this chat's files; link it in your answer to show it. The host selects an available image model; do not include a model, provider, URL, or credentials.",
+				Name: GenerateImage, Description: "Generate one image and save it in this chat's files; link it in your answer to show it. To edit a picture or make one in its likeness, pass it in images. The host selects an available image model; do not include a model, provider, URL, or credentials.",
 				InputSchema: object([]interface{}{"prompt"}, map[string]interface{}{
 					"prompt": map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 4096},
+					"images": map[string]interface{}{"type": "array", "minItems": 1, "maxItems": MaximumImageInputs, "uniqueItems": true,
+						"items":       chatPath("A PNG, JPEG or WebP image in this chat's files, such as uploads/logo.png."),
+						"description": "Pictures in this chat's files for the model to see: the image to edit (\"edit this\", \"remove the background\"), or references to follow (\"in this likeness\", \"use this as reference\", \"same character\"). The prompt says what to do with them. Leave it out to draw from the prompt alone."},
 					"path":   chatPath("Where to save it, such as images/hero.png. The host picks a path under images/ when omitted."),
 					"style": map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumImageStyleRunes,
 						"description": "Picture style, such as cartoon or realistic photo. The user's saved style applies when omitted; pass one only to override it for this image when they ask. With no saved style, choose one that fits (friendly and clear for kids' homework, realistic for products and places)."},
