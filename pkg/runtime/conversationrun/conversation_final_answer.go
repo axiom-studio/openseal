@@ -122,7 +122,7 @@ func (h *conversationFinalHandler) Deliver(ctx context.Context, d agentrun.Final
 		}
 		content = files.content
 		references = append(references, files.references...)
-		message, replayed, err := r.postAgentResponseWithReferences(ctx, run, conversation, trigger, content, references, &guard)
+		message, replayed, err := r.postAgentResponseWithReferences(ctx, run, conversation, trigger, content, references, "", &guard)
 		if errors.Is(err, errConversationParticipationStopped) {
 			return participationStoppedDelivery(), nil
 		}
@@ -259,9 +259,14 @@ func (h *conversationFinalHandler) Deliver(ctx context.Context, d agentrun.Final
 		references = append(references, reference)
 	}
 
-	// 10. Post under the reply guard.
+	// 10. Post under the reply guard, marked when the Run already said its
+	// short version.
+	summaryUpdate, err := h.summaryUpdateID(ctx, run, d.Step)
+	if err != nil {
+		return agentrun.FinalDeliveryResult{}, err
+	}
 	posted := presentation.PlacedAnswer(content, left)
-	message, replayed, err := r.postAgentResponseWithReferences(ctx, run, conversation, trigger, posted, references, &guard)
+	message, replayed, err := r.postAgentResponseWithReferences(ctx, run, conversation, trigger, posted, references, summaryUpdate, &guard)
 	if errors.Is(err, errConversationParticipationStopped) {
 		return participationStoppedDelivery(), nil
 	}
