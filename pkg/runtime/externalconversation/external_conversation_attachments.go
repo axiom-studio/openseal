@@ -186,16 +186,16 @@ func externalDeliveryAttachments(ctx context.Context, content models.ArtifactCon
 		return nil, nil
 	}
 	if content == nil {
-		return nil, errors.New("attachment delivery is unavailable")
+		return nil, &deliveryFailure{Code: "attachment_unavailable", Summary: "Reply files could not be sent: file storage is unavailable."}
 	}
 	if len(files) > maximumDeliveryFiles {
-		return nil, fmt.Errorf("a reply can share at most %d files", maximumDeliveryFiles)
+		return nil, &deliveryFailure{Code: "too_many_attachments", Summary: fmt.Sprintf("A reply can share at most %d files; this one has %d.", maximumDeliveryFiles, len(files))}
 	}
 	result := make([]DeliveryAttachment, 0, len(files))
 	for _, artifact := range files {
 		file, err := filepayload.FromArtifact(ctx, content, scope, artifact)
 		if err != nil {
-			return nil, err
+			return nil, &deliveryFailure{Code: "attachment_unavailable", Summary: "A reply file could not be sent: " + err.Error() + "."}
 		}
 		result = append(result, DeliveryAttachment{ID: fmt.Sprintf("%s:%d", artifact.ID, artifact.Version), File: file})
 	}

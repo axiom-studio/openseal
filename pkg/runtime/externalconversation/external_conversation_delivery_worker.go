@@ -23,6 +23,16 @@ type DeliveryHostRequest struct {
 	Message     *models.ChannelMessage               `json:"message"`
 }
 
+// deliveryFailure is a delivery error whose cause is known, recorded with
+// its own code and a summary that says what failed instead of the generic
+// unconfirmed delivery.
+type deliveryFailure struct {
+	Code    string
+	Summary string
+}
+
+func (f *deliveryFailure) Error() string { return f.Summary }
+
 type AcknowledgementStatus string
 
 const (
@@ -179,7 +189,15 @@ func (w *DeliveryWorker) ProcessOne(ctx context.Context, scope models.Scope) (*m
 		return delivery, err
 	}
 	if err := w.deliver(ctx, delivery); err != nil {
-		if saveErr := w.recordFailure(ctx, delivery, err, "", "The Skill adapter could not confirm delivery.", 0); saveErr != nil {
+		code, summary := "", ""
+		var failure *deliveryFailure
+		if errors.As(err, &failure) {
+			code, summary = failure.Code, strings.Join(strings.Fields(failure.Summary), " ")
+			if len(summary) > 1024 {
+				summary = summary[:1021] + "..."
+			}
+		}
+		if saveErr := w.recordFailure(ctx, delivery, err, code, summary, 0); saveErr != nil {
 			return nil, saveErr
 		}
 		return delivery, err

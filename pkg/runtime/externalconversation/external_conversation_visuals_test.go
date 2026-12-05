@@ -132,6 +132,20 @@ func (h *recordingHost) DeliverExternalConversation(_ context.Context, request D
 // an adapter with features and returns the delivery and the host request.
 func deliverAnswer(t *testing.T, features []capability.ConversationAdapterFeature, refs func(*testing.T, models.ArtifactStore, artifactBytes, *models.ExternalConversationEndpoint) []models.ConversationReference) (*models.ExternalConversationDelivery, DeliveryHostRequest) {
 	t.Helper()
+	delivered, host, err := processAnswer(t, features, refs)
+	if err != nil || delivered == nil || delivered.Status != models.ExternalConversationDeliveryDelivered || len(host.requests) != 1 {
+		t.Fatalf("delivery = %#v, %v", delivered, err)
+	}
+	if host.requests[0].Message.Content != "Revenue grew 12% this quarter." {
+		t.Fatalf("text = %q", host.requests[0].Message.Content)
+	}
+	return delivered, host.requests[0]
+}
+
+// processAnswer posts an answer carrying references and processes its
+// delivery once, returning what ProcessOne does and the host.
+func processAnswer(t *testing.T, features []capability.ConversationAdapterFeature, refs func(*testing.T, models.ArtifactStore, artifactBytes, *models.ExternalConversationEndpoint) []models.ConversationReference) (*models.ExternalConversationDelivery, *recordingHost, error) {
+	t.Helper()
 	store, catalog, endpoint := endpointFixture(t, t.Context(), "slack")
 	catalog = withAdapterFeatures(t, catalog, endpoint, features...)
 	content := artifactBytes{}
@@ -164,13 +178,21 @@ func deliverAnswer(t *testing.T, features []capability.ConversationAdapterFeatur
 		t.Fatal(err)
 	}
 	delivered, err := worker.ProcessOne(t.Context(), endpoint.Scope)
-	if err != nil || delivered == nil || delivered.Status != models.ExternalConversationDeliveryDelivered || len(host.requests) != 1 {
+	return delivered, host, err
+}
+
+func TestExternalDeliverySaysWhichFileCouldNotBeSent(t *testing.T) {
+	delivered, host, err := processAnswer(t, []capability.ConversationAdapterFeature{capability.ConversationFeatureAttachments},
+		func(t *testing.T, store models.ArtifactStore, content artifactBytes, endpoint *models.ExternalConversationEndpoint) []models.ConversationReference {
+			ref := saveFile(t, store, content, endpoint.Scope, endpoint.Owner)
+			content[ref.ID] = []byte("tampered")
+			return []models.ConversationReference{ref}
+		})
+	if err == nil || len(host.requests) != 0 || delivered == nil || delivered.Status != models.ExternalConversationDeliveryRetry ||
+		delivered.ErrorCode != "attachment_unavailable" ||
+		delivered.Summary != "A reply file could not be sent: report-1 does not match its recorded size and digest." {
 		t.Fatalf("delivery = %#v, %v", delivered, err)
 	}
-	if host.requests[0].Message.Content != "Revenue grew 12% this quarter." {
-		t.Fatalf("text = %q", host.requests[0].Message.Content)
-	}
-	return delivered, host.requests[0]
 }
 
 func visualAndMaybeFile(withFile bool) func(*testing.T, models.ArtifactStore, artifactBytes, *models.ExternalConversationEndpoint) []models.ConversationReference {
