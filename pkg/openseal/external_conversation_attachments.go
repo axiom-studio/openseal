@@ -10,5 +10,3 @@ type ExternalConversationAttachmentContent = externalconversation.AttachmentCont
 type ExternalConversationDeliveryAttachment = externalconversation.DeliveryAttachment
 type ExternalConversationAttachmentHost = externalconversation.AttachmentHost
 type ExternalConversationAttachmentHostRequest = externalconversation.AttachmentHostRequest
-
-const MaximumExternalConversationAttachmentBytes = externalconversation.MaximumExternalConversationAttachmentBytes

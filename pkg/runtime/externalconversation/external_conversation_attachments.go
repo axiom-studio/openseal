@@ -17,12 +17,6 @@ import (
 	"github.com/axiom-studio/openseal/pkg/skill"
 )
 
-// MaximumExternalConversationAttachmentBytes bounds the files of one external
-// message read in (a Slack or Telegram screenshot). They come back in a Skill's
-// response, which may be up to skillgrpc.MaxResponseBytes, so 3 MiB of files
-// still fit as base64.
-const MaximumExternalConversationAttachmentBytes = 3 << 20
-
 type AttachmentContent struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
@@ -72,7 +66,6 @@ func (w *InboxWorker) importAttachments(ctx context.Context, endpoint *models.Ex
 		return nil, nil, errors.New("artifact catalog is unavailable")
 	}
 	catalog := artifactcatalog.NewCatalog(store, models.WithClock(w.now))
-	remaining := MaximumExternalConversationAttachmentBytes
 	for _, file := range event.Attachments {
 		id := stableExternalConversationID(endpoint.Scope, endpoint.ID, "file", event.ExternalMessageID+":"+file.ID)
 		if existing, err := store.GetArtifact(ctx, endpoint.Scope, id, 1); err != nil {
@@ -82,11 +75,6 @@ func (w *InboxWorker) importAttachments(ctx context.Context, endpoint *models.Ex
 				return nil, nil, models.ErrExternalConversationConflict
 			}
 			refs = append(refs, models.ConversationReference{Kind: models.ConversationReferenceArtifact, ID: id, Version: 1})
-			remaining -= int(existing.SizeBytes)
-			continue
-		}
-		if file.SizeBytes > int64(remaining) {
-			notices = append(notices, file.Name+": size limit exceeded")
 			continue
 		}
 		origin := *endpoint
@@ -107,8 +95,8 @@ func (w *InboxWorker) importAttachments(ctx context.Context, endpoint *models.Ex
 			notices = append(notices, file.Name+": "+status)
 			continue
 		}
-		if len(content.Data) == 0 || len(content.Data) > remaining {
-			notices = append(notices, file.Name+": size limit exceeded")
+		if len(content.Data) == 0 {
+			notices = append(notices, file.Name+": empty")
 			continue
 		}
 		mediaType, _, err := mime.ParseMediaType(content.MediaType)
@@ -127,7 +115,6 @@ func (w *InboxWorker) importAttachments(ctx context.Context, endpoint *models.Ex
 			return nil, nil, err
 		}
 		refs = append(refs, models.ConversationReference{Kind: models.ConversationReferenceArtifact, ID: id, Version: 1})
-		remaining -= len(content.Data)
 	}
 	return refs, notices, nil
 }
