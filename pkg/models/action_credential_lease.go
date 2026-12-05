@@ -346,12 +346,19 @@ func ActionCredentialLeaseNonceDigest(lease ActionCredentialLease) [sha256.Size]
 	return sha256.Sum256([]byte(lease.Issuer + "\x00" + lease.Audience + "\x00" + lease.Nonce))
 }
 
-func CheckCurrentActionCredentialBinding(lease ActionCredentialLease, call *ActionCall, binding *skill.Binding) error {
-	if call == nil || binding == nil || binding.Disabled ||
+// CheckCurrentActionCredentialBinding rechecks that binding still grants the
+// leased call. definition is the bound Skill version, required only for a
+// binding with action switches: a binding without them grants exactly its
+// allowedActions, and redemption does not read a definition for it.
+func CheckCurrentActionCredentialBinding(lease ActionCredentialLease, call *ActionCall, binding *skill.Binding, definition *skill.Definition) error {
+	granted := binding != nil && slices.Contains(binding.AllowedActions, lease.Action)
+	if binding != nil && binding.ActionSwitches {
+		granted = skill.ActionEffective(binding, definition, lease.Action)
+	}
+	if call == nil || binding == nil || binding.Disabled || !granted ||
 		binding.Scope.Kind != lease.Scope.Kind || binding.Scope.ID != lease.Scope.ID ||
 		binding.DeploymentID != lease.BindingOwnerID || binding.ID != lease.BindingID || binding.Revision != lease.BindingRevision ||
 		binding.SkillID != lease.SkillID || binding.SkillVersion != lease.SkillVersion ||
-		!slices.Contains(binding.AllowedActions, lease.Action) ||
 		call.Risk.Rank() < 0 || binding.MaximumRisk.Rank() < call.Risk.Rank() ||
 		!credentialReferencesContainExact(binding.Credentials, call.CredentialRefs) {
 		return ErrActionCredentialLeaseMismatch

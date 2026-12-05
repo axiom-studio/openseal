@@ -134,7 +134,11 @@ func (s *Store) RedeemActionCredentialLease(ctx context.Context, request models.
 	if err := models.MatchActionCredentialLease(request.Lease, call, run, request.Transport, request.CredentialFields); err != nil {
 		return err
 	}
-	if err := models.CheckCurrentActionCredentialBinding(request.Lease, call, &binding); err != nil {
+	definition, err := sqlstore.ActionCredentialLeaseDefinition(ctx, conn, func(name string) string { return name }, func(int) string { return "?" }, &binding)
+	if err != nil {
+		return err
+	}
+	if err := models.CheckCurrentActionCredentialBinding(request.Lease, call, &binding, definition); err != nil {
 		return err
 	}
 	if err := models.CheckActionCredentialLeaseUmbrella(request.Lease, run, &binding); err != nil {

@@ -276,12 +276,38 @@ func TestActionCredentialLeaseBindingMayCarryCredentialsForOtherCapabilities(t *
 		Scope: call.Scope, SkillID: call.SkillID, SkillVersion: call.SkillVersion, Action: call.Action,
 		BindingOwnerID: call.DeploymentID, BindingID: call.BindingID, BindingRevision: call.BindingRevision,
 	}
-	if err := models.CheckCurrentActionCredentialBinding(lease, call, binding); err != nil {
+	if err := models.CheckCurrentActionCredentialBinding(lease, call, binding, nil); err != nil {
 		t.Fatalf("binding with an unrelated adapter credential was rejected: %v", err)
 	}
 	binding.Credentials["reddit"] = skill.CredentialReference{Kind: "reddit-oauth", ID: "credential://other.oauth"}
-	if err := models.CheckCurrentActionCredentialBinding(lease, call, binding); !errors.Is(err, models.ErrActionCredentialLeaseMismatch) {
+	if err := models.CheckCurrentActionCredentialBinding(lease, call, binding, nil); !errors.Is(err, models.ErrActionCredentialLeaseMismatch) {
 		t.Fatalf("selected credential drift error = %v, want %v", err, models.ErrActionCredentialLeaseMismatch)
+	}
+}
+
+func TestActionCredentialLeaseChecksSwitchesBindingAgainstDefinition(t *testing.T) {
+	_, call, _, _ := actiontest.CredentialLeaseFixture()
+	call.Risk = skill.RiskLevelRead
+	binding := &skill.Binding{
+		ID: call.BindingID, Scope: skill.ScopeReference{Kind: call.Scope.Kind, ID: call.Scope.ID},
+		DeploymentID: call.DeploymentID, SkillID: call.SkillID, SkillVersion: call.SkillVersion,
+		Revision: call.BindingRevision, ActionSwitches: true, MaximumRisk: skill.RiskLevelRead,
+		Credentials: map[string]skill.CredentialReference{"reddit": call.CredentialRefs["reddit"]},
+	}
+	definition := &skill.Definition{ID: call.SkillID, Version: call.SkillVersion, Actions: map[string]skill.Action{call.Action: {Name: call.Action, Risk: skill.RiskLevelRead}}}
+	lease := models.ActionCredentialLease{
+		Scope: call.Scope, SkillID: call.SkillID, SkillVersion: call.SkillVersion, Action: call.Action,
+		BindingOwnerID: call.DeploymentID, BindingID: call.BindingID, BindingRevision: call.BindingRevision,
+	}
+	if err := models.CheckCurrentActionCredentialBinding(lease, call, binding, definition); err != nil {
+		t.Fatalf("action on by default was rejected: %v", err)
+	}
+	if err := models.CheckCurrentActionCredentialBinding(lease, call, binding, nil); !errors.Is(err, models.ErrActionCredentialLeaseMismatch) {
+		t.Fatalf("switches binding without definition error = %v", err)
+	}
+	binding.DisabledActions = []string{call.Action}
+	if err := models.CheckCurrentActionCredentialBinding(lease, call, binding, definition); !errors.Is(err, models.ErrActionCredentialLeaseMismatch) {
+		t.Fatalf("switched-off action error = %v", err)
 	}
 }
 

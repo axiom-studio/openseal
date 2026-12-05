@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -131,7 +132,11 @@ func (s *Store) RedeemActionCredentialLease(ctx context.Context, request models.
 	if err := models.MatchActionCredentialLease(request.Lease, call, run, request.Transport, request.CredentialFields); err != nil {
 		return err
 	}
-	if err := models.CheckCurrentActionCredentialBinding(request.Lease, call, &binding); err != nil {
+	definition, err := sqlstore.ActionCredentialLeaseDefinition(ctx, tx, s.table, func(n int) string { return fmt.Sprintf("$%d", n) }, &binding)
+	if err != nil {
+		return err
+	}
+	if err := models.CheckCurrentActionCredentialBinding(request.Lease, call, &binding, definition); err != nil {
 		return err
 	}
 	if err := models.CheckActionCredentialLeaseUmbrella(request.Lease, run, &binding); err != nil {
