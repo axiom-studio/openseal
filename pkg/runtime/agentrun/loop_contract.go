@@ -20,10 +20,14 @@ type TurnRunnerBinding struct {
 	DefinitionVersion  string
 	// Commands are the Agent definition's saved commands. A chat Run's
 	// catch-up gives a person's "/name" message the command's prompt.
-	Commands          []kernelagent.Command
-	ModelProvider     string
-	Model             string
-	ModelActions      []capability.ModelAction
+	Commands      []kernelagent.Command
+	ModelProvider string
+	Model         string
+	ModelActions  []capability.ModelAction
+	// UngrantedActions are actions of the umbrella's bound Skills that their
+	// bindings do not allow. search_capabilities lists them so the model can
+	// ask for one with request_setup; they are never offered or callable.
+	UngrantedActions  []capability.UngrantedAction
 	RunbookOperations []HostedRunbookOperation
 	PreparedRuntimes  []PreparedSkillRuntime
 	InputContextRefs  []string

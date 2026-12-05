@@ -9,7 +9,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/axiom-studio/openseal/pkg/capability"
 	"github.com/axiom-studio/openseal/pkg/models"
+	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 )
 
 // Search-based discovery (section 07 §7.5, ported from Atlas
@@ -17,9 +19,11 @@ import (
 // carries one line per Skill or connected server instead of every ID, and the
 // model finds exact IDs with search_capabilities before loading them with
 // load_capabilities. Search is offered whenever the catalog is, so the
-// tool list does not change when a catalog crosses the budget. Search ranks only the claim's authorized catalog; it
-// reveals IDs and short descriptions, never schemas, and never authorizes or
-// loads anything.
+// tool list does not change when a catalog crosses the budget. Search ranks
+// the claim's authorized catalog, plus the actions its bound Skills supply
+// that their bindings do not allow, marked needs_access with the request_setup
+// arguments that ask for them. It reveals IDs and short descriptions, never
+// schemas, and never authorizes or loads anything.
 
 const (
 	capabilitySearchDefaultLimit  = 8
@@ -29,7 +33,13 @@ const (
 	// no results and tells the model to load from what it has or answer.
 	MaxCapabilitySearchesPerRun = 8
 
-	capabilitySearchToolDescription = "Find authorized capabilities that are not loaded yet. Pass a few keywords (service, object, verb); returns up to limit exact capability IDs with short descriptions, best match first. Load the ones you need with load_capabilities. Searching never executes anything."
+	capabilitySearchToolDescription = "Find authorized capabilities that are not loaded yet. Pass a few keywords (service, object, verb); returns up to limit exact capability IDs with short descriptions, best match first. Load the ones you need with load_capabilities. A result marked access needs_access is an action of a connected Skill that this Agent is not allowed to use yet: it cannot be loaded; ask for it with request_setup. Searching never executes anything."
+
+	// capabilityNeedsAccess marks a search result the binding does not allow.
+	capabilityNeedsAccess = "needs_access"
+	// capabilityUngrantedRank scales an ungranted action's score so it ranks
+	// below an allowed capability that matches as well.
+	capabilityUngrantedRank = 0.9
 )
 
 // SearchCapabilitiesSpec is the search_capabilities tool definition. It is
@@ -56,6 +66,20 @@ type capabilitySearchResult struct {
 	Kind        string `json:"kind"`
 	Description string `json:"description,omitempty"`
 	Loaded      bool   `json:"loaded"`
+	// Access and RequestSetup are set only on an ungranted action.
+	Access       string                    `json:"access,omitempty"`
+	RequestSetup *capabilitySetupArguments `json:"requestSetup,omitempty"`
+}
+
+// capabilitySetupArguments are the request_setup arguments that ask for an
+// ungranted action on its existing binding; the model adds the reason.
+type capabilitySetupArguments struct {
+	Kind            string   `json:"kind"`
+	SkillID         string   `json:"skillId"`
+	SkillVersion    string   `json:"skillVersion"`
+	SourceIdentity  string   `json:"sourceIdentity,omitempty"`
+	BindingID       string   `json:"bindingId"`
+	RequiredActions []string `json:"requiredActions"`
 }
 
 type capabilitySearchContent struct {
@@ -93,8 +117,16 @@ func ExecuteSearchCapabilities(set *CapabilitySet, arguments map[string]interfac
 		return encodeCapabilityContent(capabilitySearchNoMatch{Status: "no_match", Results: []capabilitySearchResult{},
 			Next: "Nothing matched. Try different keywords (the service name, the object, the verb) once, or answer without a new capability."}), false
 	}
-	return encodeCapabilityContent(capabilitySearchContent{Status: "search_results", Results: results,
-		Next: "Load the IDs you need with load_capabilities, then use their tools in your next step. Entries marked loaded are already callable."}), false
+	next := "Load the IDs you need with load_capabilities, then use their tools in your next step. Entries marked loaded are already callable."
+	for _, result := range results {
+		if result.Access == capabilityNeedsAccess {
+			setupID, _ := set.requestSetupActionID()
+			next += " Entries marked access needs_access are not allowed for this Agent and cannot be loaded. If one is needed, call request_setup (" +
+				set.discoveryID(setupID) + "; load it first if it is not loaded) with its requestSetup arguments and a reason, tell the user what access you asked for, and finish your reply."
+			break
+		}
+	}
+	return encodeCapabilityContent(capabilitySearchContent{Status: "search_results", Results: results, Next: next}), false
 }
 
 // CapabilitySearchesThisRun counts the completed search_capabilities tool
@@ -133,11 +165,13 @@ func capabilitySearchArguments(arguments map[string]interface{}) (string, int, e
 }
 
 // capabilitySearchDoc is one catalog entry's search text, tokenized once.
+// ungranted is set for an action the binding does not allow.
 type capabilitySearchDoc struct {
-	entry    capabilityEntry
-	position int
-	idTokens []string
-	text     []string
+	entry     capabilityEntry
+	position  int
+	idTokens  []string
+	text      []string
+	ungranted *capability.UngrantedAction
 }
 
 func (s *CapabilitySet) searchIndex() []capabilitySearchDoc {
@@ -155,7 +189,46 @@ func (s *CapabilitySet) searchIndex() []capabilitySearchDoc {
 			text:     capabilitySearchTokens(entry.Description),
 		})
 	}
-	return index
+	return append(index, s.ungrantedSearchDocs(len(index))...)
+}
+
+// requestSetupActionID is the catalog ID of request_setup, the only way to
+// ask for an ungranted action; ok=false when this claim cannot call it.
+func (s *CapabilitySet) requestSetupActionID() (string, bool) {
+	for _, a := range s.catalog.Actions {
+		if a.SkillID == models.SkillManagementSkillID && a.Action == agentrun.SkillActionRequestSetup && a.BindingTool == nil {
+			return models.CapabilityActionPrefix + a.Name, true
+		}
+	}
+	return "", false
+}
+
+// ungrantedSearchDocs index each ungranted Skill action once, after the
+// catalog, leaving out any action another binding already allows. Without
+// request_setup there is no way to ask for one, so none are indexed.
+func (s *CapabilitySet) ungrantedSearchDocs(position int) []capabilitySearchDoc {
+	if _, ok := s.requestSetupActionID(); !ok {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, a := range s.catalog.Actions {
+		seen[a.SkillID+"\x00"+a.Action] = true
+	}
+	var docs []capabilitySearchDoc
+	for i := range s.catalog.UngrantedActions {
+		u := &s.catalog.UngrantedActions[i]
+		key := u.SkillID + "\x00" + u.Action
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		entry := capabilityEntry{ID: u.SkillID + "." + u.Action, Kind: "action", Description: capabilityDiscoveryDescription(u.Description)}
+		docs = append(docs, capabilitySearchDoc{
+			entry: entry, position: position + len(docs), ungranted: u,
+			idTokens: capabilitySearchTokens(entry.ID), text: capabilitySearchTokens(entry.Description),
+		})
+	}
+	return docs
 }
 
 // search ranks the authorized catalog by simple token scoring: an ID or name
@@ -234,6 +307,9 @@ func (s *CapabilitySet) search(query string, limit int) []capabilitySearchResult
 		if matched == len(terms) && len(terms) > 1 {
 			score *= 1.5
 		}
+		if m.doc.ungranted != nil {
+			score *= capabilityUngrantedRank
+		}
 		ranked = append(ranked, scored{m.doc, score})
 	}
 	sort.SliceStable(ranked, func(i, j int) bool {
@@ -247,6 +323,14 @@ func (s *CapabilitySet) search(query string, limit int) []capabilitySearchResult
 	}
 	results := make([]capabilitySearchResult, 0, len(ranked))
 	for _, item := range ranked {
+		if u := item.doc.ungranted; u != nil {
+			results = append(results, capabilitySearchResult{
+				ID: item.doc.entry.ID, Kind: item.doc.entry.Kind, Description: item.doc.entry.Description, Access: capabilityNeedsAccess,
+				RequestSetup: &capabilitySetupArguments{Kind: "configure", SkillID: u.SkillID, SkillVersion: "latest",
+					SourceIdentity: u.SourceIdentity, BindingID: u.BindingID, RequiredActions: []string{u.Action}},
+			})
+			continue
+		}
 		description := item.doc.entry.Description
 		if item.doc.entry.Name != "" {
 			description = item.doc.entry.Name + ": " + description

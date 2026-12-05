@@ -59,6 +59,9 @@ type CapabilityCatalog struct {
 	SkillPrompts      []models.HostedSkillPrompt
 	HostTools         []HostToolSpec
 	RunbookOperations []agentrun.HostedRunbookOperation
+	// UngrantedActions are only searched: a result names the access to ask
+	// for and is never loadable.
+	UngrantedActions []capability.UngrantedAction
 }
 
 // CapabilitySetConfig bounds the pinned set and decides search mode. Zero or

@@ -93,6 +93,7 @@ func LoopCapabilityCatalog(run *models.AgentRun, binding *agentrun.TurnRunnerBin
 	}
 	if binding != nil {
 		catalog.Actions, catalog.RunbookOperations = binding.ModelActions, binding.RunbookOperations
+		catalog.UngrantedActions = binding.UngrantedActions
 	}
 	return catalog
 }

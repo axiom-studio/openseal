@@ -195,6 +195,13 @@ func ResolveLoopBinding(ctx context.Context, catalog conversationrun.AgentTurnCa
 	if err != nil {
 		return nil, fmt.Errorf("project bound Skills for Agent %s: %w", deployment.ID, err)
 	}
+	// request_setup asks the run's umbrella for access, so only its own
+	// bindings point there: the Agent's in a 1:1 run, the Team's in a Team
+	// run, none in a run delegated to another Agent or pinned to a Runbook.
+	var ungranted []capability.UngrantedAction
+	if !teamRun && !delegatedRun && accepted == nil {
+		ungranted = projectUngrantedActions(activation)
+	}
 	actionDeploymentID := deployment.ID
 	if teamRun {
 		teamActivation, activateErr := catalog.ActivateSkills(actorCtx, scope, run.Owner.ID, skillHost)
@@ -235,6 +242,9 @@ func ResolveLoopBinding(ctx context.Context, catalog conversationrun.AgentTurnCa
 		}
 		prompts = append(prompts, teamPrompts...)
 		actions = mergedActions
+		if accepted == nil {
+			ungranted = projectUngrantedActions(teamActivation)
+		}
 		prepared = append(prepared, teamPrepared...)
 		contextRefs = append(contextRefs, teamContextRefs...)
 	}
@@ -265,6 +275,7 @@ func ResolveLoopBinding(ctx context.Context, catalog conversationrun.AgentTurnCa
 		base.Freshness = freshness
 	}
 	base.ModelActions, base.PreparedRuntimes, base.InputContextRefs = actions, prepared, contextRefs
+	base.UngrantedActions = ungranted
 	base.RunbookOperations = runbookOperations
 	if delegatedFromCurrentRunbook(run, definition.Runbook) {
 		base.RunbookOperations = nil
@@ -879,6 +890,20 @@ func projectActivatedSkills(activation *skill.ActivationSnapshot) ([]models.Host
 		exposed[action.Name] = action.BindingID
 	}
 	return prompts, actions, prepared, refs, nil
+}
+
+// projectUngrantedActions lists the ungranted actions of the activation's
+// own bindings. Platform-bundled bindings are left out: their access is set
+// by the platform, not asked for through setup.
+func projectUngrantedActions(activation *skill.ActivationSnapshot) []capability.UngrantedAction {
+	var result []capability.UngrantedAction
+	for _, activated := range activation.Skills {
+		if strings.HasPrefix(activated.BindingID, "bundled:") {
+			continue
+		}
+		result = append(result, activated.UngrantedActions...)
+	}
+	return result
 }
 
 // skillPromptReference is the capability handle of a Skill prompt:

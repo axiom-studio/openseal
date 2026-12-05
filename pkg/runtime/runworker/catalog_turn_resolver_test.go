@@ -1082,3 +1082,17 @@ func TestHostedAgentInstructionsNameTheAgentsApps(t *testing.T) {
 		t.Fatalf("apps instruction = %q", last)
 	}
 }
+
+func TestProjectUngrantedActionsLeavesOutBundledBindings(t *testing.T) {
+	ungranted := func(bindingID string) skill.UngrantedAction {
+		return skill.UngrantedAction{BindingID: bindingID, SkillID: "skill-" + bindingID, SkillVersion: "1.0.0", Action: "read-file"}
+	}
+	activation := &skill.ActivationSnapshot{Skills: []skill.ActivatedSkill{
+		{BindingID: "slack", UngrantedActions: []skill.UngrantedAction{ungranted("slack")}},
+		{BindingID: "bundled:skills", UngrantedActions: []skill.UngrantedAction{ungranted("bundled:skills")}},
+	}}
+	got := projectUngrantedActions(activation)
+	if len(got) != 1 || got[0].BindingID != "slack" {
+		t.Fatalf("ungranted = %+v", got)
+	}
+}

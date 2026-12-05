@@ -97,6 +97,7 @@ func (p *CatalogModelStepPreparer) CapabilitySet(in agentrun.StepInput) *modelst
 	if in.Binding != nil {
 		catalog.Actions = in.Binding.ModelActions
 		catalog.RunbookOperations = in.Binding.RunbookOperations
+		catalog.UngrantedActions = in.Binding.UngrantedActions
 		if in.Binding.DeploymentID != "" {
 			catalog.AgentID = in.Binding.DeploymentID
 		}

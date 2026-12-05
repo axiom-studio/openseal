@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/axiom-studio/openseal/pkg/capability"
@@ -400,6 +401,25 @@ func bindingModelActions(definition *Definition, binding *Binding, include func(
 		})
 	}
 	return actions
+}
+
+// bindingUngrantedActions are the definition's actions the binding does not
+// allow, by name: what the binding could be asked to add. Actions only the
+// host calls, and actions that route binding tools, are never offered.
+func bindingUngrantedActions(definition *Definition, binding *Binding, include func(Action) bool) []UngrantedAction {
+	var result []UngrantedAction
+	for name, action := range definition.Actions {
+		if containsString(binding.AllowedActions, name) || action.HostOnly || definition.BindingTools.RoutesAction(name) ||
+			(include != nil && !include(action)) {
+			continue
+		}
+		result = append(result, UngrantedAction{
+			BindingID: binding.ID, SkillID: definition.ID, SkillVersion: definition.Version,
+			SourceIdentity: binding.SourceIdentity, Action: name, Description: action.Description,
+		})
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Action < result[j].Action })
+	return result
 }
 
 // validateDeploymentBindingSlugs refuses a write that would give two enabled

@@ -315,3 +315,27 @@ func TestBindingToolsSpecValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestActivationListsUngrantedActionsWithoutSchemas(t *testing.T) {
+	binding := bindingToolsBinding("connector", "conn")
+	binding.AllowedActions = []string{"read"}
+	catalog := bindingToolsCatalog(t, binding)
+	snapshot, err := catalog.Activate(context.Background(), bindingToolsScope, "agent", HostCapabilityState{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Skills) != 1 {
+		t.Fatalf("skills = %+v", snapshot.Skills)
+	}
+	// call routes binding tools, so only refresh can be asked for.
+	want := []UngrantedAction{{BindingID: "connector", SkillID: "openseal.connector", SkillVersion: "1.0.0", Action: "refresh", Description: "Refresh the tool list"}}
+	if got := snapshot.Skills[0].UngrantedActions; !reflect.DeepEqual(got, want) {
+		t.Fatalf("ungranted = %+v, want %+v", got, want)
+	}
+
+	definition := bindingToolsDefinition()
+	definition.Actions["sync"] = Action{Name: "sync", Description: "Host sync", HostOnly: true}
+	if got := bindingUngrantedActions(definition, binding, nil); len(got) != 1 || got[0].Action != "refresh" {
+		t.Fatalf("host-only action listed: %+v", got)
+	}
+}

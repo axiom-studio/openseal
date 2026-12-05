@@ -85,6 +85,10 @@ type ActivatedSkill struct {
 	Prompt               *PromptModule                  `json:"prompt,omitempty"`
 	Actions              []ModelAction                  `json:"actions,omitempty"`
 	ConversationAdapters []ActivatedConversationAdapter `json:"conversationAdapters,omitempty"`
+
+	// UngrantedActions are the Skill's actions this binding does not allow,
+	// for search to point at request_setup. They are never callable.
+	UngrantedActions []UngrantedAction `json:"ungrantedActions,omitempty"`
 }
 
 // ActivatedConversationAdapter is the exact secret-free adapter projection a
@@ -287,9 +291,10 @@ func (c *Catalog) Activate(ctx context.Context, scope ScopeReference, deployment
 			})
 			continue
 		}
-		actions := bindingModelActions(definition, binding, func(action Action) bool {
+		hostAvailable := func(action Action) bool {
 			return action.Transport == nil || action.Transport.Endpoint != opensealprocess.TransportName || processActionAvailable(definition, action, host)
-		})
+		}
+		actions := bindingModelActions(definition, binding, hostAvailable)
 		sort.Slice(actions, func(i, j int) bool { return actions[i].Name < actions[j].Name })
 		conversationAdapters := make([]ActivatedConversationAdapter, 0, len(binding.EnabledConversationAdapters))
 		for _, adapterID := range binding.EnabledConversationAdapters {
@@ -312,6 +317,7 @@ func (c *Catalog) Activate(ctx context.Context, scope ScopeReference, deployment
 			ResourceRoot: resourceRoot, ResourceRevision: resourceRevision, ResourceAdapter: resourceAdapter,
 			PreparedRuntime: preparedRuntime,
 			Prompt:          prompt, Actions: actions, ConversationAdapters: conversationAdapters,
+			UngrantedActions: bindingUngrantedActions(definition, binding, hostAvailable),
 		})
 	}
 	sort.Slice(snapshot.Unavailable, func(i, j int) bool { return snapshot.Unavailable[i].BindingID < snapshot.Unavailable[j].BindingID })

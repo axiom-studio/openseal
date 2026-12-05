@@ -60,6 +60,7 @@ type BindingArgumentValue = capability.BindingArgumentValue
 type Binding = capability.Binding
 type ScopeReference = capability.ScopeReference
 type ModelAction = capability.ModelAction
+type UngrantedAction = capability.UngrantedAction
 type ModelPrompt = capability.ModelPrompt
 type BoundAction = capability.BoundAction
 type BindingReference = capability.BindingReference

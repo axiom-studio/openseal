@@ -179,3 +179,88 @@ func TestSearchCapabilitiesAtCatalogScale(t *testing.T) {
 		t.Fatalf("content is %d bytes", len(content))
 	}
 }
+
+// ungrantedSearchCatalog is an Agent whose Slack binding allows sending only,
+// with request_setup from the Skill management Skill.
+func ungrantedSearchCatalog(withRequestSetup bool) modelstep.CapabilityCatalog {
+	catalog := modelstep.CapabilityCatalog{Scope: models.Scope{Kind: "tenant", ID: "11"}, AgentID: "agent"}
+	action := func(skillID, name, description string) capability.ModelAction {
+		return capability.ModelAction{Name: skillID + "." + name, Description: description, SkillID: skillID, Version: "1.0.0",
+			BindingID: skillID, BindingRevision: 1, Action: name, InputSchema: map[string]interface{}{"type": "object"}}
+	}
+	catalog.Actions = append(catalog.Actions,
+		action("skill-slack", "slack-send", "Send a Slack message."),
+		action("skill-files", "read-file", "Read a file by its file id, such as an image."))
+	if withRequestSetup {
+		catalog.Actions = append(catalog.Actions, action(models.SkillManagementSkillID, "request_setup", "Ask the user to configure a Skill."))
+	}
+	catalog.UngrantedActions = []capability.UngrantedAction{
+		{BindingID: "slack-binding", SkillID: "skill-slack", SkillVersion: "2.5.1", SourceIdentity: "registry/skill-slack", Action: "slack-read-file",
+			Description: "Read a file by its file id, such as an image."},
+		// Allowed through another binding: never listed as ungranted.
+		{BindingID: "other", SkillID: "skill-slack", SkillVersion: "2.5.1", Action: "slack-send", Description: "Send a Slack message."},
+	}
+	return catalog
+}
+
+func TestSearchCapabilitiesListsUngrantedActionsForRequestSetup(t *testing.T) {
+	s := modelstep.NewCapabilitySet(ungrantedSearchCatalog(true), nil, modelstep.CapabilitySetConfig{})
+	content, isError := modelstep.ExecuteSearchCapabilities(s, searchArgs("Slack get download view file attachment image by file id"), 0)
+	fields := decodeCapabilityContent(t, content)
+	results, _ := fields["results"].([]interface{})
+	var ungranted map[string]interface{}
+	for _, raw := range results {
+		result := raw.(map[string]interface{})
+		if result["id"] == "skill-slack.slack-read-file" {
+			ungranted = result
+		}
+		if result["id"] == "skill-slack.slack-send" {
+			t.Fatalf("an allowed action was listed as ungranted: %s", content)
+		}
+	}
+	if isError || ungranted == nil || ungranted["access"] != "needs_access" || ungranted["loaded"] != false || ungranted["kind"] != "action" {
+		t.Fatalf("search = %s", content)
+	}
+	setup, _ := ungranted["requestSetup"].(map[string]interface{})
+	if setup["kind"] != "configure" || setup["skillId"] != "skill-slack" || setup["skillVersion"] != "latest" ||
+		setup["sourceIdentity"] != "registry/skill-slack" || setup["bindingId"] != "slack-binding" ||
+		fmt.Sprint(setup["requiredActions"]) != "[slack-read-file]" {
+		t.Fatalf("requestSetup = %v", setup)
+	}
+	if _, schema := ungranted["inputSchema"]; schema {
+		t.Fatalf("ungranted result exposes a schema: %v", ungranted)
+	}
+	next, _ := fields["next"].(string)
+	if !strings.Contains(next, "needs_access") || !strings.Contains(next, "action:openseal.skills.request_setup") {
+		t.Fatalf("next = %q", next)
+	}
+	// Naming the service ranks its ungranted action first.
+	if results[0].(map[string]interface{})["id"] != "skill-slack.slack-read-file" {
+		t.Fatalf("ungranted Slack action does not rank first: %s", content)
+	}
+	// An allowed action that matches as well ranks above it.
+	content, _ = modelstep.ExecuteSearchCapabilities(s, searchArgs("read file image"), 1)
+	results, _ = decodeCapabilityContent(t, content)["results"].([]interface{})
+	if len(results) < 2 || results[0].(map[string]interface{})["id"] != "action:skill-files.read-file" ||
+		results[1].(map[string]interface{})["id"] != "skill-slack.slack-read-file" {
+		t.Fatalf("allowed action does not rank first: %s", content)
+	}
+	var loaded []string
+	// It is never loadable.
+	content, isError, loaded = modelstep.ExecuteLoadCapabilities(s, loadArgs("skill-slack.slack-read-file"), capabilityToolName)
+	if !isError || len(loaded) != 0 || decodeCapabilityContent(t, content)["status"] != "not_available" {
+		t.Fatalf("ungranted action loaded: %s", content)
+	}
+	content, isError, _ = modelstep.ExecuteLoadCapabilities(s, loadArgs("action:skill-slack.slack-read-file"), capabilityToolName)
+	if !isError {
+		t.Fatalf("ungranted action loaded: %s", content)
+	}
+}
+
+func TestSearchCapabilitiesOmitsUngrantedActionsWithoutRequestSetup(t *testing.T) {
+	s := modelstep.NewCapabilitySet(ungrantedSearchCatalog(false), nil, modelstep.CapabilitySetConfig{})
+	content, _ := modelstep.ExecuteSearchCapabilities(s, searchArgs("slack read file image"), 0)
+	if strings.Contains(string(content), "needs_access") || strings.Contains(string(content), "slack-read-file") {
+		t.Fatalf("ungranted action listed without request_setup: %s", content)
+	}
+}

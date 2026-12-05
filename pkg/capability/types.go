@@ -776,6 +776,19 @@ type ModelAction struct {
 	BindingTool *ModelActionBindingTool `json:"bindingTool,omitempty"`
 }
 
+// UngrantedAction is an action a bound Skill supplies that its binding does
+// not allow. It is discovery data only: it carries no schema and authorizes
+// nothing. The model asks for it with request_setup, which adds it to the
+// binding once the person approves.
+type UngrantedAction struct {
+	BindingID      string `json:"bindingId"`
+	SkillID        string `json:"skillId"`
+	SkillVersion   string `json:"skillVersion"`
+	SourceIdentity string `json:"sourceIdentity,omitempty"`
+	Action         string `json:"action"`
+	Description    string `json:"description,omitempty"`
+}
+
 // ModelActionBindingTool compiles a binding tool's model input into the
 // input of its base action.
 type ModelActionBindingTool struct {
