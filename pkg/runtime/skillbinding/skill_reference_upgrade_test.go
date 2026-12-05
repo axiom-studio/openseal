@@ -3,6 +3,7 @@ package skillbinding
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -230,6 +231,61 @@ func TestSkillReferenceUpgradeDropsActionsRemovedFromTarget(t *testing.T) {
 	}
 	if len(bindings) != 1 || bindings[0].SkillVersion != "2.0.0" || len(bindings[0].AllowedActions) != 1 ||
 		bindings[0].AllowedActions[0] != "open" || len(bindings[0].ArgumentRestrictions) != 0 {
+		t.Fatalf("upgraded binding = %#v", bindings)
+	}
+}
+
+func TestSkillReferenceUpgradeOfSwitchesBindingDropsRemovedDisabledActions(t *testing.T) {
+	ctx := context.Background()
+	store := kerneltest.NewStore(t)
+	catalog := skill.NewCatalogWithStore(store)
+	for version, actions := range map[string][]string{"1.0.0": {"open", "capture"}, "2.0.0": {"open", "share"}} {
+		definition := &skill.Definition{
+			ID: "browser", Version: version, Name: "Browser",
+			Requirements: skill.Requirements{AlwaysAvailable: true}, Transport: skill.TransportReference{Kind: "tool", Endpoint: "browser"},
+			Actions: map[string]skill.Action{},
+		}
+		for _, name := range actions {
+			definition.Actions[name] = skill.Action{Name: name, Description: name, InputSchema: map[string]interface{}{"type": "object"},
+				Risk: skill.RiskLevelRead, SideEffect: skill.SideEffectRead, Idempotency: skill.IdempotencySupported}
+		}
+		if err := catalog.Register(ctx, definition); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scope := skill.ScopeReference{Kind: "tenant", ID: "1"}
+	if err := store.SaveSkillBinding(ctx, &skill.Binding{
+		ID: "browser", Scope: scope, DeploymentID: "researcher", SkillID: "browser", SkillVersion: "1.0.0",
+		ActionSwitches: true, DisabledActions: []string{"capture"}, MaximumRisk: skill.RiskLevelRead, Revision: 1,
+		Credentials: map[string]skill.CredentialReference{},
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+	service := NewSkillReferenceUpgradeService(store, catalog)
+	plan, err := service.Plan(ctx, PlanSkillReferenceUpgradeRequest{
+		Scope: models.Scope{Kind: scope.Kind, ID: scope.ID}, DeploymentID: "researcher", BindingID: "browser", ToVersion: "2.0.0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(plan.RemovedActions, []string{"capture"}) {
+		t.Fatalf("removed = %#v", plan.RemovedActions)
+	}
+	if _, err = service.Apply(ctx, ApplySkillReferenceUpgradeRequest{
+		Plan: plan, Actor: models.ActivityActor{Type: "user", ID: "operator"}, Reason: "Follow the newest Browser",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := catalog.ListBindings(ctx, scope, "researcher")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := catalog.GetDefinition(ctx, "browser", "2.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bindings) != 1 || len(bindings[0].DisabledActions) != 0 ||
+		!reflect.DeepEqual(skill.EffectiveActions(bindings[0], target), []string{"open", "share"}) {
 		t.Fatalf("upgraded binding = %#v", bindings)
 	}
 }

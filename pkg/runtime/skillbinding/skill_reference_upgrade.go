@@ -150,7 +150,7 @@ func (s *SkillReferenceUpgradeService) Plan(ctx context.Context, req PlanSkillRe
 		if err := s.catalog.ValidateBindingCandidate(ctx, candidateBinding); err != nil {
 			return nil, fmt.Errorf("%w: target binding contract for %s: %v", models.ErrSkillReferenceUpgradeInvalid, member.ID, err)
 		}
-		for _, action := range candidateBinding.AllowedActions {
+		for _, action := range skill.EffectiveActions(candidateBinding, target) {
 			if !seenActions[action] {
 				seenActions[action] = true
 				unionActions = append(unionActions, action)
@@ -389,14 +389,14 @@ func upgradeBinding(binding *skill.Binding, plan *models.SkillReferenceUpgradePl
 	})
 }
 
-// retainTargetActions drops from a binding every allowed action that the
-// target Skill version no longer defines, together with that action's argument
-// restrictions and bindings, and returns the dropped names. A removed action
-// cannot run on the target, so following the newest version simply stops
-// granting it instead of refusing the upgrade.
+// retainTargetActions drops from a binding's allowed and disabled actions
+// every action that the target Skill version no longer defines, together
+// with that action's argument restrictions and bindings, and returns the
+// dropped names. A removed action cannot run on the target, so following the
+// newest version simply stops granting it instead of refusing the upgrade.
 func retainTargetActions(binding *skill.Binding, target *skill.Definition) []string {
 	removed := make([]string, 0)
-	for _, action := range binding.AllowedActions {
+	for _, action := range append(append([]string(nil), binding.AllowedActions...), binding.DisabledActions...) {
 		if _, ok := target.Actions[action]; !ok {
 			removed = append(removed, action)
 		}
@@ -470,6 +470,13 @@ func dropBindingActions(binding *skill.Binding, actions []string) {
 		}
 	}
 	binding.AllowedActions = kept
+	var disabled []string
+	for _, action := range binding.DisabledActions {
+		if !drop[action] {
+			disabled = append(disabled, action)
+		}
+	}
+	binding.DisabledActions = disabled
 	for action := range drop {
 		delete(binding.ArgumentRestrictions, action)
 		delete(binding.ArgumentBindings, action)
