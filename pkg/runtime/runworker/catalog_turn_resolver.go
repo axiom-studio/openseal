@@ -893,14 +893,11 @@ func projectActivatedSkills(activation *skill.ActivationSnapshot) ([]models.Host
 }
 
 // projectUngrantedActions lists the ungranted actions of the activation's
-// own bindings. Platform-bundled bindings are left out: their access is set
-// by the platform, not asked for through setup.
+// own bindings. Only bindings with action switches have any: a platform
+// binding grants exactly what the platform set.
 func projectUngrantedActions(activation *skill.ActivationSnapshot) []capability.UngrantedAction {
 	var result []capability.UngrantedAction
 	for _, activated := range activation.Skills {
-		if strings.HasPrefix(activated.BindingID, "bundled:") {
-			continue
-		}
 		result = append(result, activated.UngrantedActions...)
 	}
 	return result
