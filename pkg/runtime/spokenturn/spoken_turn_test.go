@@ -45,15 +45,19 @@ func TestModuleAddsSpokenReplyRules(t *testing.T) {
 		t.Fatalf("sections = %#v", sections)
 	}
 	text := sections[1].Text
-	if binding.Authority.VisualAllowed {
-		t.Fatal("a spoken Run may still show visuals")
+	// The full answer after a spoken summary goes to the chat and may show
+	// visuals, so the module keeps them.
+	if !binding.Authority.VisualAllowed {
+		t.Fatal("a spoken Run lost its visuals")
 	}
-	// The sentence said before tools leads the section, and covers a first
-	// step that only finds or loads a tool.
-	if !strings.HasPrefix(text, "This turn is a spoken conversation") || strings.Index(text, "first say one short, natural sentence") > 300 {
-		t.Errorf("spoken_rules does not open with the sentence before tools: %q", text)
+	// The hand-off leads the section, right after what a call is.
+	if !strings.HasPrefix(text, "This turn is a spoken conversation") || strings.Index(text, "hand it to a background subagent") > 400 {
+		t.Errorf("spoken_rules does not open with the hand-off: %q", text)
 	}
-	for _, want := range []string{"first say one short, natural sentence", "in that same response", "only finding or loading a tool", "do not also send one with turn_report_progress", "no visual blocks", "Apart from that first sentence", "reply with nothing at all", "not authenticated approval"} {
+	for _, want := range []string{"you do no tool work yourself", "start_subagents with background true", "self-contained goal", "first say one short, natural sentence",
+		"never a result you do not have yet", "call wait_subagents", "the wait ends", "message_subagent", "stop_subagents",
+		"with turn_report_progress, then give the full answer as your final reply", "is not spoken, so it may use visual blocks",
+		"plain speech, with no visual blocks", "Never answer from memory", "reply with nothing at all", "not authenticated approval"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("spoken_rules lacks %q: %q", want, text)
 		}
