@@ -318,7 +318,7 @@ func TestBindingToolsSpecValidation(t *testing.T) {
 
 func TestActivationListsUngrantedActionsWithoutSchemas(t *testing.T) {
 	binding := bindingToolsBinding("connector", "conn")
-	binding.AllowedActions = []string{"read"}
+	binding.ActionSwitches, binding.AllowedActions, binding.DisabledActions = true, nil, []string{"call", "refresh"}
 	catalog := bindingToolsCatalog(t, binding)
 	snapshot, err := catalog.Activate(context.Background(), bindingToolsScope, "agent", HostCapabilityState{})
 	if err != nil {
@@ -337,5 +337,11 @@ func TestActivationListsUngrantedActionsWithoutSchemas(t *testing.T) {
 	definition.Actions["sync"] = Action{Name: "sync", Description: "Host sync", HostOnly: true}
 	if got := bindingUngrantedActions(definition, binding, nil); len(got) != 1 || got[0].Action != "refresh" {
 		t.Fatalf("host-only action listed: %+v", got)
+	}
+	// A binding without switches grants exactly what its owner set.
+	exact := bindingToolsBinding("connector", "conn")
+	exact.AllowedActions = []string{"read"}
+	if got := bindingUngrantedActions(definition, exact, nil); len(got) != 0 {
+		t.Fatalf("exact binding offered %+v", got)
 	}
 }

@@ -344,7 +344,7 @@ func bindingRequiresStagedResources(definition *Definition, binding *Binding) bo
 	if binding.EnablePrompt && definition.Prompt != nil {
 		search = append(search, definition.Prompt.Instructions)
 	}
-	for _, actionName := range binding.AllowedActions {
+	for _, actionName := range EffectiveActions(binding, definition) {
 		action, ok := definition.Actions[actionName]
 		if !ok || action.Transport == nil {
 			continue
@@ -496,7 +496,7 @@ func bindingUsesTransport(definition *Definition, binding *Binding, endpoint str
 	if definition == nil || binding == nil {
 		return false
 	}
-	for _, name := range binding.AllowedActions {
+	for _, name := range EffectiveActions(binding, definition) {
 		action, ok := definition.Actions[name]
 		if ok && action.Transport != nil && action.Transport.Kind == "tool" && action.Transport.Endpoint == endpoint {
 			return true
@@ -533,7 +533,7 @@ func bindingHasProcessAction(definition *Definition, binding *Binding) bool {
 	if definition == nil || binding == nil {
 		return false
 	}
-	for _, name := range binding.AllowedActions {
+	for _, name := range EffectiveActions(binding, definition) {
 		action, ok := definition.Actions[name]
 		if ok && action.Transport != nil && action.Transport.Kind == "tool" && action.Transport.Endpoint == opensealprocess.TransportName {
 			return true
@@ -546,7 +546,7 @@ func bindingAllowsProcessAction(definition *Definition, binding *Binding, host H
 	if definition == nil || binding == nil {
 		return false
 	}
-	for _, name := range binding.AllowedActions {
+	for _, name := range EffectiveActions(binding, definition) {
 		action, ok := definition.Actions[name]
 		if ok && processActionAvailable(definition, action, host) {
 			return true

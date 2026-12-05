@@ -243,7 +243,7 @@ func runtimePreparationRequest(scope ScopeReference, deploymentID string, bindin
 	}
 	executables := make([]string, 0)
 	installers := make([]capability.Installer, 0)
-	for _, actionName := range binding.AllowedActions {
+	for _, actionName := range EffectiveActions(binding, definition) {
 		action, ok := definition.Actions[actionName]
 		if !ok || action.Transport == nil || action.Transport.Kind != "tool" || action.Transport.Endpoint != opensealprocess.TransportName {
 			continue

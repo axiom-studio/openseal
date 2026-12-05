@@ -714,8 +714,7 @@ func (c *Catalog) Resolve(ctx context.Context, scope ScopeReference, deploymentI
 	}
 	var resolved *BoundAction
 	for _, binding := range bindings {
-		if binding.Disabled || binding.SkillID != skillID || binding.SkillVersion != version ||
-			!containsString(binding.AllowedActions, actionName) {
+		if binding.Disabled || binding.SkillID != skillID || binding.SkillVersion != version {
 			continue
 		}
 		if len(selected) == 1 && (binding.ID != selected[0].ID || binding.Revision != selected[0].Revision) {
@@ -725,7 +724,7 @@ func (c *Catalog) Resolve(ctx context.Context, scope ScopeReference, deploymentI
 		if err != nil {
 			return nil, err
 		}
-		if definition == nil {
+		if definition == nil || !ActionEffective(binding, definition, actionName) {
 			continue
 		}
 		copy := cloneDefinition(definition)
@@ -1474,10 +1473,18 @@ func validateBindingShape(binding *Binding) error {
 	if err := validateBindingManagementShape(binding); err != nil {
 		return err
 	}
-	if (bindingHasNoCapabilities(binding) && len(binding.Credentials) == 0) || !validRisk(binding.MaximumRisk) {
+	if err := validateActionSwitchShape(binding); err != nil {
+		return err
+	}
+	// A binding with action switches grants actions it does not list, so
+	// whether it is account-only is decided against its definition in
+	// validateBindingAgainstDefinition.
+	listsNothing := !binding.ActionSwitches && len(binding.AllowedActions) == 0 && !binding.EnablePrompt &&
+		len(binding.EnabledConversationAdapters) == 0 && len(binding.EnabledCallbackAdapters) == 0
+	if (listsNothing && len(binding.Credentials) == 0) || !validRisk(binding.MaximumRisk) {
 		return fmt.Errorf("%w: binding must save credentials or enable a prompt, actions, conversation adapters, or callback adapters and set maximum risk", ErrBindingInvalid)
 	}
-	if bindingHasNoCapabilities(binding) {
+	if listsNothing {
 		if binding.MaximumRisk != RiskLevelRead {
 			return fmt.Errorf("%w: an account-only binding must use read maximum risk", ErrBindingInvalid)
 		}
@@ -1575,8 +1582,11 @@ func validateSourceIdentity(value string) error {
 }
 
 // Saving an account reference does not grant prompt, action or adapter access.
-func bindingHasNoCapabilities(binding *Binding) bool {
-	return len(binding.AllowedActions) == 0 && !binding.EnablePrompt && len(binding.EnabledConversationAdapters) == 0 && len(binding.EnabledCallbackAdapters) == 0
+//
+// bindingHasNoCapabilities reports an account-only binding: it grants no
+// action, prompt or adapter of definition and only stores credentials.
+func bindingHasNoCapabilities(binding *Binding, definition *Definition) bool {
+	return len(EffectiveActions(binding, definition)) == 0 && !binding.EnablePrompt && len(binding.EnabledConversationAdapters) == 0 && len(binding.EnabledCallbackAdapters) == 0
 }
 
 // personCredentialPlacementMessage refuses a per_person slot that is
@@ -1609,7 +1619,16 @@ func validateBindingAgainstDefinition(binding *Binding, definition *Definition) 
 	if err := validatePersonCredentials(binding, definition); err != nil {
 		return err
 	}
-	if bindingHasNoCapabilities(binding) {
+	if err := validateDisabledActions(binding, definition); err != nil {
+		return err
+	}
+	if bindingHasNoCapabilities(binding, definition) {
+		if len(binding.Credentials) == 0 {
+			return fmt.Errorf("%w: binding must save credentials or enable a prompt, actions, conversation adapters, or callback adapters", ErrBindingInvalid)
+		}
+		if binding.MaximumRisk != RiskLevelRead {
+			return fmt.Errorf("%w: an account-only binding must use read maximum risk", ErrBindingInvalid)
+		}
 		requirements := make([]CredentialRequirement, 0)
 		if definition.Prompt != nil {
 			requirements = append(requirements, definition.Prompt.Credentials...)
@@ -1706,6 +1725,9 @@ func validateBindingAgainstDefinition(binding *Binding, definition *Definition) 
 		if action.Risk.Rank() > binding.MaximumRisk.Rank() {
 			return fmt.Errorf("binding action %s exceeds maximum risk", name)
 		}
+	}
+	for _, name := range EffectiveActions(binding, definition) {
+		action := definition.Actions[name]
 		// An action's credential may be not set up yet: a shared agent's copy
 		// is installed before its person saves their own key. A binding never
 		// holds a placeholder for it; the slot stays empty and the action is

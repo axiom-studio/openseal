@@ -681,6 +681,9 @@ type ScopeReference struct {
 	ID   string `json:"id"`
 }
 
+// Binding grants a deployment one exact Skill version. Which actions it
+// grants is decided by skill.EffectiveActions: exactly AllowedActions, or,
+// with ActionSwitches, every declared action except DisabledActions.
 type Binding struct {
 	ID                          string                                     `json:"id"`
 	Scope                       ScopeReference                             `json:"scope"`
@@ -690,6 +693,8 @@ type Binding struct {
 	SourceIdentity              string                                     `json:"sourceIdentity,omitempty"`
 	Disabled                    bool                                       `json:"disabled,omitempty"`
 	AllowedActions              []string                                   `json:"allowedActions"`
+	ActionSwitches              bool                                       `json:"actionSwitches,omitempty"`
+	DisabledActions             []string                                   `json:"disabledActions,omitempty"`
 	EnablePrompt                bool                                       `json:"enablePrompt,omitempty"`
 	EnabledConversationAdapters []string                                   `json:"enabledConversationAdapters,omitempty"`
 	EnabledCallbackAdapters     []string                                   `json:"enabledCallbackAdapters,omitempty"`

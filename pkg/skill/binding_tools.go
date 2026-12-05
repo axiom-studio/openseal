@@ -180,7 +180,7 @@ func validateBindingTools(binding *Binding, definition *Definition) error {
 	if len(binding.Tools) > MaxBindingTools {
 		return fmt.Errorf("binding declares %d tools; at most %d are allowed", len(binding.Tools), MaxBindingTools)
 	}
-	for _, name := range binding.AllowedActions {
+	for _, name := range EffectiveActions(binding, definition) {
 		if spec.RoutesAction(name) && len(binding.ArgumentRestrictions[name]) > 0 {
 			return fmt.Errorf("binding action %s routes binding tools and cannot also carry argument restrictions", name)
 		}
@@ -208,7 +208,7 @@ func validateBindingTools(binding *Binding, definition *Definition) error {
 		if actionName == "" {
 			return fmt.Errorf("binding tool %s effect %q is not routed by the skill", tool.Name, tool.Effect)
 		}
-		if !containsString(binding.AllowedActions, actionName) {
+		if !ActionEffective(binding, definition, actionName) {
 			return fmt.Errorf("binding tool %s requires allowed action %s", tool.Name, actionName)
 		}
 		size, err := validateBindingToolSchema(tool)
@@ -363,8 +363,9 @@ func validateBindingToolInput(definition *Definition, binding *Binding, actionNa
 // definition actions that the host cannot run.
 func bindingModelActions(definition *Definition, binding *Binding, include func(Action) bool) []ModelAction {
 	spec := definition.BindingTools
-	actions := make([]ModelAction, 0, len(binding.AllowedActions)+len(binding.Tools))
-	for _, name := range binding.AllowedActions {
+	effective := EffectiveActions(binding, definition)
+	actions := make([]ModelAction, 0, len(effective)+len(binding.Tools))
+	for _, name := range effective {
 		action := definition.Actions[name]
 		if spec.RoutesAction(name) || action.HostOnly || (include != nil && !include(action)) {
 			continue
@@ -384,7 +385,7 @@ func bindingModelActions(definition *Definition, binding *Binding, include func(
 	for _, tool := range binding.Tools {
 		name := spec.Action(tool.Effect)
 		action, ok := definition.Actions[name]
-		if !ok || !containsString(binding.AllowedActions, name) || (include != nil && !include(action)) {
+		if !ok || !ActionEffective(binding, definition, name) || (include != nil && !include(action)) {
 			continue
 		}
 		fixed := make(map[string]interface{}, len(tool.Arguments))
@@ -403,13 +404,18 @@ func bindingModelActions(definition *Definition, binding *Binding, include func(
 	return actions
 }
 
-// bindingUngrantedActions are the definition's actions the binding does not
-// allow, by name: what the binding could be asked to add. Actions only the
-// host calls, and actions that route binding tools, are never offered.
+// bindingUngrantedActions are the definition's actions a binding with action
+// switches does not grant, by name: what its owner could be asked to switch
+// on. A binding without switches grants exactly what its owner set, so it
+// offers none. Actions only the host calls, and actions that route binding
+// tools, are never offered.
 func bindingUngrantedActions(definition *Definition, binding *Binding, include func(Action) bool) []UngrantedAction {
+	if !binding.ActionSwitches {
+		return nil
+	}
 	var result []UngrantedAction
 	for name, action := range definition.Actions {
-		if containsString(binding.AllowedActions, name) || action.HostOnly || definition.BindingTools.RoutesAction(name) ||
+		if ActionEffective(binding, definition, name) || action.HostOnly || definition.BindingTools.RoutesAction(name) ||
 			(include != nil && !include(action)) {
 			continue
 		}
