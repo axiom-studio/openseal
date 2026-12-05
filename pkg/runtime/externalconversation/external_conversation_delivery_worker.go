@@ -33,6 +33,18 @@ type deliveryFailure struct {
 
 func (f *deliveryFailure) Error() string { return f.Summary }
 
+// acceptedUnrecorded is an error recording a delivery the provider already
+// accepted. Sending it again would post the message twice, so the delivery
+// ends instead of retrying.
+type acceptedUnrecorded struct{ err error }
+
+func (e *acceptedUnrecorded) Error() string { return "record accepted delivery: " + e.err.Error() }
+func (e *acceptedUnrecorded) Unwrap() error { return e.err }
+
+// alreadyMappedSummary records a provider message that was accepted after
+// its channel message was already on the provider as another message.
+const alreadyMappedSummary = "Delivered, but this message was already sent here as another provider message."
+
 type AcknowledgementStatus string
 
 const (
@@ -189,6 +201,13 @@ func (w *DeliveryWorker) ProcessOne(ctx context.Context, scope models.Scope) (*m
 		return delivery, err
 	}
 	if err := w.deliver(ctx, delivery); err != nil {
+		var accepted *acceptedUnrecorded
+		if errors.As(err, &accepted) {
+			if saveErr := w.markFailed(ctx, delivery, "accepted_unrecorded", "The provider accepted this delivery, but it could not be recorded."); saveErr != nil {
+				return nil, saveErr
+			}
+			return delivery, err
+		}
 		code, summary := "", ""
 		var failure *deliveryFailure
 		if errors.As(err, &failure) {
@@ -284,7 +303,7 @@ func (w *DeliveryWorker) deliver(ctx context.Context, delivery *models.ExternalC
 				return validateErr
 			}
 			if acknowledgement.Status == AcknowledgementFound {
-				return w.markDelivered(ctx, delivery, acknowledgement.ProviderMessageID, deliveredSummary)
+				return w.recordAccepted(ctx, delivery, acknowledgement.ProviderMessageID, deliveredSummary)
 			}
 		}
 		// Lookup failure or an unknown acknowledgement does not abandon the
@@ -302,7 +321,7 @@ func (w *DeliveryWorker) deliver(ctx context.Context, delivery *models.ExternalC
 	}
 	switch result.Outcome {
 	case DeliveryOutcomeDelivered:
-		return w.markDelivered(ctx, delivery, result.ProviderMessageID, deliveredSummary)
+		return w.recordAccepted(ctx, delivery, result.ProviderMessageID, deliveredSummary)
 	case DeliveryOutcomeRetry:
 		if result.RetryAfter > 0 && !adapter.Adapter.Delivery.SupportsRetryAfter {
 			return fmt.Errorf("%w: adapter returned undeclared retry-after", models.ErrInvalidExternalConversation)
@@ -387,6 +406,19 @@ func (w *DeliveryWorker) resolve(
 	return endpoint, adapter, nil
 }
 
+// recordAccepted records a delivery the provider accepted. Any failure to
+// record it is acceptedUnrecorded: the provider already has the message.
+func (w *DeliveryWorker) recordAccepted(
+	ctx context.Context,
+	delivery *models.ExternalConversationDelivery,
+	providerMessageID, summary string,
+) error {
+	if err := w.markDelivered(ctx, delivery, providerMessageID, summary); err != nil {
+		return &acceptedUnrecorded{err: err}
+	}
+	return nil
+}
+
 func (w *DeliveryWorker) markDelivered(
 	ctx context.Context,
 	delivery *models.ExternalConversationDelivery,
@@ -406,9 +438,16 @@ func (w *DeliveryWorker) markDelivered(
 			current, getErr := w.store.GetExternalMessageMapping(
 				ctx, delivery.Scope, delivery.EndpointID, models.ExternalMessageOutbound, providerMessageID,
 			)
-			if getErr != nil || current == nil || current.ConversationID != delivery.ConversationID ||
+			if getErr != nil {
+				return getErr
+			}
+			// The provider holds this message either way. Another provider
+			// message already maps the channel message (or this provider
+			// message maps another one), so this one stays unmapped and the
+			// delivery ends as delivered rather than sending it again.
+			if current == nil || current.ConversationID != delivery.ConversationID ||
 				current.ChannelMessageID != delivery.ChannelMessageID {
-				return models.ErrExternalConversationConflict
+				summary = alreadyMappedSummary
 			}
 		}
 	}
