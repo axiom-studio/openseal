@@ -21,7 +21,12 @@ import (
 // tools, capability search and loads) and silent control calls (subagents,
 // a timed wait) leave it an update: "On it." beside start_subagents is
 // heard.
-func spokenUpdate(policy *agentrun.SpokenUpdates, a *models.AssistantEntry) bool {
+//
+// A step that only waits (control.Waits) speaks only when steered, that is
+// when its context took in a new message from the person: then the text is
+// the answer to it while the work goes on. Otherwise nothing has happened
+// to tell, and the text stays narration.
+func spokenUpdate(policy *agentrun.SpokenUpdates, a *models.AssistantEntry, steered bool) bool {
 	if policy == nil || a == nil || len(a.ToolCalls) == 0 {
 		return false
 	}
@@ -29,10 +34,23 @@ func spokenUpdate(policy *agentrun.SpokenUpdates, a *models.AssistantEntry) bool
 	if text == "" || len(utf16.Encode([]rune(text))) > policy.MaxChars || strings.Contains(text, "\n") {
 		return false
 	}
+	onlyWaits := true
 	for _, call := range a.ToolCalls {
 		if control.SpeaksForItself(call.Name) {
 			return false
 		}
+		onlyWaits = onlyWaits && control.Waits(call.Name)
 	}
-	return true
+	return steered || !onlyWaits
+}
+
+// steeredByMessage reports whether a step's steering took in a conversation
+// message.
+func steeredByMessage(plan agentrun.SteeringPlan) bool {
+	for _, intervention := range plan.Prefix {
+		if intervention.ConversationMessage != nil {
+			return true
+		}
+	}
+	return false
 }

@@ -57,7 +57,9 @@ const (
 // or are a runbook's own nodes rather than the model's work. A Silent tool
 // says nothing to the person and does not end the turn, so the text a step
 // writes beside it may be a spoken update (agentrun.SpokenUpdates); any
-// other control tool speaks for itself or ends the step.
+// other control tool speaks for itself or ends the step. A Waits tool only
+// waits for or looks at work already under way: a step of nothing else has
+// news only when the person just said something to answer.
 type controlToolRule struct {
 	Phase    Phase
 	Alone    bool
@@ -65,18 +67,19 @@ type controlToolRule struct {
 	Step     string
 	Quiet    bool
 	Silent   bool
+	Waits    bool
 }
 
 var controlToolRules = map[models.ControlToolName]controlToolRule{
 	models.ControlToolRequestDecision: {Phase: PhaseSettle, Alone: true, Quiet: true},
 	models.ControlToolReportProgress:  {Phase: PhaseInline, Quiet: true},
-	models.ControlToolWait:            {Phase: PhaseSettle, Step: "Waiting", Silent: true},
+	models.ControlToolWait:            {Phase: PhaseSettle, Step: "Waiting", Silent: true, Waits: true},
 	models.ControlToolAskUser:         {Phase: PhaseSettle, Step: "Asking you a question"},
 	models.ControlToolReact:           {Phase: PhaseInline, Step: "Reacting to your message"},
 	models.ControlToolStartTask:       {Phase: PhaseSettle, Alone: true, Step: "Starting a background task"}, // A4
 	models.ControlToolStartSubagents:  {Phase: PhaseSettle, Step: "Starting helpers", Silent: true},
-	models.ControlToolWaitSubagents:   {Phase: PhaseSettle, Surfaced: true, Step: "Waiting for helpers", Silent: true},
-	models.ControlToolReadSubagent:    {Phase: PhaseInline, Surfaced: true, Step: "Checking on a helper", Silent: true},
+	models.ControlToolWaitSubagents:   {Phase: PhaseSettle, Surfaced: true, Step: "Waiting for helpers", Silent: true, Waits: true},
+	models.ControlToolReadSubagent:    {Phase: PhaseInline, Surfaced: true, Step: "Checking on a helper", Silent: true, Waits: true},
 	models.ControlToolMessageSubagent: {Phase: PhaseSettle, Surfaced: true, Step: "Messaging a helper", Silent: true},
 	models.ControlToolStopSubagents:   {Phase: PhaseInline, Surfaced: true, Step: "Stopping helpers", Silent: true},
 	models.ControlToolRunOperation:    {Phase: PhaseSettle, Step: "Running an operation"},
@@ -103,6 +106,12 @@ func ToolStep(name models.ControlToolName) (step string, shown bool) {
 func SpeaksForItself(name string) bool {
 	rule, ok := controlToolRules[models.ControlToolName(name)]
 	return ok && !rule.Silent
+}
+
+// Waits reports whether name only waits for or looks at work already under
+// way (a timed wait, waiting for or reading a subagent).
+func Waits(name string) bool {
+	return controlToolRules[models.ControlToolName(name)].Waits
 }
 
 // IsControlTool reports whether name is a kernel control tool.
