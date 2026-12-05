@@ -15,7 +15,7 @@ import (
 )
 
 type DeliveryHostRequest struct {
-	Attachments []AttachmentContent                  `json:"attachments,omitempty"`
+	Attachments []DeliveryAttachment                 `json:"attachments,omitempty"`
 	Visuals     []DeliveryVisual                     `json:"visuals,omitempty"`
 	Endpoint    *models.ExternalConversationEndpoint `json:"endpoint"`
 	Adapter     *skill.BoundConversationAdapter      `json:"adapter"`

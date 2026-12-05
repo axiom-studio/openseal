@@ -96,7 +96,7 @@ func TestExternalConversationImportsFileOnceAndScopesArtifact(t *testing.T) {
 		t.Fatal("replay downloaded duplicate file")
 	}
 	reply := &models.ChannelMessage{References: refs}
-	attachments := func(scope models.Scope) ([]AttachmentContent, error) {
+	attachments := func(scope models.Scope) ([]DeliveryAttachment, error) {
 		artifacts, _, err := externalDeliveryFiles(t.Context(), store, scope, reply)
 		if err != nil {
 			return nil, err

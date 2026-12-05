@@ -10,6 +10,7 @@ import (
 	"mime"
 
 	"github.com/axiom-studio/openseal/pkg/capability"
+	"github.com/axiom-studio/openseal/pkg/filepayload"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/presentation"
 	"github.com/axiom-studio/openseal/pkg/runtime/artifactcatalog"
@@ -21,11 +22,6 @@ import (
 // response, which may be up to skillgrpc.MaxResponseBytes, so 3 MiB of files
 // still fit as base64.
 const MaximumExternalConversationAttachmentBytes = 3 << 20
-
-// MaximumExternalDeliveryAttachmentBytes bounds the files one reply sends out.
-// They travel in the Skill execute request, which Atlas and every Skill's gRPC
-// server cap at 4 MiB, so 2 MiB of files fit as base64.
-const MaximumExternalDeliveryAttachmentBytes = 2 << 20
 
 type AttachmentContent struct {
 	ID        string `json:"id"`
@@ -172,23 +168,36 @@ func externalDeliveryFiles(ctx context.Context, catalog models.ArtifactStore, sc
 	return files, visuals, nil
 }
 
-// externalDeliveryAttachments reads the bytes of files (externalDeliveryFiles).
-func externalDeliveryAttachments(ctx context.Context, content models.ArtifactContentStore, scope models.Scope, files []*models.Artifact) ([]AttachmentContent, error) {
+// maximumDeliveryFiles is the most files one reply shares; a chat shows
+// them in one message.
+const maximumDeliveryFiles = 8
+
+// DeliveryAttachment is one file a reply sends, by the artifact it is.
+type DeliveryAttachment struct {
+	// ID is the artifact's ID and version, as "id:version".
+	ID string `json:"id"`
+	filepayload.File
+}
+
+// externalDeliveryAttachments are files (externalDeliveryFiles) as the
+// adapter receives them: each inline or as a link (filepayload).
+func externalDeliveryAttachments(ctx context.Context, content models.ArtifactContentStore, scope models.Scope, files []*models.Artifact) ([]DeliveryAttachment, error) {
 	if len(files) == 0 {
 		return nil, nil
 	}
-	if content == nil || len(files) > 8 {
+	if content == nil {
 		return nil, errors.New("attachment delivery is unavailable")
 	}
-	result := make([]AttachmentContent, 0, len(files))
-	remaining := MaximumExternalDeliveryAttachmentBytes
+	if len(files) > maximumDeliveryFiles {
+		return nil, fmt.Errorf("a reply can share at most %d files", maximumDeliveryFiles)
+	}
+	result := make([]DeliveryAttachment, 0, len(files))
 	for _, artifact := range files {
-		data, err := readDeliveryArtifact(ctx, content, scope, artifact, remaining)
+		file, err := filepayload.FromArtifact(ctx, content, scope, artifact)
 		if err != nil {
 			return nil, err
 		}
-		result = append(result, AttachmentContent{ID: fmt.Sprintf("%s:%d", artifact.ID, artifact.Version), Name: artifact.Name, MediaType: artifact.MediaType, Data: data})
-		remaining -= len(data)
+		result = append(result, DeliveryAttachment{ID: fmt.Sprintf("%s:%d", artifact.ID, artifact.Version), File: file})
 	}
 	return result, nil
 }
