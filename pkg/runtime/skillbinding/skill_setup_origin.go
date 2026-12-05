@@ -9,6 +9,8 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 )
 
+var errSkillSetupOriginUnproven = errors.New("Skill setup requires a verified conversation origin")
+
 // Task context is a lookup hint. Only the canonical immutable task aggregate,
 // source message/actor/thread, settled source turn and exact work lineage can
 // route an account setup back to its originating conversation. The run's
@@ -20,9 +22,12 @@ func (d *ActionDispatcher) skillSetupConversationOrigin(ctx context.Context, run
 // skillSetupConversationOrigin returns the conversation and trigger message a
 // run's in-chat card belongs to, or an error when the origin is unproven.
 func skillSetupConversationOrigin(ctx context.Context, store models.KernelStore, run *models.AgentRun, member string, umbrella models.ObjectiveOwner) (string, string, error) {
-	denied := errors.New("Skill setup requires a verified conversation origin")
+	denied := errSkillSetupOriginUnproven
 	if run == nil || run.Owner != umbrella {
 		return "", "", denied
+	}
+	if run.ParentRunID != "" {
+		return subagentConversationOrigin(ctx, store, run, member, umbrella)
 	}
 	_, taskHint := run.Context[models.ConversationTaskContextKey]
 	if run.Kind == models.RunKindConversation && !taskHint && !strings.HasPrefix(run.ConcurrencyKey, "task:") {
@@ -121,4 +126,26 @@ func independentTaskStartedByStep(ctx context.Context, store models.KernelStore,
 		return false, nil
 	}
 	return true, nil
+}
+
+// subagentConversationOrigin is the origin of the Run that started run: a
+// subagent works for that Run, so its card goes under the message that Run
+// is answering. Both Runs are read from the store, and the parent must have
+// the same owner and Agent.
+func subagentConversationOrigin(ctx context.Context, store models.KernelStore, run *models.AgentRun, member string, umbrella models.ObjectiveOwner) (string, string, error) {
+	child, err := store.GetAgentRun(ctx, run.Scope, run.ID)
+	if err != nil {
+		return "", "", err
+	}
+	if child == nil || child.Scope != run.Scope || child.ParentRunID != run.ParentRunID || child.Owner != umbrella || child.AssignedAgentID != member {
+		return "", "", errSkillSetupOriginUnproven
+	}
+	parent, err := store.GetAgentRun(ctx, child.Scope, child.ParentRunID)
+	if err != nil {
+		return "", "", err
+	}
+	if parent == nil || parent.ID != child.ParentRunID || parent.Scope != child.Scope || parent.Owner != child.Owner || parent.AssignedAgentID != child.AssignedAgentID {
+		return "", "", errSkillSetupOriginUnproven
+	}
+	return skillSetupConversationOrigin(ctx, store, parent, member, umbrella)
 }
