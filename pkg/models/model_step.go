@@ -94,17 +94,63 @@ type ModelStepRouting struct {
 	// the Agent's saved priority for these steps. The host maps the name to
 	// its weights and refuses a name it does not know.
 	Priority string `json:"priority"`
+	// Step is what the Run already knows about its steps, so the gateway
+	// routes by it instead of assessing each step itself; nil leaves the
+	// assessment to the gateway.
+	Step *ModelStepRoutingStep `json:"step,omitempty"`
 }
 
-// maximumRoutingPriorityLength bounds a priority preset name.
-const maximumRoutingPriorityLength = 32
+// ModelStepRoutingStep describes a Run's model steps to the gateway's
+// router: the kind of work and its difficulty, as the router names them,
+// and how long an answer is expected to be. The host forwards the names and
+// the gateway refuses ones it does not know.
+type ModelStepRoutingStep struct {
+	Kind       string `json:"kind"`
+	Difficulty string `json:"difficulty"`
+	// AnswerTokens is the expected answer length the router times each
+	// model by; 0 keeps the gateway's default.
+	AnswerTokens int `json:"answerTokens,omitempty"`
+}
+
+const (
+	// maximumRoutingNameLength bounds a priority preset, kind or difficulty
+	// name.
+	maximumRoutingNameLength = 32
+	// MaximumRoutingAnswerTokens bounds an expected answer length.
+	MaximumRoutingAnswerTokens = 100000
+)
+
+// Clone returns a deep copy of r.
+func (r *ModelStepRouting) Clone() *ModelStepRouting {
+	if r == nil {
+		return nil
+	}
+	clone := *r
+	if r.Step != nil {
+		step := *r.Step
+		clone.Step = &step
+	}
+	return &clone
+}
+
+func routingName(name string) bool {
+	return len(name) > 0 && len(name) <= maximumRoutingNameLength && strings.Trim(name, "abcdefghijklmnopqrstuvwxyz_") == ""
+}
 
 func (r *ModelStepRouting) validate() error {
 	if r == nil {
 		return nil
 	}
-	if len(r.Priority) == 0 || len(r.Priority) > maximumRoutingPriorityLength || strings.Trim(r.Priority, "abcdefghijklmnopqrstuvwxyz_") != "" {
+	if !routingName(r.Priority) {
 		return invalidModelStep("routing priority %q is not a preset name", r.Priority)
+	}
+	if s := r.Step; s != nil {
+		if !routingName(s.Kind) || !routingName(s.Difficulty) {
+			return invalidModelStep("routing step %q/%q is not a kind and difficulty name", s.Kind, s.Difficulty)
+		}
+		if s.AnswerTokens < 0 || s.AnswerTokens > MaximumRoutingAnswerTokens {
+			return invalidModelStep("routing answer length %d is out of range", s.AnswerTokens)
+		}
 	}
 	return nil
 }

@@ -44,11 +44,12 @@ const (
 // defaults are DefaultConfig; per-mode values (a call, a meeting) will come
 // from the voice session settings.
 type Config struct {
-	// RoutingPriority is the Automatic priority preset ("speed") the Run's
-	// model steps ask for, so an Automatic Agent answers on a fast model;
-	// "" keeps the Agent's own priority. An Agent on a fixed model is
-	// unaffected.
-	RoutingPriority string
+	// Routing is what the Run's model steps ask of Automatic: the speed
+	// preset, and the voice's steps as they are (easy tool calls with a
+	// short spoken answer), so Automatic neither assesses each step nor
+	// times models by a long answer. nil keeps the Agent's own priority. An
+	// Agent on a fixed model is unaffected.
+	Routing *models.ModelStepRouting
 	// ControlToolsOnly leaves the spoken Run (the voice) its control tools
 	// only (agentrun.ControlAuthority.ControlToolsOnly): it answers from
 	// the conversation and hands anything needing a tool or data to a
@@ -61,8 +62,17 @@ type Config struct {
 
 // DefaultConfig is the module's configuration for a HelloSeal call.
 func DefaultConfig() Config {
-	return Config{RoutingPriority: "speed", ControlToolsOnly: true, SpokenUpdates: agentrun.DefaultSpokenUpdates()}
+	return Config{
+		Routing: &models.ModelStepRouting{Priority: "speed", Step: &models.ModelStepRoutingStep{
+			Kind: "tools", Difficulty: "easy", AnswerTokens: spokenAnswerTokens,
+		}},
+		ControlToolsOnly: true, SpokenUpdates: agentrun.DefaultSpokenUpdates(),
+	}
 }
+
+// spokenAnswerTokens is about the longest spoken update (280 characters):
+// a spoken answer is a few sentences, never a long reply.
+const spokenAnswerTokens = 80
 
 // Module is the spoken-turn module.
 type Module struct{ config Config }
@@ -81,7 +91,7 @@ func (m Module) Attach(trigger *models.ChannelMessage, binding *agentrun.TurnRun
 	binding.Authority.ControlToolsOnly = m.config.ControlToolsOnly
 	spokenUpdates := m.config.SpokenUpdates
 	binding.SpokenUpdates = &spokenUpdates
-	if m.config.RoutingPriority != "" {
-		binding.Routing = &models.ModelStepRouting{Priority: m.config.RoutingPriority}
+	if m.config.Routing != nil {
+		binding.Routing = m.config.Routing.Clone()
 	}
 }
