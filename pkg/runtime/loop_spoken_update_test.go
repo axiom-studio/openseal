@@ -19,7 +19,8 @@ import (
 // turn.commentary event of its own, before that step's tools run. It is not
 // also the step's narration, and the answer is its own message, so nothing
 // is heard twice. Here the voice hands the work to a subagent ("On it.")
-// and then waits for it ("Almost there.").
+// and then waits for it. Nothing new happened while it waits, so the text
+// of the waiting step ("Almost there.") stays narration and is not heard.
 func TestSpokenUpdatesAreCommentaryBeforeEachStepsTools(t *testing.T) {
 	const opening = "On it, give me a moment."
 	const later = "Almost there."
@@ -47,19 +48,18 @@ func TestSpokenUpdatesAreCommentaryBeforeEachStepsTools(t *testing.T) {
 		parentID = run.ID
 		c.work(10)
 		c.MustStatus(c.MustRun(run.ID), models.AgentRunStatusCompleted)
-		if !slices.Equal(heard, []string{opening, later}) {
+		if !slices.Equal(heard, []string{opening}) {
 			t.Fatalf("updates out before the subagent worked = %q", heard)
 		}
 		steps := c.SortedSteps(run.ID)
-		if len(steps) != 3 || steps[0].OutputSummary != "" || steps[1].OutputSummary != "" {
+		if len(steps) != 3 || steps[0].OutputSummary != "" || steps[1].OutputSummary != later {
 			t.Fatalf("step summaries = %q", stepSummaries(steps))
 		}
 		commentary := c.Events(run.ID, activity.EventTurnCommentary)
-		if len(commentary) != 2 || commentary[0].Summary != opening || commentary[0].TurnID != steps[0].ID ||
-			commentary[1].Summary != later || commentary[1].TurnID != steps[1].ID || commentary[0].ID == commentary[1].ID {
+		if len(commentary) != 1 || commentary[0].Summary != opening || commentary[0].TurnID != steps[0].ID {
 			t.Fatalf("turn.commentary = %#v", commentary)
 		}
-		if narration := c.Events(run.ID, activity.EventTurnNarration); len(narration) != 0 {
+		if narration := c.Events(run.ID, activity.EventTurnNarration); len(narration) != 1 || narration[0].Summary != later {
 			t.Fatalf("turn.narration = %#v", narration)
 		}
 		replies := agentReplies(c.Fixture, conversation.ID)
@@ -248,4 +248,61 @@ func hasSection(req models.ModelStepRequest, id string) bool {
 		}
 	}
 	return false
+}
+
+// While its subagent works, the voice answers what the person just said
+// beside its next wait: that step took in the new message, so its text is a
+// spoken update. The wait before the message had nothing new to say, so its
+// text stays narration.
+func TestSpokenWaitSpeaksOnlyAfterANewMessage(t *testing.T) {
+	looptest.EachStore(t, "spoken_wait_message", func(t *testing.T, store models.KernelStore) {
+		c := newChildFixture(t, store, looptest.WithRules(
+			&looptest.ModelRule{Name: "subagent", When: isForkBranch, Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Say("3 boxes")
+			}},
+			&looptest.ModelRule{Name: "start", Times: 1, When: notParent, Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Act("On it.", childStartCall(true, "count boxes"))
+			}},
+			&looptest.ModelRule{Name: "wait", Times: 1, When: notParent, Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Act("I'll use your local time.", looptest.Call(string(models.ControlToolWaitSubagents), map[string]any{}))
+			}},
+			&looptest.ModelRule{Name: "answer the message, wait again", Times: 1, When: func(v looptest.StepView) bool {
+				return notParent(v) && slices.Contains(steerUserTexts(v), "what time is it?")
+			}, Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Act("It is noon.", looptest.Call(string(models.ControlToolWaitSubagents), map[string]any{"ids": []string{"s1"}}))
+			}},
+			&looptest.ModelRule{Name: "answer", When: notParent, Reply: func(looptest.StepView) models.ModelStepResult { return looptest.Say("There are 3 boxes.") }},
+		))
+		conversation, parent := c.StartChatIn("count the boxes please", spokenturn.ResponseMode)
+		c.drive(parent.ID)
+		children := c.children(parent.ID)
+		if len(children) != 1 {
+			t.Fatalf("children = %d", len(children))
+		}
+		child := children[0]
+		commands := agentrun.NewRunCommandService(c.Store.(models.RunCommandStore), models.WithClock(c.Clock.Now))
+		owner := models.ActivityActor{Type: "user", ID: looptest.FixtureUser}
+		if _, err := commands.CommandAgentRun(c.Ctx, agentrun.CommandRequest{Scope: c.Scope, RunID: child.ID, ExpectedRevision: child.Revision, Kind: agentrun.CommandPause, Actor: owner}); err != nil {
+			t.Fatalf("pause the subagent: %v", err)
+		}
+		c.PostUser(conversation.ID, looptest.FixtureUser, "what time is it?")
+		c.work(10)
+		paused := c.MustRun(child.ID)
+		if _, err := commands.CommandAgentRun(c.Ctx, agentrun.CommandRequest{Scope: c.Scope, RunID: child.ID, ExpectedRevision: paused.Revision, Kind: agentrun.CommandResume, Actor: owner}); err != nil {
+			t.Fatalf("resume the subagent: %v", err)
+		}
+		c.work(10)
+		c.MustStatus(c.MustRun(parent.ID), models.AgentRunStatusCompleted)
+		var said []string
+		for _, event := range c.Events(parent.ID, activity.EventTurnCommentary) {
+			said = append(said, event.Summary)
+		}
+		if !slices.Equal(said, []string{"On it.", "It is noon."}) {
+			t.Fatalf("spoken updates = %q", said)
+		}
+		narration := c.Events(parent.ID, activity.EventTurnNarration)
+		if len(narration) != 1 || narration[0].Summary != "I'll use your local time." {
+			t.Fatalf("turn.narration = %#v", narration)
+		}
+	})
 }

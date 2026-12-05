@@ -63,6 +63,7 @@ type stepState struct {
 	entries     []*models.SessionEntry // this step's tool entries
 	finalEntry  string                 // id of this step's final-tool entry, if any
 	settle      bool                   // a settle-phase call is pending (phase 10)
+	steered     bool                   // the step's context took in a new conversation message
 	kernelState map[string]interface{}
 
 	preview previewTracker
@@ -409,6 +410,7 @@ func (d *drive) appendContext(ctx context.Context, st *stepState) (*agentrun.Loo
 			d.session = result.Session
 			d.binding.Session = result.Session
 		}
+		st.steered = steeredByMessage(result.Steering)
 		if result.CursorMoved {
 			if _, err := d.reloadRun(ctx); err != nil {
 				return nil, err
@@ -688,7 +690,7 @@ func (d *drive) recordStep(ctx context.Context, st *stepState, provider, model s
 		record.StopReason = string(a.StopReason)
 		if record.ToolCallCount > 0 {
 			record.OutputSummary = a.Text
-			record.SpokenUpdate = spokenUpdate(d.binding.SpokenUpdates, a)
+			record.SpokenUpdate = spokenUpdate(d.binding.SpokenUpdates, a, st.steered)
 		}
 		record.Final = record.ToolCallCount == 0 || st.finalEntry != ""
 	}
