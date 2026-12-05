@@ -155,10 +155,6 @@ func externalDeliveryFiles(ctx context.Context, catalog models.ArtifactStore, sc
 	return files, visuals, nil
 }
 
-// maximumDeliveryFiles is the most files one reply shares; a chat shows
-// them in one message.
-const maximumDeliveryFiles = 8
-
 // DeliveryAttachment is one file a reply sends, by the artifact it is.
 type DeliveryAttachment struct {
 	// ID is the artifact's ID and version, as "id:version".
@@ -174,9 +170,6 @@ func externalDeliveryAttachments(ctx context.Context, content models.ArtifactCon
 	}
 	if content == nil {
 		return nil, &deliveryFailure{Code: "attachment_unavailable", Summary: "Reply files could not be sent: file storage is unavailable."}
-	}
-	if len(files) > maximumDeliveryFiles {
-		return nil, &deliveryFailure{Code: "too_many_attachments", Summary: fmt.Sprintf("A reply can share at most %d files; this one has %d.", maximumDeliveryFiles, len(files))}
 	}
 	result := make([]DeliveryAttachment, 0, len(files))
 	for _, artifact := range files {
