@@ -79,9 +79,12 @@ type PostChannelMessageRequest struct {
 	RoutingReason string
 	// CallSessionID and Provisional are set by the call session service
 	// (callsession.Service), which checks the session first.
-	CallSessionID  string
-	Provisional    bool
-	IdempotencyKey string
+	CallSessionID string
+	Provisional   bool
+	// SummaryUpdateID marks an Agent's answer whose short version its Run
+	// already said as an update (ChannelMessage.SummaryUpdateID).
+	SummaryUpdateID string
+	IdempotencyKey  string
 	// RunGuard fences a Run's final reply (ChannelMessageCommitRecord.RunGuard).
 	// A replay of an existing IdempotencyKey returns that message unguarded.
 	RunGuard *models.ReplyRunGuard
@@ -333,7 +336,7 @@ func (s *Service) PostChannelMessage(ctx context.Context, req PostChannelMessage
 		References:        models.CloneConversationReferences(req.References), RequiresResponse: req.RequiresResponse, ResponseMode: req.ResponseMode,
 		ResolvesMessageID: strings.TrimSpace(req.ResolvesMessageID), SupersedesMessageID: strings.TrimSpace(req.SupersedesMessageID),
 		RoutingReason: strings.TrimSpace(req.RoutingReason), CallSessionID: strings.TrimSpace(req.CallSessionID), Provisional: req.Provisional,
-		IdempotencyKey: key, CreatedAt: now,
+		SummaryUpdateID: strings.TrimSpace(req.SummaryUpdateID), IdempotencyKey: key, CreatedAt: now,
 	}
 	if err := message.Validate(); err != nil {
 		return nil, err
@@ -897,6 +900,7 @@ func sameChannelMessageRequest(existing *models.ChannelMessage, req PostChannelM
 		reflect.DeepEqual(existing.Mentions, req.Mentions) && reflect.DeepEqual(existing.References, req.References) &&
 		existing.RoutingReason == strings.TrimSpace(req.RoutingReason) &&
 		existing.CallSessionID == strings.TrimSpace(req.CallSessionID) && existing.Provisional == req.Provisional &&
+		existing.SummaryUpdateID == strings.TrimSpace(req.SummaryUpdateID) &&
 		reflect.DeepEqual(existing.Question, req.Question) && slices.Equal(existing.SelectedOptionIDs, selectedOptionIDs(req.SelectedOptionIDs)) &&
 		reflect.DeepEqual(existing.BuilderParameters, models.NormalizeAgentBuilderParameters(req.BuilderParameters)) &&
 		reflect.DeepEqual(existing.Press, models.NormalizeMessagePress(req.Press)) &&

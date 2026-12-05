@@ -62,16 +62,80 @@ func TestSpokenUpdatesAreCommentaryBeforeEachStepsTools(t *testing.T) {
 		if narration := c.Events(run.ID, activity.EventTurnNarration); len(narration) != 0 {
 			t.Fatalf("turn.narration = %#v", narration)
 		}
-		var replies []string
-		for _, message := range c.Messages(conversation.ID) {
-			if message.Sender.Type == models.ConversationParticipantAgent {
-				replies = append(replies, message.Content)
-			}
-		}
-		if !slices.Equal(replies, []string{"Issue 4 is open."}) {
+		replies := agentReplies(c.Fixture, conversation.ID)
+		if len(replies) != 1 || replies[0].Content != "Issue 4 is open." {
 			t.Fatalf("channel = %s", looptest.DescribeMessages(c.Messages(conversation.ID)))
 		}
+		// The last update was said before the result came back, so it did
+		// not say the answer: the call speaks the answer.
+		if replies[0].SummaryUpdateID != "" {
+			t.Fatalf("answer marked as said by update %s", replies[0].SummaryUpdateID)
+		}
 	})
+}
+
+// The voice says the result as an update (turn_report_progress) and then
+// posts the full answer: the answer names that update (SummaryUpdateID), so
+// a call speaks the update and only shows the answer.
+func TestSpokenSummaryUpdateMarksTheAnswer(t *testing.T) {
+	const short = "There are 3 boxes."
+	looptest.EachStore(t, "spoken_summary_update", func(t *testing.T, store models.KernelStore) {
+		c := newChildFixture(t, store, looptest.WithRules(
+			&looptest.ModelRule{Name: "subagent", When: isForkBranch, Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Say("2 boxes in the north wing, 1 in the south")
+			}},
+			&looptest.ModelRule{Name: "hand off", Times: 1, When: notParent, Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Act("On it.", childStartCall(true, "count the boxes"))
+			}},
+			&looptest.ModelRule{Name: "wait", Times: 1, When: notParent, Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Act("", looptest.Call(string(models.ControlToolWaitSubagents), map[string]any{}))
+			}},
+			&looptest.ModelRule{Name: "say the result", Times: 1, When: notParent, Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Act("", looptest.Call(string(models.ControlToolReportProgress), map[string]any{"summary": short}))
+			}},
+			&looptest.ModelRule{Name: "full answer", When: notParent, Reply: func(looptest.StepView) models.ModelStepResult {
+				return looptest.Say("There are 3 boxes: 2 in the north wing and 1 in the south.")
+			}},
+		))
+		conversation, run := c.StartChatIn("How many boxes are there?", spokenturn.ResponseMode)
+		c.work(10)
+		c.MustStatus(c.MustRun(run.ID), models.AgentRunStatusCompleted)
+		var said string
+		for _, event := range c.Events(run.ID, activity.EventTurnCommentary) {
+			if event.Summary == short {
+				said = event.ID
+			}
+		}
+		replies := agentReplies(c.Fixture, conversation.ID)
+		if said == "" || len(replies) != 1 || replies[0].SummaryUpdateID != said || replies[0].ResponseMode != spokenturn.ResponseMode {
+			t.Fatalf("summary update %q, replies %#v", said, replies)
+		}
+	})
+}
+
+// A plain spoken answer has no summary update: the call speaks it.
+func TestPlainSpokenAnswerHasNoSummaryUpdate(t *testing.T) {
+	looptest.EachStore(t, "spoken_plain_answer", func(t *testing.T, store models.KernelStore) {
+		f := looptest.NewFixture(t, store, looptest.WithRules(
+			&looptest.ModelRule{Name: "answer", Reply: func(looptest.StepView) models.ModelStepResult { return looptest.Say("Hi, I am here.") }},
+		))
+		conversation, run := f.StartChatIn("Are you there?", spokenturn.ResponseMode)
+		f.MustStatus(f.DriveToRest(run.ID, 3), models.AgentRunStatusCompleted)
+		replies := agentReplies(f, conversation.ID)
+		if len(replies) != 1 || replies[0].SummaryUpdateID != "" {
+			t.Fatalf("replies = %#v", replies)
+		}
+	})
+}
+
+func agentReplies(f *looptest.Fixture, conversationID string) []*models.ChannelMessage {
+	var replies []*models.ChannelMessage
+	for _, message := range f.Messages(conversationID) {
+		if message.Sender.Type == models.ConversationParticipantAgent {
+			replies = append(replies, message)
+		}
+	}
+	return replies
 }
 
 // Text next to a control call that speaks for itself is not a spoken

@@ -386,6 +386,12 @@ type ChannelMessage struct {
 	// CallSessionID tags a message said in a call session (CallSession):
 	// its call line, turns, replies and end row.
 	CallSessionID string `json:"callSessionId,omitempty"`
+	// SummaryUpdateID is set on an Agent's answer whose short version it
+	// already said as an update right before posting it: the id of that
+	// update's turn.commentary activity event, on the answer's Run. A call
+	// has spoken the update, so it does not speak the answer again; the
+	// chat shows the answer in full.
+	SummaryUpdateID string `json:"summaryUpdateId,omitempty"`
 	// Provisional marks a call turn posted before its speaker finished. Its
 	// CallTurn says whether it was confirmed or withdrawn; a withdrawn turn
 	// is hidden from transcripts and from every later context.
@@ -727,6 +733,9 @@ func (m *ChannelMessage) Validate() error {
 	if len(m.RoutingReason) > MaximumRoutingReasonBytes || strings.ContainsAny(m.RoutingReason, "\r\n") ||
 		m.RoutingReason != "" && m.Sender.Type != ConversationParticipantAgent {
 		return fmt.Errorf("%w: a routing reason is one short line on an Agent's answer", ErrInvalidConversation)
+	}
+	if m.SummaryUpdateID != "" && (m.Sender.Type != ConversationParticipantAgent || !IsValidOpaqueIdentifier(m.SummaryUpdateID, 128)) {
+		return fmt.Errorf("%w: a summary update id belongs only on an Agent's answer and must be an opaque identifier", ErrInvalidConversation)
 	}
 	if m.CallSessionID != "" && !IsValidOpaqueIdentifier(m.CallSessionID, 128) {
 		return fmt.Errorf("%w: call session id must be portable", ErrInvalidConversation)
