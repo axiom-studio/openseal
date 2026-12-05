@@ -310,6 +310,12 @@ func (c *RunForkCoordinator) Create(ctx context.Context, req CreateRunForkReques
 			// transfer the source Agent's private context to another Agent.
 			delete(childContext, models.ConversationTaskContextKey)
 		}
+		// How the source answers its message (a spoken reply on a call) is
+		// the source's own: a branch works for it and never answers that
+		// message, so it replies in the default mode.
+		for _, key := range sourceReplyContextKeys {
+			delete(childContext, key)
+		}
 		if branch.Mode != "" {
 			if childContext == nil {
 				childContext = map[string]interface{}{}
@@ -475,6 +481,10 @@ func forkEventChildren(edges []*models.RunDependency) []interface{} {
 // overlayForkBranchContext is the context of a branch that runs as the
 // source Agent: the source's context plus the branch's own data. A branch
 // cannot replace a lineage key of its source.
+// sourceReplyContextKeys are the chat Run context keys that shape the reply
+// to its trigger message (conversation.AgentRunRequest sets them).
+var sourceReplyContextKeys = []string{"responseMode", "voiceCallStarted"}
+
 func overlayForkBranchContext(source, branch map[string]interface{}) (map[string]interface{}, error) {
 	out := maps.Clone(source)
 	if len(branch) == 0 {

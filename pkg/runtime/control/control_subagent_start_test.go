@@ -62,12 +62,18 @@ func forkStores(t *testing.T, fn func(t *testing.T, store forkTestStore)) {
 // with arguments.
 func newForkCall(t *testing.T, store forkTestStore, budget *models.BudgetPolicy, arguments string) *forkCall {
 	t.Helper()
+	return newForkCallWithContext(t, store, budget, arguments, map[string]interface{}{"projectId": "p1"})
+}
+
+// newForkCallWithContext is newForkCall for a source Run with runContext.
+func newForkCallWithContext(t *testing.T, store forkTestStore, budget *models.BudgetPolicy, arguments string, runContext map[string]interface{}) *forkCall {
+	t.Helper()
 	ctx := context.Background()
 	scope := models.Scope{Kind: "tenant", ID: "fork-" + uuid.NewString()[:8]}
 	created, err := portfolio.NewService(store).CreateAgentRun(ctx, models.CreateAgentRunRequest{
 		Scope: scope, Owner: models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "agent-a"}, AssignedAgentID: "agent-a",
 		Goal: "compare two vendors", Source: models.RunSourceObjective, Budget: budget,
-		Context: map[string]interface{}{"projectId": "p1"},
+		Context: runContext,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -695,6 +701,35 @@ func TestStartSubagentsInBackgroundKeepsTheSourceRunning(t *testing.T) {
 		c.finishChild(meta.Subagents[0].RunID, models.AgentRunStatusCompleted, "A costs 10.", "")
 		if after := c.getRun(c.run.ID); after.Revision != before || after.Status != models.AgentRunStatusRunning {
 			t.Fatalf("source after a background end = %s revision %d (was %d)", after.Status, after.Revision, before)
+		}
+	})
+}
+
+// A subagent works for the voice of a call; it never answers the spoken
+// message itself, so it replies in the default mode.
+func TestStartSubagentsDoNotInheritTheSpokenReply(t *testing.T) {
+	forkStores(t, func(t *testing.T, store forkTestStore) {
+		c := newForkCallWithContext(t, store, nil, `{"background":true,"subagents":[{"goal":"Check the calendar"}]}`,
+			map[string]interface{}{"projectId": "p1", "responseMode": "spoken", "voiceCallStarted": true})
+		if result := c.settle(); result.Kind != Continue {
+			t.Fatalf("result = %#v", result)
+		}
+		meta := c.meta()
+		if len(meta.Subagents) != 1 {
+			t.Fatalf("meta = %#v", meta)
+		}
+		child := c.getRun(meta.Subagents[0].RunID)
+		if _, ok := child.Context["responseMode"]; ok {
+			t.Fatalf("child context keeps responseMode: %#v", child.Context)
+		}
+		if _, ok := child.Context["voiceCallStarted"]; ok {
+			t.Fatalf("child context keeps voiceCallStarted: %#v", child.Context)
+		}
+		if child.Context["projectId"] != "p1" {
+			t.Fatalf("child context lost the source's context: %#v", child.Context)
+		}
+		if source := c.getRun(c.run.ID); source.Context["responseMode"] != "spoken" {
+			t.Fatalf("source context changed: %#v", source.Context)
 		}
 	})
 }
