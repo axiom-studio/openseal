@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -16,11 +17,6 @@ import (
 	_ "google.golang.org/grpc/balancer/roundrobin" // Register the opt-in balancing policy.
 	"google.golang.org/grpc/credentials/insecure"
 )
-
-// MaxResponseBytes is the largest Skill response accepted (8 MiB, over gRPC's
-// 4 MiB default): a Skill returns a downloaded file such as a 3 MiB Slack
-// screenshot as base64, which alone is about 4.2 MB.
-const MaxResponseBytes = 8 << 20
 
 // Client connects to external skill gRPC services
 type Client struct {
@@ -97,7 +93,8 @@ func (c *Client) Connect(ctx context.Context) error {
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithBlock(),
 		grpc.WithTimeout(5 * time.Second),
-		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(MaxResponseBytes)),
+		// File sizes are intentionally not limited; gRPC's own ceiling is the only cap.
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(math.MaxInt32), grpc.MaxCallSendMsgSize(math.MaxInt32)),
 	}
 	if c.options.RoundRobin {
 		options = append(options,
