@@ -469,6 +469,21 @@ func TestEmptyAnswerRetriesOnceThenFails(t *testing.T) {
 	})
 }
 
+func TestAnswerThatPostsNothingIsEmpty(t *testing.T) {
+	forFinalDeliveryStores(t, finalDeliveryOptions{}, func(t *testing.T, f *finalDeliveryFixture) {
+		// The closing fence carries trailing text, so the block stays open
+		// and takes the rest of the answer: nothing is left to post.
+		open, _ := f.finalEntry(":::choices{#next}\nchips:\n- id: a\n  label: A\n:::</x>", nil)
+		result := f.mustDeliver(open, agentrun.FinalDeliveryRetryFinal)
+		if result.RejectionText != conversationEmptyAnswerText {
+			t.Fatalf("result = %#v", result)
+		}
+		if len(f.answers()) != 0 {
+			t.Fatalf("an empty answer was posted")
+		}
+	})
+}
+
 func TestVisualStoredPerFollowUp(t *testing.T) {
 	forFinalDeliveryStores(t, finalDeliveryOptions{}, func(t *testing.T, f *finalDeliveryFixture) {
 		first, _ := f.finalEntry("Revenue is up.\n\n"+finalDeliveryBlock(), nil)

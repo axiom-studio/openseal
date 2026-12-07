@@ -217,16 +217,7 @@ func (h *conversationFinalHandler) Deliver(ctx context.Context, d agentrun.Final
 
 	// 7. Empty: once a correctable error, then a failure.
 	if content == "" {
-		prior, err := h.priorDeliveryRejections(ctx, run, answer, func(text string) bool { return text == conversationEmptyAnswerText })
-		if err != nil {
-			return agentrun.FinalDeliveryResult{}, err
-		}
-		if prior > 0 {
-			return agentrun.FinalDeliveryResult{Kind: agentrun.FinalDeliveryFail, Failure: &agentrun.LoopFailure{
-				Kind: runtimeconversation.RunFailureKindExecution, Code: conversationEmptyAnswerCode, Message: conversationEmptyAnswerFailure,
-			}}, nil
-		}
-		return agentrun.FinalDeliveryResult{Kind: agentrun.FinalDeliveryRetryFinal, RejectionText: conversationEmptyAnswerText}, nil
+		return h.emptyAnswer(ctx, run, answer)
 	}
 
 	// 8. Repair, up to visualRepairTries times per Run: blocks that failed
@@ -244,6 +235,14 @@ func (h *conversationFinalHandler) Deliver(ctx context.Context, d agentrun.Final
 		if prior < visualRepairTries && rejected < answerRejectionsAllowed {
 			return agentrun.FinalDeliveryResult{Kind: agentrun.FinalDeliveryRetryFinal, RejectionText: visualRepairRequest(drops)}, nil
 		}
+	}
+
+	// An answer can still post nothing: a block left open (its closing
+	// fence never came) runs to the end and takes the text after it, and
+	// failed blocks leave no placeholder. That is an empty answer too.
+	posted := presentation.PlacedAnswer(content, left)
+	if strings.TrimSpace(posted) == "" {
+		return h.emptyAnswer(ctx, run, answer)
 	}
 
 	// 9. The blocks that are left, as one card the message references. A
@@ -265,7 +264,6 @@ func (h *conversationFinalHandler) Deliver(ctx context.Context, d agentrun.Final
 	if err != nil {
 		return agentrun.FinalDeliveryResult{}, err
 	}
-	posted := presentation.PlacedAnswer(content, left)
 	message, replayed, err := r.postAgentResponseWithReferences(ctx, run, conversation, trigger, posted, references, summaryUpdate, &guard)
 	if errors.Is(err, errConversationParticipationStopped) {
 		return participationStoppedDelivery(), nil
@@ -295,6 +293,21 @@ func (h *conversationFinalHandler) Deliver(ctx context.Context, d agentrun.Final
 		kind = agentrun.FinalDeliveryPark
 	}
 	return agentrun.FinalDeliveryResult{Kind: kind, Output: output}, nil
+}
+
+// emptyAnswer handles an answer with nothing to post: once a correctable
+// error, then a failure.
+func (h *conversationFinalHandler) emptyAnswer(ctx context.Context, run *models.AgentRun, answer agentrun.FinalAnswer) (agentrun.FinalDeliveryResult, error) {
+	prior, err := h.priorDeliveryRejections(ctx, run, answer, func(text string) bool { return text == conversationEmptyAnswerText })
+	if err != nil {
+		return agentrun.FinalDeliveryResult{}, err
+	}
+	if prior > 0 {
+		return agentrun.FinalDeliveryResult{Kind: agentrun.FinalDeliveryFail, Failure: &agentrun.LoopFailure{
+			Kind: runtimeconversation.RunFailureKindExecution, Code: conversationEmptyAnswerCode, Message: conversationEmptyAnswerFailure,
+		}}, nil
+	}
+	return agentrun.FinalDeliveryResult{Kind: agentrun.FinalDeliveryRetryFinal, RejectionText: conversationEmptyAnswerText}, nil
 }
 
 func participationStoppedDelivery() agentrun.FinalDeliveryResult {
