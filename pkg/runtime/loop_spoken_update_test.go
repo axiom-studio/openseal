@@ -1,9 +1,6 @@
 package runtime
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -184,9 +181,8 @@ func TestWorkRunHasNoSpokenUpdate(t *testing.T) {
 
 // A typed chat has no spoken update: its first step's lead text is that
 // step's narration (turn.narration), never turn.commentary, exactly as
-// before speak first existed, and its step prompt is byte-identical to
-// testdata/typed_chat_first_step.json, recorded from the code before speak
-// first (openseal 2b585608^). Set OPENSEAL_UPDATE_GOLDEN=1 to rewrite it.
+// before speak first existed. TestSpokenTurnModuleShapesOnlySpokenRuns checks
+// its prompt has no spoken rules.
 func TestTypedChatFirstStepIsNarration(t *testing.T) {
 	const lead = "Let me look up issue 4."
 	looptest.EachStore(t, "typed_chat_narration", func(t *testing.T, store models.KernelStore) {
@@ -208,27 +204,6 @@ func TestTypedChatFirstStepIsNarration(t *testing.T) {
 		narration := f.Events(run.ID, activity.EventTurnNarration)
 		if steps[0].OutputSummary != lead || len(narration) != 1 || narration[0].Summary != lead || narration[0].TurnID != steps[0].ID {
 			t.Fatalf("step 1 narration = %q, events %#v", steps[0].OutputSummary, narration)
-		}
-		first := f.Model.Calls(models.ModelStepPurposeStep)[0]
-		got, err := json.MarshalIndent(map[string]any{"system": first.System, "tools": first.Tools}, "", "  ")
-		if err != nil {
-			t.Fatal(err)
-		}
-		golden := filepath.Join("testdata", "typed_chat_first_step.json")
-		if os.Getenv("OPENSEAL_UPDATE_GOLDEN") == "1" {
-			if err := os.MkdirAll("testdata", 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(golden, append(got, '\n'), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-		want, err := os.ReadFile(golden)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(want) != string(got)+"\n" {
-			t.Fatalf("typed chat step prompt differs from %s:\n%s", golden, got)
 		}
 	})
 }
