@@ -441,6 +441,7 @@ func (r *TurnRunner) postAgentResponseWithReferences(
 	content string,
 	references []models.ConversationReference,
 	summaryUpdateID string,
+	visual *models.ChannelMessageVisual,
 	guard *models.ReplyRunGuard,
 ) (*models.ChannelMessage, bool, error) {
 	key := models.ConversationRunResponseKey(run, trigger.ID)
@@ -480,6 +481,7 @@ func (r *TurnRunner) postAgentResponseWithReferences(
 			ResponseMode:    trigger.ResponseMode,
 			CallSessionID:   trigger.CallSessionID,
 			SummaryUpdateID: summaryUpdateID,
+			Visual:          visual,
 			Mentions:        mentions,
 			References:      responseReferences,
 			RoutingReason:   routingReason,

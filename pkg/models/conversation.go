@@ -3,6 +3,7 @@ package models
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/axiom-studio/openseal/pkg/presentation"
 	"github.com/axiom-studio/openseal/pkg/validation"
 )
 
@@ -392,6 +394,12 @@ type ChannelMessage struct {
 	// has spoken the update, so it does not speak the answer again; the
 	// chat shows the answer in full.
 	SummaryUpdateID string `json:"summaryUpdateId,omitempty"`
+	// Visual is the visual an Agent's answer draws in place of its
+	// `::visual{#id}` placeholders, carried with the message so a reader
+	// draws it without fetching the visual artifact the message references.
+	// Its surface never holds quiz answer keys; the artifact is the record
+	// interactions are checked against.
+	Visual *ChannelMessageVisual `json:"visual,omitempty"`
 	// Provisional marks a call turn posted before its speaker finished. Its
 	// CallTurn says whether it was confirmed or withdrawn; a withdrawn turn
 	// is hidden from transcripts and from every later context.
@@ -401,6 +409,43 @@ type ChannelMessage struct {
 	// Reactions are filled on read from the reaction store. They are never
 	// part of the stored message, its validation or its idempotency.
 	Reactions []MessageReaction `json:"reactions,omitempty"`
+}
+
+// ChannelMessageVisual is an answer's visual as its message carries it: the
+// referenced visual artifact (ID, Version) and its surface JSON without quiz
+// answer keys.
+type ChannelMessageVisual struct {
+	ID      string          `json:"id"`
+	Version int64           `json:"version"`
+	Surface json.RawMessage `json:"surface"`
+}
+
+// CloneChannelMessageVisual copies a message visual.
+func CloneChannelMessageVisual(in *ChannelMessageVisual) *ChannelMessageVisual {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	out.Surface = append(json.RawMessage(nil), in.Surface...)
+	return &out
+}
+
+func (v *ChannelMessageVisual) validate(m *ChannelMessage) error {
+	if m.Sender.Type != ConversationParticipantAgent {
+		return fmt.Errorf("%w: a visual belongs only on an Agent's answer", ErrInvalidConversation)
+	}
+	if !IsValidOpaqueIdentifier(v.ID, 128) || v.Version < 1 {
+		return fmt.Errorf("%w: a message visual names its artifact and version", ErrInvalidConversation)
+	}
+	if !slices.ContainsFunc(m.References, func(reference ConversationReference) bool {
+		return reference.Kind == ConversationReferenceArtifact && reference.ID == v.ID && reference.Version == v.Version
+	}) {
+		return fmt.Errorf("%w: a message visual must be an artifact the message references", ErrInvalidConversation)
+	}
+	if len(v.Surface) == 0 || len(v.Surface) > presentation.MaxStoredSurfaceBytes || !json.Valid(v.Surface) {
+		return fmt.Errorf("%w: a message visual's surface must be bounded JSON", ErrInvalidConversation)
+	}
+	return nil
 }
 
 // ChannelMessageQuote is a snapshot of a quoted message taken when the reply
@@ -736,6 +781,11 @@ func (m *ChannelMessage) Validate() error {
 	}
 	if m.SummaryUpdateID != "" && (m.Sender.Type != ConversationParticipantAgent || !IsValidOpaqueIdentifier(m.SummaryUpdateID, 128)) {
 		return fmt.Errorf("%w: a summary update id belongs only on an Agent's answer and must be an opaque identifier", ErrInvalidConversation)
+	}
+	if m.Visual != nil {
+		if err := m.Visual.validate(m); err != nil {
+			return err
+		}
 	}
 	if m.CallSessionID != "" && !IsValidOpaqueIdentifier(m.CallSessionID, 128) {
 		return fmt.Errorf("%w: call session id must be portable", ErrInvalidConversation)

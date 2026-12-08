@@ -266,10 +266,12 @@ func (w *DeliveryWorker) deliver(ctx context.Context, delivery *models.ExternalC
 	}
 	message = withRoutineReportHeader(delivery, message)
 	// A channel gets the text without visual blocks or their placeholders;
-	// the visuals themselves go as the request's visuals, where it shows them.
-	if len(presentation.ParseAnswer(message.Content)) > 0 {
+	// the visuals themselves go as the request's visuals, where it shows them
+	// and checks them for credential-like fields, never on the message.
+	if len(presentation.ParseAnswer(message.Content)) > 0 || message.Visual != nil {
 		plain := *message
 		plain.Content = presentation.PlainAnswer(message.Content)
+		plain.Visual = nil
 		message = &plain
 	}
 	deliveryEndpoint := models.CloneExternalConversationEndpoint(endpoint)

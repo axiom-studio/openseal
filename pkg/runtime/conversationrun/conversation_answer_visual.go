@@ -3,6 +3,7 @@ package conversationrun
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -55,6 +56,17 @@ func (r *TurnRunner) storeAnswerVisual(ctx context.Context, run *models.AgentRun
 		}
 	}
 	return reference, nil
+}
+
+// messageVisual is the stored visual as its answer message carries it, so
+// the chat draws it with the text: the same surface without quiz answer keys.
+// It was validated as stored; a stripped surface no longer passes Validate.
+func messageVisual(reference models.ConversationReference, visual presentation.Visual) (*models.ChannelMessageVisual, error) {
+	surface, err := json.Marshal(presentation.StripAnswerKeys(visual.Surface(presentation.StateReady)))
+	if err != nil {
+		return nil, err
+	}
+	return &models.ChannelMessageVisual{ID: reference.ID, Version: reference.Version, Surface: surface}, nil
 }
 
 func (r *TurnRunner) storeAnswerVisualArtifact(ctx context.Context, run *models.AgentRun, participantID, id string, visual presentation.Visual) (models.ConversationReference, error) {

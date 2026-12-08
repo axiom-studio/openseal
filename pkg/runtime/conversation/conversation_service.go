@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -84,7 +85,9 @@ type PostChannelMessageRequest struct {
 	// SummaryUpdateID marks an Agent's answer whose short version its Run
 	// already said as an update (ChannelMessage.SummaryUpdateID).
 	SummaryUpdateID string
-	IdempotencyKey  string
+	// Visual is the visual an Agent's answer carries (ChannelMessage.Visual).
+	Visual         *models.ChannelMessageVisual
+	IdempotencyKey string
 	// RunGuard fences a Run's final reply (ChannelMessageCommitRecord.RunGuard).
 	// A replay of an existing IdempotencyKey returns that message unguarded.
 	RunGuard *models.ReplyRunGuard
@@ -336,7 +339,8 @@ func (s *Service) PostChannelMessage(ctx context.Context, req PostChannelMessage
 		References:        models.CloneConversationReferences(req.References), RequiresResponse: req.RequiresResponse, ResponseMode: req.ResponseMode,
 		ResolvesMessageID: strings.TrimSpace(req.ResolvesMessageID), SupersedesMessageID: strings.TrimSpace(req.SupersedesMessageID),
 		RoutingReason: strings.TrimSpace(req.RoutingReason), CallSessionID: strings.TrimSpace(req.CallSessionID), Provisional: req.Provisional,
-		SummaryUpdateID: strings.TrimSpace(req.SummaryUpdateID), IdempotencyKey: key, CreatedAt: now,
+		SummaryUpdateID: strings.TrimSpace(req.SummaryUpdateID), Visual: models.CloneChannelMessageVisual(req.Visual),
+		IdempotencyKey: key, CreatedAt: now,
 	}
 	if err := message.Validate(); err != nil {
 		return nil, err
@@ -901,11 +905,25 @@ func sameChannelMessageRequest(existing *models.ChannelMessage, req PostChannelM
 		existing.RoutingReason == strings.TrimSpace(req.RoutingReason) &&
 		existing.CallSessionID == strings.TrimSpace(req.CallSessionID) && existing.Provisional == req.Provisional &&
 		existing.SummaryUpdateID == strings.TrimSpace(req.SummaryUpdateID) &&
+		sameMessageVisual(existing.Visual, req.Visual) &&
 		reflect.DeepEqual(existing.Question, req.Question) && slices.Equal(existing.SelectedOptionIDs, selectedOptionIDs(req.SelectedOptionIDs)) &&
 		reflect.DeepEqual(existing.BuilderParameters, models.NormalizeAgentBuilderParameters(req.BuilderParameters)) &&
 		reflect.DeepEqual(existing.Press, models.NormalizeMessagePress(req.Press)) &&
 		existing.RequiresResponse == req.RequiresResponse && existing.ResolvesMessageID == strings.TrimSpace(req.ResolvesMessageID) &&
 		existing.SupersedesMessageID == strings.TrimSpace(req.SupersedesMessageID)
+}
+
+// sameMessageVisual compares visuals by artifact and surface bytes: a
+// stored message's surface JSON comes back from storage re-encoded.
+func sameMessageVisual(existing, requested *models.ChannelMessageVisual) bool {
+	if existing == nil || requested == nil {
+		return existing == nil && requested == nil
+	}
+	if existing.ID != requested.ID || existing.Version != requested.Version {
+		return false
+	}
+	var left, right interface{}
+	return json.Unmarshal(existing.Surface, &left) == nil && json.Unmarshal(requested.Surface, &right) == nil && reflect.DeepEqual(left, right)
 }
 
 func cloneConversationReference(in *models.ConversationReference) *models.ConversationReference {

@@ -122,7 +122,7 @@ func (h *conversationFinalHandler) Deliver(ctx context.Context, d agentrun.Final
 		}
 		content = files.content
 		references = append(references, files.references...)
-		message, replayed, err := r.postAgentResponseWithReferences(ctx, run, conversation, trigger, content, references, "", &guard)
+		message, replayed, err := r.postAgentResponseWithReferences(ctx, run, conversation, trigger, content, references, "", nil, &guard)
 		if errors.Is(err, errConversationParticipationStopped) {
 			return participationStoppedDelivery(), nil
 		}
@@ -249,6 +249,7 @@ func (h *conversationFinalHandler) Deliver(ctx context.Context, d agentrun.Final
 	// block that still fails never costs the answer: its placeholder goes
 	// without a word in the message, and the Run records every part left
 	// out.
+	var carried *models.ChannelMessageVisual
 	if visual != nil {
 		reference, err := r.storeAnswerVisual(ctx, run, run.AssignedAgentID,
 			answerVisualArtifactID(run.ID, trigger.ID, answerVisualFollowUpKey(run)), *visual)
@@ -256,6 +257,9 @@ func (h *conversationFinalHandler) Deliver(ctx context.Context, d agentrun.Final
 			return agentrun.FinalDeliveryResult{}, err
 		}
 		references = append(references, reference)
+		if carried, err = messageVisual(reference, *visual); err != nil {
+			return agentrun.FinalDeliveryResult{}, err
+		}
 	}
 
 	// 10. Post under the reply guard, marked when the Run already said its
@@ -264,7 +268,7 @@ func (h *conversationFinalHandler) Deliver(ctx context.Context, d agentrun.Final
 	if err != nil {
 		return agentrun.FinalDeliveryResult{}, err
 	}
-	message, replayed, err := r.postAgentResponseWithReferences(ctx, run, conversation, trigger, posted, references, summaryUpdate, &guard)
+	message, replayed, err := r.postAgentResponseWithReferences(ctx, run, conversation, trigger, posted, references, summaryUpdate, carried, &guard)
 	if errors.Is(err, errConversationParticipationStopped) {
 		return participationStoppedDelivery(), nil
 	}

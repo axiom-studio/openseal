@@ -519,6 +519,34 @@ func TestVisualStoredPerFollowUp(t *testing.T) {
 	})
 }
 
+// The answer carries its visual, so a reader draws it with the text instead
+// of fetching the artifact; the carried copy has no quiz answer keys.
+func TestAnswerCarriesItsVisualWithoutAnswerKeys(t *testing.T) {
+	quiz := presentation.FormatBlock(presentation.Component{ID: "check", Type: "quiz", Summary: "Pick the organelle.", Quiz: &presentation.Quiz{
+		Question: "Which makes energy?", Options: []presentation.QuizOption{{ID: "m", Label: "Mitochondria"}, {ID: "n", Label: "Nucleus"}},
+		AnswerKey: &presentation.QuizAnswerKey{Correct: []string{"m"}, Explanation: "It makes ATP."},
+	}})
+	forFinalDeliveryStores(t, finalDeliveryOptions{}, func(t *testing.T, f *finalDeliveryFixture) {
+		entry, _ := f.finalEntry("Revenue is up.\n\n"+finalDeliveryBlock()+"\n\n"+quiz, nil)
+		f.mustDeliver(entry, agentrun.FinalDeliveryComplete)
+		answers := f.answers()
+		id := answerVisualArtifactID(f.run.ID, f.trigger.ID, "")
+		if len(answers) != 1 || answers[0].Visual == nil || answers[0].Visual.ID != id || answers[0].Visual.Version != 1 {
+			t.Fatalf("answers = %#v", answers)
+		}
+		var carried presentation.Surface
+		if err := json.Unmarshal(answers[0].Visual.Surface, &carried); err != nil {
+			t.Fatal(err)
+		}
+		if len(carried.Components) != 2 || carried.Components[0].ID != "revenue" || carried.Components[1].Quiz == nil || presentation.HasAnswerKeys(carried) {
+			t.Fatalf("carried visual = %s", answers[0].Visual.Surface)
+		}
+		if err := answers[0].Validate(); err != nil {
+			t.Fatalf("answer with its visual does not validate: %v", err)
+		}
+	})
+}
+
 // A block that fails the host checks is asked for again on its own, up to
 // visualRepairTries times; the repair goes into the answer in its place. A
 // block that still fails is left out with its placeholder, without a word
