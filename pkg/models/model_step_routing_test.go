@@ -21,6 +21,8 @@ func TestModelStepRoutingValidate(t *testing.T) {
 		{&ModelStepRouting{Priority: "speed", Step: &ModelStepRoutingStep{Kind: "tools", Difficulty: "Easy"}}, false},
 		{&ModelStepRouting{Priority: "speed", Step: &ModelStepRoutingStep{Kind: "tools", Difficulty: "easy", AnswerTokens: -1}}, false},
 		{&ModelStepRouting{Priority: "speed", Step: &ModelStepRoutingStep{Kind: "tools", Difficulty: "easy", AnswerTokens: MaximumRoutingAnswerTokens + 1}}, false},
+		{&ModelStepRouting{Priority: "speed", Step: &ModelStepRoutingStep{Kind: "tools", Difficulty: "easy", Effort: "none"}}, true},
+		{&ModelStepRouting{Priority: "speed", Step: &ModelStepRoutingStep{Kind: "tools", Difficulty: "easy", Effort: "None"}}, false},
 	} {
 		err := tc.routing.validate()
 		if (err == nil) != tc.valid || err != nil && !errors.Is(err, ErrInvalidModelStepRequest) {

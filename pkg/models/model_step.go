@@ -110,11 +110,15 @@ type ModelStepRoutingStep struct {
 	// AnswerTokens is the expected answer length the router times each
 	// model by; 0 keeps the gateway's default.
 	AnswerTokens int `json:"answerTokens,omitempty"`
+	// Effort is the reasoning effort the steps must run at, by the router's
+	// name ("none"); Automatic then routes only to models that offer it.
+	// "" lets Automatic choose the effort.
+	Effort string `json:"effort,omitempty"`
 }
 
 const (
-	// maximumRoutingNameLength bounds a priority preset, kind or difficulty
-	// name.
+	// maximumRoutingNameLength bounds a priority preset, kind, difficulty
+	// or effort name.
 	maximumRoutingNameLength = 32
 	// MaximumRoutingAnswerTokens bounds an expected answer length.
 	MaximumRoutingAnswerTokens = 100000
@@ -150,6 +154,9 @@ func (r *ModelStepRouting) validate() error {
 		}
 		if s.AnswerTokens < 0 || s.AnswerTokens > MaximumRoutingAnswerTokens {
 			return invalidModelStep("routing answer length %d is out of range", s.AnswerTokens)
+		}
+		if s.Effort != "" && !routingName(s.Effort) {
+			return invalidModelStep("routing effort %q is not an effort name", s.Effort)
 		}
 	}
 	return nil

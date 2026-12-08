@@ -46,9 +46,11 @@ const (
 type Config struct {
 	// Routing is what the Run's model steps ask of Automatic: the speed
 	// preset, and the voice's steps as they are (easy tool calls with a
-	// short spoken answer), so Automatic neither assesses each step nor
-	// times models by a long answer. nil keeps the Agent's own priority. An
-	// Agent on a fixed model is unaffected.
+	// short spoken answer, at no reasoning effort), so Automatic neither
+	// assesses each step nor times models by a long answer, and the caller
+	// hears the voice without waiting for it to think: real thought belongs
+	// to the subagents. nil keeps the Agent's own priority. An Agent on a
+	// fixed model is unaffected.
 	Routing *models.ModelStepRouting
 	// ControlToolsOnly leaves the spoken Run (the voice) its control tools
 	// only (agentrun.ControlAuthority.ControlToolsOnly): it answers from
@@ -64,7 +66,7 @@ type Config struct {
 func DefaultConfig() Config {
 	return Config{
 		Routing: &models.ModelStepRouting{Priority: "speed", Step: &models.ModelStepRoutingStep{
-			Kind: "tools", Difficulty: "easy", AnswerTokens: spokenAnswerTokens,
+			Kind: "tools", Difficulty: "easy", AnswerTokens: spokenAnswerTokens, Effort: spokenEffort,
 		}},
 		ControlToolsOnly: true, SpokenUpdates: agentrun.DefaultSpokenUpdates(),
 	}
@@ -73,6 +75,11 @@ func DefaultConfig() Config {
 // spokenAnswerTokens is about the longest spoken update (280 characters):
 // a spoken answer is a few sentences, never a long reply.
 const spokenAnswerTokens = 80
+
+// spokenEffort is the voice's reasoning effort: none, because a reasoning
+// pass comes before the first spoken word and the voice only talks and hands
+// work off.
+const spokenEffort = "none"
 
 // Module is the spoken-turn module.
 type Module struct{ config Config }
