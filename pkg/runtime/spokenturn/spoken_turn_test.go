@@ -42,14 +42,15 @@ func TestModuleAddsSpokenReplyRules(t *testing.T) {
 		t.Fatalf("routing = %#v, want the speed preset for short, easy tool steps at no reasoning effort", binding.Routing)
 	}
 	sections := binding.Prompt.Sections
-	if len(sections) != 2 || sections[0].ID != "conversation_channel" || sections[1].ID != "spoken_rules" || sections[1].Title != "Spoken replies" {
+	if len(sections) != 3 || sections[0].ID != "conversation_channel" || sections[1].ID != "answer_files" ||
+		sections[2].ID != "spoken_rules" || sections[2].Title != "Spoken replies" {
 		t.Fatalf("sections = %#v", sections)
 	}
-	text := sections[1].Text
-	// The full answer after a spoken summary goes to the chat and may show
-	// visuals, so the module keeps them.
-	if !binding.Authority.VisualAllowed {
-		t.Fatal("a spoken Run lost its visuals")
+	text := sections[2].Text
+	// The voice's full answer is markdown: it drops the visual block catalog
+	// (most of a chat prompt) and keeps how to link files.
+	if binding.Authority.VisualAllowed || !strings.Contains(sections[1].Text, "markdown links to files") {
+		t.Fatalf("a spoken Run kept visuals (%t) or lost file links: %q", binding.Authority.VisualAllowed, sections[1].Text)
 	}
 	// The hand-off leads the section, right after what a call is.
 	if !strings.HasPrefix(text, "This turn is a spoken conversation") || strings.Index(text, "hand it to a background subagent") > 400 {
@@ -57,7 +58,7 @@ func TestModuleAddsSpokenReplyRules(t *testing.T) {
 	}
 	for _, want := range []string{"you do no tool work yourself", "start_subagents with background true", "self-contained goal", "first say one short, natural sentence",
 		"never a result you do not have yet", "call wait_subagents", "the wait ends", "message_subagent", "stop_subagents",
-		"with turn_report_progress, then give the full answer as your final reply", "is not spoken, so it may use visual blocks",
+		"with turn_report_progress, then give the full answer as your final reply", "is not spoken, so it may use markdown lists, tables and file links",
 		"plain speech, with no visual blocks", "Never answer from memory", "reply with nothing at all", "not authenticated approval"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("spoken_rules lacks %q: %q", want, text)

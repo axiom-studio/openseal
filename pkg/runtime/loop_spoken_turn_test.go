@@ -40,8 +40,9 @@ func toolNames(req models.ModelStepRequest) map[string]bool {
 // The spoken-turn module attaches to a Run only through its trigger: a
 // spoken Run's steps carry the spoken reply rules, ask routing for speed and
 // declare control tools only (the voice hands work to subagents); a typed
-// chat's steps have none of it. Both keep the visual format: a spoken Run's
-// full answer goes to the chat.
+// chat's steps have none of it. A typed chat keeps the visual format; a
+// spoken Run swaps it for the file-link rules, since its full answer is
+// markdown and the block catalog is most of the prompt.
 func TestSpokenTurnModuleShapesOnlySpokenRuns(t *testing.T) {
 	looptest.EachStore(t, "spoken_turn_module", func(t *testing.T, store models.KernelStore) {
 		read, write := modelstep.HostToolName(workspace.OperationReadFile), modelstep.HostToolName(workspace.OperationWriteFile)
@@ -60,7 +61,7 @@ func TestSpokenTurnModuleShapesOnlySpokenRuns(t *testing.T) {
 		if hasSection(typed, "speak_first") || hasSection(spoken, "speak_first") {
 			t.Fatal("a step has a speak_first section")
 		}
-		if !hasSection(spoken, "spoken_rules") || !hasSection(spoken, modelstep.LoopSectionAnswerFormat) || hasSection(spoken, "capabilities") {
+		if !hasSection(spoken, "spoken_rules") || !hasSection(spoken, "answer_files") || hasSection(spoken, modelstep.LoopSectionAnswerFormat) || hasSection(spoken, "capabilities") {
 			t.Fatalf("spoken sections = %#v", spoken.System.Sections)
 		}
 		if spoken.Routing == nil || spoken.Routing.Priority != "speed" {

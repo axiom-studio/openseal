@@ -10,6 +10,7 @@ package spokenturn
 import (
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
+	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 )
 
 // ResponseMode is the trigger's responseMode that attaches the module.
@@ -25,6 +26,16 @@ const ResponseMode = "spoken"
 // stays plain speech. Then the silent reply to ambient speech and the
 // authority caveat that a spoken observation never counts as approval. It is
 // static, so the prompt prefix of a call's Runs stays cacheable.
+// The answer_files system section replaces the visual answer format for the
+// voice: the block catalog is most of a chat Run's system prompt, and every
+// uncached token of it is prefill before the caller hears anything. The
+// voice's full answer after a spoken summary is markdown, so it keeps only
+// how to link the files its subagents saved.
+const (
+	filesSectionID    = "answer_files"
+	filesSectionTitle = "Files in your answer"
+)
+
 const (
 	replySectionID    = "spoken_rules"
 	replySectionTitle = "Spoken replies"
@@ -32,7 +43,7 @@ const (
 		"When a request needs a tool, data, a file, a lookup or real thought, hand it to a background subagent: call start_subagents with background true and a self-contained goal that says everything the subagent needs, since it does not hear the call. " +
 		"In that same response, first say one short, natural sentence such as \"On it, give me a moment.\" The sentence you write before your tool calls is spoken right away; say only what you are doing, never a result you do not have yet. " +
 		"Then call wait_subagents. When the person says something while you wait, the wait ends: answer them in one short sentence before your next calls, pass instructions about the work on with message_subagent or stop it with stop_subagents, and wait again. " +
-		"When the work is done, say the result in a sentence or two with turn_report_progress, then give the full answer as your final reply: it goes to the chat and is not spoken, so it may use visual blocks, tables and links. " +
+		"When the work is done, say the result in a sentence or two with turn_report_progress, then give the full answer as your final reply: it goes to the chat and is not spoken, so it may use markdown lists, tables and file links. " +
 		"When you can answer from the conversation alone, just answer in a sentence or two of plain speech, with no visual blocks, tables, markdown, links or file paths; that reply is spoken. " +
 		"Never answer from memory what needs a tool or fresh data. Keep everything you say short, without status reports, transcript recaps or commentary about your own processing. " +
 		"Your replies are delivered as speech automatically; do not call a speech-delivery tool. " +
@@ -92,9 +103,11 @@ func (m Module) Attach(trigger *models.ChannelMessage, binding *agentrun.TurnRun
 	if trigger == nil || binding == nil || trigger.ResponseMode != ResponseMode {
 		return
 	}
-	binding.Prompt.Sections = append(binding.Prompt.Sections, models.ModelStepSystemSection{
-		ID: replySectionID, Title: replySectionTitle, Text: replySectionText,
-	})
+	binding.Authority.VisualAllowed = false
+	binding.Prompt.Sections = append(binding.Prompt.Sections,
+		models.ModelStepSystemSection{ID: filesSectionID, Title: filesSectionTitle, Text: modelstep.LoopShowFilesText},
+		models.ModelStepSystemSection{ID: replySectionID, Title: replySectionTitle, Text: replySectionText},
+	)
 	binding.Authority.ControlToolsOnly = m.config.ControlToolsOnly
 	spokenUpdates := m.config.SpokenUpdates
 	binding.SpokenUpdates = &spokenUpdates

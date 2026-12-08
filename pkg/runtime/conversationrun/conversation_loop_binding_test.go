@@ -61,8 +61,8 @@ func TestConversationLoopBindingSetsSeams(t *testing.T) {
 }
 
 // Every chat Run's binding is offered the turn modules; the spoken-turn
-// module attaches its section after the conversation sections only when the
-// trigger is spoken.
+// module attaches its sections after the conversation sections only when
+// the trigger is spoken.
 func TestConversationLoopBindingAttachesSpokenTurnModule(t *testing.T) {
 	forBindingStores(t, func(t *testing.T, f *bindingFixture) {
 		trigger := f.postAs("spoken", "user-1", "What's on today?", spokenturn.ResponseMode)
@@ -70,7 +70,7 @@ func TestConversationLoopBindingAttachesSpokenTurnModule(t *testing.T) {
 		binding := f.bind(run, bindingProducer{}, runStartStandIn{})
 		sections := binding.Prompt.Sections
 		want := conversation.SystemSections(f.conversation, run)
-		if len(sections) != len(want)+1 || sections[len(sections)-1].ID != "spoken_rules" {
+		if len(sections) != len(want)+2 || sections[len(sections)-2].ID != "answer_files" || sections[len(sections)-1].ID != "spoken_rules" {
 			t.Fatalf("spoken chat sections = %#v", sections)
 		}
 		if binding.SpokenUpdates == nil {
