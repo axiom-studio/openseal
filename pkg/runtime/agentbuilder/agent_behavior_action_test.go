@@ -734,7 +734,7 @@ func TestAgentChannelActionRefusesRemovedTrigger(t *testing.T) {
 
 func TestAgentManagementSkillHasNoChannelTrigger(t *testing.T) {
 	definition := models.AgentManagementSkill()
-	if definition.Version != "1.8.0" {
+	if definition.Version != "1.9.0" {
 		t.Fatalf("version = %s", definition.Version)
 	}
 	properties := definition.Actions[models.AgentActionConfigureChannel].InputSchema["properties"].(map[string]interface{})

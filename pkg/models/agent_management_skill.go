@@ -8,7 +8,8 @@ import (
 
 const (
 	AgentManagementSkillID         = "openseal.agents"
-	AgentManagementSkillVersion    = "1.8.0"
+	AgentManagementSkillVersion    = "1.9.0"
+	agentManagementSkillVersionV11 = "1.8.0" // still bound until the 1.9.0 upgrade is approved
 	agentManagementSkillVersionV10 = "1.7.0" // still bound until the 1.8.0 upgrade is approved
 	agentManagementSkillVersionV9  = "1.6.0" // still bound until the 1.7.0 upgrade is approved
 	agentManagementSkillVersionV8  = "1.5.0" // still bound until the 1.6.0 upgrade is approved
@@ -56,8 +57,12 @@ func AgentManagementSkill() *skill.Definition {
 			},
 			AgentActionAmendBehavior: {
 				Name: AgentActionAmendBehavior,
-				Description: "Propose changing the current Agent's display name, purpose, system prompt, personality, operating principles, commands, or approval-timeout policy. Supply at least one changed field and preserve unrelated current behavior. String and list values replace the corresponding field in full. " +
-					"Commands are saved prompts anyone chatting with this Agent runs as /name. When the person asks to save a message as a command, take that message, turn the parts that change each time into {blanks} listed in blanks, suggest a short kebab-case name and a one-line description, and send the full list: the existing commands plus the new one. Editing or deleting a command is the same call with the changed list. " +
+				// Capability search reads only the description's first 180 characters,
+				// so saving a message as a command leads: "save … as a command"
+				// otherwise ranks routines above this action.
+				Description: "Save a message as a command (a saved prompt anyone chatting with this Agent runs as /name from the / menu), or change the current Agent's display name, purpose, system prompt, personality, operating principles or approval-timeout policy. " +
+					"Supply at least one changed field and preserve unrelated current behavior. String and list values replace the corresponding field in full. " +
+					"When the person asks to save a message as a command, take that message, turn the parts that change each time into {blanks} listed in blanks, suggest a short kebab-case name and a one-line description, and send the full list: the existing commands plus the new one. Editing or deleting a command is the same call with the changed list. " +
 					"Automatic approval is opt-in and requires an explicit timeout duration and approve decision. The kernel resolves the target and revision, then enforces amendment policy and the immutable activation lifecycle.",
 				Risk: skill.RiskLevelWrite, SideEffect: skill.SideEffectWrite, Review: skill.ActionReviewAlways,
 				Idempotency: skill.IdempotencyRequired, Retry: skill.ActionRetryPolicy{MaxAttempts: 2},
@@ -199,5 +204,5 @@ func CanonicalActionReview(definition *skill.Definition, action skill.Action) sk
 // the Agent action dispatcher still executes. Hosts use it instead of keeping
 // their own copy of the version list.
 func IsSupportedAgentManagementSkillVersion(version string) bool {
-	return version == AgentManagementSkillVersion || version == agentManagementSkillVersionV10 || version == agentManagementSkillVersionV9 || version == agentManagementSkillVersionV8 || version == agentManagementSkillVersionV7 || version == agentManagementSkillVersionV6 || version == agentManagementSkillVersionV5 || version == agentManagementSkillVersionV4 || version == agentManagementSkillVersionV3 || version == agentManagementSkillVersionV2 || version == agentManagementSkillVersionV1
+	return version == AgentManagementSkillVersion || version == agentManagementSkillVersionV11 || version == agentManagementSkillVersionV10 || version == agentManagementSkillVersionV9 || version == agentManagementSkillVersionV8 || version == agentManagementSkillVersionV7 || version == agentManagementSkillVersionV6 || version == agentManagementSkillVersionV5 || version == agentManagementSkillVersionV4 || version == agentManagementSkillVersionV3 || version == agentManagementSkillVersionV2 || version == agentManagementSkillVersionV1
 }

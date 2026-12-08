@@ -26,7 +26,7 @@ func TestBundledSkillVersionsForAgentBuilder(t *testing.T) {
 		version    string
 		actions    []string
 	}{
-		{models.AgentManagementSkill(), AgentManagementSkillVersion, "1.8.0",
+		{models.AgentManagementSkill(), AgentManagementSkillVersion, "1.9.0",
 			[]string{AgentActionAmendBehavior, AgentActionListChannels, AgentActionConfigureChannel,
 				models.AgentActionListAgents, models.AgentActionCreateAgent, models.AgentActionUpdateAgent, models.AgentActionTryAgent}},
 		{collaboration.TeamManagementSkill(), TeamManagementSkillVersion, "2.3.0",
@@ -52,7 +52,7 @@ func TestBundledSkillVersionsForAgentBuilder(t *testing.T) {
 		}
 	}
 
-	for _, version := range []string{"1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0"} {
+	for _, version := range []string{"1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0"} {
 		if !IsSupportedAgentManagementSkillVersion(version) {
 			t.Fatalf("openseal.agents %s must run", version)
 		}
@@ -62,26 +62,26 @@ func TestBundledSkillVersionsForAgentBuilder(t *testing.T) {
 			t.Fatalf("openseal.teams %s must run", version)
 		}
 	}
-	if IsSupportedAgentManagementSkillVersion("1.9.0") || models.IsSupportedTeamManagementSkillVersion("2.4.0") {
+	if IsSupportedAgentManagementSkillVersion("1.10.0") || models.IsSupportedTeamManagementSkillVersion("2.4.0") {
 		t.Fatal("an unreleased version must not be supported")
 	}
 }
 
-// openseal.agents 1.8.0 added commands to amend_behavior. A published
-// definition never changes under its version: any edit needs a new version,
-// or hosts refuse to register it.
-func TestBundledAgentManagementSkill180IsFrozen(t *testing.T) {
+// openseal.agents 1.9.0 leads amend_behavior with saving a command. A
+// published definition never changes under its version: any edit needs a new
+// version, or hosts refuse to register it.
+func TestBundledAgentManagementSkill190IsFrozen(t *testing.T) {
 	definition := models.AgentManagementSkill()
-	if definition.Version != "1.8.0" {
+	if definition.Version != "1.9.0" {
 		t.Fatalf("version = %s", definition.Version)
 	}
 	encoded, err := json.Marshal(definition)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const published180SHA256 = "39725d287b8bd9796c10408ac7bae73ec63ee0ef3df25eb2c2fd66875a76908f"
-	if got := fmt.Sprintf("%x", sha256.Sum256(encoded)); got != published180SHA256 {
-		t.Fatalf("published 1.8.0 definition changed: got %s", got)
+	const published190SHA256 = "0a5d9108a3d7759d009de10694632d4670a7a85f2e84f08c761b9c75a2f9877c"
+	if got := fmt.Sprintf("%x", sha256.Sum256(encoded)); got != published190SHA256 {
+		t.Fatalf("published 1.9.0 definition changed: got %s", got)
 	}
 	properties, _ := definition.Actions[AgentActionConfigureChannel].InputSchema["properties"].(map[string]interface{})
 	if _, ok := properties["trigger"]; ok {

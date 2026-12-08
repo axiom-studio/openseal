@@ -10,6 +10,8 @@ import (
 	"github.com/axiom-studio/openseal/pkg/capability"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
+	"github.com/axiom-studio/openseal/pkg/runtime/routine"
+	"github.com/axiom-studio/openseal/pkg/skill"
 )
 
 var capabilitySearchFixtureTools = []string{
@@ -262,5 +264,28 @@ func TestSearchCapabilitiesOmitsUngrantedActionsWithoutRequestSetup(t *testing.T
 	content, _ := modelstep.ExecuteSearchCapabilities(s, searchArgs("slack read file image"), 0)
 	if strings.Contains(string(content), "needs_access") || strings.Contains(string(content), "slack-read-file") {
 		t.Fatalf("ungranted action listed without request_setup: %s", content)
+	}
+}
+
+// "Save … as a command" must find amend_behavior, which saves / commands,
+// before routines; the search reads only the descriptions' first 180
+// characters, where both tools describe themselves.
+func TestSearchCapabilitiesFindsSavingACommand(t *testing.T) {
+	catalog := capabilitySearchFixture(100, 20)
+	for _, definition := range []*skill.Definition{models.AgentManagementSkill(), routine.RunbookManagementSkill()} {
+		for name, action := range definition.Actions {
+			catalog.Actions = append(catalog.Actions, capability.ModelAction{
+				Name: definition.ID + "." + name, Description: action.Description, SkillID: definition.ID, Version: definition.Version,
+				Action: name, SideEffect: capability.SideEffectWrite, Risk: capability.RiskLevelWrite, InputSchema: map[string]interface{}{"type": "object"},
+			})
+		}
+	}
+	s := modelstep.NewCapabilitySet(catalog, nil, modelstep.CapabilitySetConfig{})
+	for _, query := range []string{"save message as command", "save command", "save my last message as a command", "command"} {
+		content, _ := modelstep.ExecuteSearchCapabilities(s, searchArgs(query), 0)
+		results, _ := decodeCapabilityContent(t, content)["results"].([]interface{})
+		if len(results) == 0 || results[0].(map[string]interface{})["id"] != "action:openseal.agents.amend_behavior" {
+			t.Fatalf("search %q = %s", query, content)
+		}
 	}
 }
