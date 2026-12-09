@@ -18,6 +18,10 @@ type HistoryReadStore interface {
 }
 
 type HistoryReadRequest struct {
+	// ConversationID names another chat to read, one search_chats found;
+	// the host decides whether the Run may read it and passes the chat to
+	// ReadConversationHistory. "" is the Run's own chat.
+	ConversationID string `json:"conversationId,omitempty"`
 	MessageID      string `json:"messageId,omitempty"`
 	BeforeSequence int64  `json:"beforeSequence,omitempty"`
 	AfterSequence  *int64 `json:"afterSequence,omitempty"`

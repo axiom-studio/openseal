@@ -30,12 +30,12 @@ func TestBuiltinContractVersionAdvancesPastPublishedVersions(t *testing.T) {
 
 func TestHistoryContractValidatesForwardCursorAndRejectsForeignFields(t *testing.T) {
 	catalog, definition := builtinContractCatalog(t)
-	for _, input := range []map[string]interface{}{{"afterSequence": 0, "limit": 2}, {"afterSequence": 17}, {"beforeSequence": 17}} {
+	for _, input := range []map[string]interface{}{{"afterSequence": 0, "limit": 2}, {"afterSequence": 17}, {"beforeSequence": 17}, {"afterSequence": 0, "conversationId": "another-chat"}} {
 		if err := catalog.ValidateDefinitionInput(t.Context(), definition.ID, definition.Version, skill.DefinitionSourceIdentity(definition), ReadConversationHistory, input); err != nil {
 			t.Fatalf("valid history page rejected: %#v, %v", input, err)
 		}
 	}
-	for _, input := range []map[string]interface{}{{"afterSequence": -1}, {"afterSequence": 0, "limit": 11}, {"afterSequence": 0, "conversationId": "another-chat"}} {
+	for _, input := range []map[string]interface{}{{"afterSequence": -1}, {"afterSequence": 0, "limit": 11}, {"afterSequence": 0, "scope": "tenant:2"}} {
 		if err := catalog.ValidateDefinitionInput(t.Context(), definition.ID, definition.Version, skill.DefinitionSourceIdentity(definition), ReadConversationHistory, input); err == nil {
 			t.Fatalf("invalid history page accepted: %#v", input)
 		}
