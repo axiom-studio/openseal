@@ -747,3 +747,31 @@ func TestAgentManagementSkillHasNoChannelTrigger(t *testing.T) {
 		}
 	}
 }
+
+// Keeping one instruction for good sends the current principles plus the new
+// one; the proposal carries only that field, with the current list beside it
+// so the approval card can show just the added line.
+func TestAgentBehaviorProposalAddsOneOperatingPrinciple(t *testing.T) {
+	ctx := context.Background()
+	scope := models.Scope{Kind: "tenant", ID: "tenant-a"}
+	validator, _ := NewAgentBehaviorActionValidator(agentBehaviorActionRegistry(t, ctx, scope, nil))
+	run := &models.AgentRun{Scope: scope, Owner: models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "researcher"}, AssignedAgentID: "researcher"}
+	preview, err := validator.ValidateActionProposal(ctx, agentrun.ActionProposalValidationInput{
+		Run: run, Bound: agentBehaviorBoundAction("researcher"),
+		Arguments: map[string]interface{}{
+			"expectedDeploymentRevision": 1, "rationale": "They asked for this in every chat",
+			"operatingPrinciples": []interface{}{"Separate facts from inference.", "Cite the source of every number."},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, _ := preview["changes"].(map[string]interface{})
+	current, _ := preview["current"].(map[string]interface{})
+	if len(changes) != 1 || fmt.Sprint(changes["operatingPrinciples"]) != "[Separate facts from inference. Cite the source of every number.]" {
+		t.Fatalf("changes = %#v", changes)
+	}
+	if len(current) != 1 || fmt.Sprint(current["operatingPrinciples"]) != "[Separate facts from inference.]" {
+		t.Fatalf("current = %#v", current)
+	}
+}
