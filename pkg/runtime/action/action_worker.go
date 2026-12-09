@@ -77,7 +77,12 @@ const (
 
 // CredentialAvailability maps each slot that cannot be resolved to its gap.
 // An empty map means every slot can be resolved.
-type CredentialAvailability struct{ Gaps map[string]CredentialGap }
+type CredentialAvailability struct {
+	Gaps map[string]CredentialGap
+	// App is the connected app a host binding acts as, when the binding is
+	// one: a card asking for its account names the app and shows its logo.
+	App *models.ConnectAppTarget
+}
 
 // CredentialAvailabilityChecker is the host hook the action worker asks
 // before it issues a credential lease.

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/axiom-studio/openseal/pkg/mcp"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/activity"
 	"github.com/axiom-studio/openseal/pkg/runtime/kerneltest"
@@ -69,8 +70,9 @@ func connectAccountEngine(t *testing.T) (context.Context, *sqlite.Store, *Engine
 }
 
 // parkedConnectAccountRun is a chat run acting for actingUser that waits on
-// its own connect_account card for requestedFor.
-func parkedConnectAccountRun(t *testing.T, ctx context.Context, store *sqlite.Store, call, actingUser, requestedFor, mode string) (*models.AgentRun, *SkillSetupRequest) {
+// its own connect_account card for requestedFor. edit changes the card
+// before it is saved.
+func parkedConnectAccountRun(t *testing.T, ctx context.Context, store *sqlite.Store, call, actingUser, requestedFor, mode string, edit ...func(*SkillSetupRequest)) (*models.AgentRun, *SkillSetupRequest) {
 	t.Helper()
 	scope := Scope{Kind: "tenant", ID: "one"}
 	run, err := portfolio.NewService(store).CreateAgentRun(ctx, models.CreateAgentRunRequest{Scope: scope, Kind: models.RunKindConversation,
@@ -87,6 +89,9 @@ func parkedConnectAccountRun(t *testing.T, ctx context.Context, store *sqlite.St
 			OAuth2: &skill.OAuth2Requirement{Provider: "google", Subject: "user", Scopes: []string{"mail.send"}}}}},
 		Mode: mode, RequestedFor: requestedFor, Reason: "This Agent uses each person's own Google account.",
 		Status: "pending", Revision: 1, CreatedAt: now, UpdatedAt: now}
+	for _, change := range edit {
+		change(request)
+	}
 	if err := store.SaveSkillSetupRequest(ctx, request, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -238,5 +243,46 @@ func TestSetupCardNeedsManager(t *testing.T) {
 	}
 	if authorizeManagerInteraction(InteractionResolver{UserID: "7", CanManage: true}) != nil || authorizeManagerInteraction(InteractionResolver{System: "system:x"}) != nil {
 		t.Fatal("manager or system refused")
+	}
+}
+
+// A connected app's card is answered when the app is connected again with
+// another account (someone connects their own GitHub instead of the one
+// the call first used): it is resolved, not left for someone to dismiss.
+func TestConnectedAppCardResolvesWithAnotherAccountOfTheApp(t *testing.T) {
+	ctx, store, e, connected, checks := connectAccountEngine(t)
+	if err := e.RegisterSkill(ctx, mcp.SkillDefinition()); err != nil {
+		t.Fatal(err)
+	}
+	access := skill.CredentialReference{Kind: "mcp_credential", ID: "vault://mcp-connection-mine.access"}
+	e.SetHostSkillBindingProvider(func(_ context.Context, skillScope skill.ScopeReference, deploymentID string, actor skill.RunActor) (*skill.HostBindingSet, error) {
+		if !connected.Load() {
+			return nil, nil
+		}
+		return &skill.HostBindingSet{Fingerprint: "github@2", Services: map[string][]string{"mcp:mine": {"github", "GitHub"}}, Bindings: []*skill.Binding{{
+			ID: "mcp:mine", Revision: 2, Scope: skillScope, DeploymentID: deploymentID, SkillID: mcp.SkillID, SkillVersion: mcp.SkillVersion,
+			AllowedActions: []string{mcp.Read}, MaximumRisk: skill.RiskLevelRead, Slug: "github",
+			Config:      map[string]interface{}{"endpoint": "https://api.githubcopilot.com/mcp", "transport": "streamable-http", "auth": map[string]interface{}{"kind": "none"}},
+			Credentials: map[string]skill.CredentialReference{"access": access},
+			Tools: []skill.BindingTool{{Name: "list_repos", Description: "List repositories", Effect: skill.BindingToolEffectRead,
+				InputSchema: map[string]interface{}{"type": "object"}, Arguments: map[string]interface{}{"tool": "list_repos", "hash": strings.Repeat("0", 64)}}},
+		}}}, nil
+	})
+	scope := Scope{Kind: "tenant", ID: "one"}
+	run, card := parkedConnectAccountRun(t, ctx, store, "gh", "7", "", "shared", func(r *SkillSetupRequest) {
+		r.SkillID, r.SkillVersion, r.SkillName, r.BindingID = mcp.SkillID, mcp.SkillVersion, "GitHub", "mcp:theirs"
+		r.Slots = []ConnectAccountSlot{{Name: "access", Requirement: skill.CredentialRequirement{Name: "access", Kind: "mcp_credential"}}}
+		r.App = &ConnectAppTarget{CatalogSlug: "github", Name: "GitHub"}
+		r.Reason = "No GitHub account is shared with this Agent yet."
+	})
+	connected.Store(true)
+	owner := agentOwner("agent")
+	resolved, err := e.ReconcileConnectAccountRequests(ctx, scope, ConnectAccountReconcileFilter{Umbrella: &owner})
+	if err != nil || len(resolved) != 1 || resolved[0].ID != card.ID || resolved[0].Status != "resolved" || resolved[0].ResolvedBindingID != "mcp:mine" {
+		t.Fatalf("reconcile: %#v %v", resolved, err)
+	}
+	last := (*checks)[len(*checks)-1]
+	if last.BindingID != "mcp:mine" || last.RunID != run.ID || last.References["access"] != access {
+		t.Fatalf("evidence check = %#v", last)
 	}
 }

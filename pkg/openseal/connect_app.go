@@ -34,6 +34,11 @@ const (
 // connected for the requesting Run.
 var ErrConnectAppNotConnected = errors.New("the requested app is not connected yet")
 
+// CatalogAppTarget is the card target of a catalog app.
+func CatalogAppTarget(entry AppCatalogEntry) ConnectAppTarget {
+	return skillbinding.CatalogAppTarget(entry)
+}
+
 // NormalizeAppAddress returns an MCP server address as connections store it.
 func NormalizeAppAddress(value string) (string, error) { return models.NormalizeAppAddress(value) }
 

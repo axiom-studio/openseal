@@ -97,10 +97,13 @@ func ConnectAccountSlots(bound *skill.BoundAction, names []string) []models.Conn
 }
 
 // ConnectAccountProvider is the account provider a connect_account card names:
-// the OAuth provider of its first slot, or its Skill name.
+// its connected app, the OAuth provider of its first slot, or its Skill name.
 func ConnectAccountProvider(r *models.SkillSetupRequest) string {
 	if r == nil {
 		return ""
+	}
+	if r.App != nil && strings.TrimSpace(r.App.Name) != "" {
+		return r.App.Name
 	}
 	for _, slot := range r.Slots {
 		if slot.Requirement.OAuth2 != nil {
@@ -120,6 +123,8 @@ type ConnectAccountAsk struct {
 	// Unshared: no account is shared for the slots yet, rather than a shared
 	// one that stopped working.
 	Unshared bool
+	// App is the connected app the binding acts as, when it is one.
+	App *models.ConnectAppTarget
 }
 
 // CreateConnectAccountRequest saves (or replays) the connect_account card for
@@ -142,6 +147,9 @@ func CreateConnectAccountRequest(ctx context.Context, store models.KernelStore, 
 		requestedFor = run.ActingUser
 	}
 	skillName := boundSkillName(bound)
+	if ask.App != nil {
+		skillName = ask.App.Name
+	}
 	if len(skillName) > 256 {
 		skillName = models.TruncateRunes(skillName, 64)
 	}
@@ -151,7 +159,7 @@ func CreateConnectAccountRequest(ctx context.Context, store models.KernelStore, 
 		ConversationID: conversationID, TriggerMessageID: messageID, RunID: run.ID, ActionCallID: call.ID,
 		Kind: models.SkillSetupKindConnectAccount, SkillID: call.SkillID, SkillVersion: call.SkillVersion, SkillName: skillName,
 		BindingID: call.BindingID, BindingRevision: call.BindingRevision,
-		Slots: ConnectAccountSlots(bound, ask.Slots), Mode: mode, RequestedFor: requestedFor,
+		Slots: ConnectAccountSlots(bound, ask.Slots), Mode: mode, RequestedFor: requestedFor, App: ask.App,
 		Status: "pending", Revision: 1, CreatedAt: now, UpdatedAt: now,
 	}
 	if bound != nil && bound.Definition != nil {

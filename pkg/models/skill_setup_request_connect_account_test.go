@@ -25,6 +25,11 @@ func TestSkillSetupRequestConnectAccountValidation(t *testing.T) {
 	if err := shared.Validate(); err != nil {
 		t.Fatalf("shared request: %v", err)
 	}
+	app := base()
+	app.App = &ConnectAppTarget{CatalogSlug: "linear", Name: "Linear"}
+	if err := app.Validate(); err != nil {
+		t.Fatalf("connected app request: %v", err)
+	}
 	for name, change := range map[string]func(*SkillSetupRequest){
 		"no binding":            func(r *SkillSetupRequest) { r.BindingID = "" },
 		"no slots":              func(r *SkillSetupRequest) { r.Slots = nil },
@@ -35,10 +40,13 @@ func TestSkillSetupRequestConnectAccountValidation(t *testing.T) {
 		"unknown mode":          func(r *SkillSetupRequest) { r.Mode = "everyone" },
 		"per_person for nobody": func(r *SkillSetupRequest) { r.RequestedFor = "" },
 		"requested for invalid": func(r *SkillSetupRequest) { r.RequestedFor = "a b" },
-		"app":                   func(r *SkillSetupRequest) { r.App = &ConnectAppTarget{CatalogSlug: "linear", Name: "Linear"} },
-		"slots on configure":    func(r *SkillSetupRequest) { r.Kind, r.Mode = "configure", "" },
-		"mode on configure":     func(r *SkillSetupRequest) { r.Kind, r.Slots = "configure", nil },
-		"required actions":      func(r *SkillSetupRequest) { r.RequiredActions = []string{"send"} },
+		"skill app": func(r *SkillSetupRequest) {
+			r.App = &ConnectAppTarget{Skill: &ConnectAppSkill{ID: "acme.gmail", Version: "1.0.0"}, Name: "Gmail", SignIn: AppSignInOAuth}
+		},
+		"unnamed app":        func(r *SkillSetupRequest) { r.App = &ConnectAppTarget{CatalogSlug: "linear"} },
+		"slots on configure": func(r *SkillSetupRequest) { r.Kind, r.Mode = "configure", "" },
+		"mode on configure":  func(r *SkillSetupRequest) { r.Kind, r.Slots = "configure", nil },
+		"required actions":   func(r *SkillSetupRequest) { r.RequiredActions = []string{"send"} },
 	} {
 		r := base()
 		r.Slots = append([]ConnectAccountSlot(nil), r.Slots...)

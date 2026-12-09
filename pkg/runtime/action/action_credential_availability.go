@@ -82,7 +82,7 @@ func (w *Worker) checkCredentialAvailability(ctx context.Context, run *models.Ag
 			return umbrella, fmt.Errorf("credential availability reported an unknown gap for %s", slot)
 		}
 	}
-	ask := skillbinding.ConnectAccountAsk{}
+	ask := skillbinding.ConnectAccountAsk{App: availability.App}
 	switch {
 	case len(person) > 0:
 		ask.Mode, ask.Slots = models.SkillSetupModePerPerson, person

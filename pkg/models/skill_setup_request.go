@@ -102,8 +102,9 @@ type SkillSetupRequest struct {
 	ResolvedBindingRevision int64           `json:"resolvedBindingRevision,omitempty"`
 	ResolvedBy              string          `json:"resolvedBy,omitempty"`
 	// App is the connected app a connect_app request asks the user to
-	// connect. It is set only for that kind, whose target Skill is always
-	// openseal.mcp and whose resolution names the connection's binding.
+	// connect (its target Skill is always openseal.mcp and its resolution
+	// names the connection's binding), or the connected app whose account a
+	// connect_account card asks for. Other kinds have none.
 	App *ConnectAppTarget `json:"app,omitempty"`
 	// RequestedFor is the human who must act. Empty means the umbrella's
 	// managers act.
@@ -160,7 +161,13 @@ func (r *SkillSetupRequest) Validate() error {
 		}
 	case SkillSetupKindConnectAccount:
 		if r.App != nil {
-			return NewSkillSetupValidationError("app", "is only valid for connect_app")
+			// A connected app's card names the app: a catalog app or an address.
+			if r.App.Skill != nil || r.App.Service != nil {
+				return NewSkillSetupValidationError("app", "of connect_account must be a catalog app or an address")
+			}
+			if err := r.App.validate(); err != nil {
+				return err
+			}
 		}
 		if err := validateConnectAccountSlots(r.Slots); err != nil {
 			return err

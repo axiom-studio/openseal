@@ -164,10 +164,15 @@ func (e *Engine) connectAccountSatisfied(ctx context.Context, r *models.SkillSet
 		if err != nil {
 			return nil, false, err
 		}
+		// A connected app's card is answered by the app however it is
+		// connected now: someone may connect their own account of it
+		// instead of the one the call first used.
+		if r.App != nil {
+			binding = skillbinding.ConnectedAppBinding(set, *r.App)
+		}
 		for _, candidate := range set.Bindings {
-			if candidate != nil && candidate.ID == r.BindingID {
+			if binding == nil && candidate != nil && candidate.ID == r.BindingID {
 				binding = candidate
-				break
 			}
 		}
 	} else {

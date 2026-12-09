@@ -162,6 +162,32 @@ func TestActionWorkerUnsharedGapSaysNothingIsShared(t *testing.T) {
 	}
 }
 
+// A connected app's card is named after the app and carries its logo.
+func TestActionWorkerConnectedAppCardNamesTheApp(t *testing.T) {
+	store := kerneltest.NewStore(t)
+	now := time.Now().UTC()
+	catalog, scope := actiontest.PersonCatalog(t)
+	run := actiontest.ClaimedPersonChatRun(t, store, scope, now, actiontest.ActingUser)
+	proposal := proposePersonAction(t, store, catalog, scope, run, now, "step-1", "send-1", nil)
+	worker := action.NewWorker(store, catalog, nil, action.DispatcherFunc(func(context.Context, agentrun.ActionDispatchInput) (map[string]interface{}, error) {
+		t.Fatal("a shared gap must not dispatch")
+		return nil, nil
+	}))
+	app := &models.ConnectAppTarget{CatalogSlug: "github", Name: "GitHub", SignIn: models.AppSignInOAuth, LogoSHA256: strings.Repeat("a", 64)}
+	worker.SetCredentialAvailabilityChecker(actiontest.AvailabilityFunc(func(context.Context, action.CredentialAvailabilityRequest) (action.CredentialAvailability, error) {
+		return action.CredentialAvailability{Gaps: map[string]action.CredentialGap{"google": action.CredentialGapSharedSignIn}, App: app}, nil
+	}))
+	result := executePersonAction(t, worker, scope, proposal)
+	card, err := store.GetSkillSetupRequest(context.Background(), scope, "connect-account:"+result.Call.ID)
+	if err != nil || card == nil || card.SkillName != "GitHub" || card.App == nil || *card.App != *app ||
+		card.Reason != "The GitHub account shared with this Agent is no longer available." {
+		t.Fatalf("connected app card = %#v, %v", card, err)
+	}
+	if summary := skillbinding.ConnectAccountWaitSummary(card); summary != "Waiting for someone who manages this Agent to connect GitHub" {
+		t.Fatalf("summary = %q", summary)
+	}
+}
+
 func TestActionWorkerNoPersonGapFailsWithoutCard(t *testing.T) {
 	store := kerneltest.NewStore(t)
 	now := time.Now().UTC()
