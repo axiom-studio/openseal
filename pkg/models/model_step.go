@@ -114,11 +114,15 @@ type ModelStepRoutingStep struct {
 	// name ("none"); Automatic then routes only to models that offer it.
 	// "" lets Automatic choose the effort.
 	Effort string `json:"effort,omitempty"`
+	// ServiceTier is the provider processing tier the steps ask for
+	// ("priority": faster first tokens at a higher price); "" keeps the
+	// provider's default.
+	ServiceTier string `json:"serviceTier,omitempty"`
 }
 
 const (
-	// maximumRoutingNameLength bounds a priority preset, kind, difficulty
-	// or effort name.
+	// maximumRoutingNameLength bounds a priority preset, kind, difficulty,
+	// effort or service tier name.
 	maximumRoutingNameLength = 32
 	// MaximumRoutingAnswerTokens bounds an expected answer length.
 	MaximumRoutingAnswerTokens = 100000
@@ -157,6 +161,9 @@ func (r *ModelStepRouting) validate() error {
 		}
 		if s.Effort != "" && !routingName(s.Effort) {
 			return invalidModelStep("routing effort %q is not an effort name", s.Effort)
+		}
+		if s.ServiceTier != "" && !routingName(s.ServiceTier) {
+			return invalidModelStep("routing service tier %q is not a tier name", s.ServiceTier)
 		}
 	}
 	return nil
