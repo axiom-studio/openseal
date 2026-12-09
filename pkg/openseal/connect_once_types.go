@@ -51,6 +51,7 @@ type (
 const (
 	CredentialGapPersonSignIn    = action.CredentialGapPersonSignIn
 	CredentialGapSharedSignIn    = action.CredentialGapSharedSignIn
+	CredentialGapSharedNone      = action.CredentialGapSharedNone
 	CredentialGapNoPerson        = action.CredentialGapNoPerson
 	SkillSetupKindConnectAccount = models.SkillSetupKindConnectAccount
 	ConnectAccountWakeType       = models.ConnectAccountWakeType

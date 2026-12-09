@@ -112,10 +112,21 @@ func ConnectAccountProvider(r *models.SkillSetupRequest) string {
 	return r.SkillName
 }
 
+// ConnectAccountAsk is what a connect_account card asks for.
+type ConnectAccountAsk struct {
+	// Slots are the slot names to connect, Mode per_person or shared.
+	Slots []string
+	Mode  string
+	// Unshared: no account is shared for the slots yet, rather than a shared
+	// one that stopped working.
+	Unshared bool
+}
+
 // CreateConnectAccountRequest saves (or replays) the connect_account card for
 // a parked call. The card belongs to the run's proven conversation; without
 // one the call fails as person_unavailable.
-func CreateConnectAccountRequest(ctx context.Context, store models.KernelStore, run *models.AgentRun, call *models.ActionCall, bound *skill.BoundAction, umbrella models.ObjectiveOwner, slots []models.ConnectAccountSlot, mode string) (*models.SkillSetupRequest, error) {
+func CreateConnectAccountRequest(ctx context.Context, store models.KernelStore, run *models.AgentRun, call *models.ActionCall, bound *skill.BoundAction, umbrella models.ObjectiveOwner, ask ConnectAccountAsk) (*models.SkillSetupRequest, error) {
+	mode := ask.Mode
 	id := ConnectAccountRequestPrefix + call.ID
 	if existing, err := store.GetSkillSetupRequest(ctx, run.Scope, id); err != nil {
 		return nil, err
@@ -140,16 +151,19 @@ func CreateConnectAccountRequest(ctx context.Context, store models.KernelStore, 
 		ConversationID: conversationID, TriggerMessageID: messageID, RunID: run.ID, ActionCallID: call.ID,
 		Kind: models.SkillSetupKindConnectAccount, SkillID: call.SkillID, SkillVersion: call.SkillVersion, SkillName: skillName,
 		BindingID: call.BindingID, BindingRevision: call.BindingRevision,
-		Slots: slots, Mode: mode, RequestedFor: requestedFor,
+		Slots: ConnectAccountSlots(bound, ask.Slots), Mode: mode, RequestedFor: requestedFor,
 		Status: "pending", Revision: 1, CreatedAt: now, UpdatedAt: now,
 	}
 	if bound != nil && bound.Definition != nil {
 		r.SourceIdentity = skill.DefinitionSourceIdentity(bound.Definition)
 	}
 	provider := ConnectAccountProvider(r)
-	if mode == models.SkillSetupModePerPerson {
+	switch {
+	case mode == models.SkillSetupModePerPerson:
 		r.Reason = capitalizeFirst(umbrellaLabel(umbrella)) + " uses each person's own " + provider + " account."
-	} else {
+	case ask.Unshared:
+		r.Reason = "No " + provider + " account is shared with " + umbrellaLabel(umbrella) + " yet."
+	default:
 		r.Reason = "The " + provider + " account shared with " + umbrellaLabel(umbrella) + " is no longer available."
 	}
 	if err := store.SaveSkillSetupRequest(ctx, r, 0); err != nil {

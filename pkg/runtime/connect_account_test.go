@@ -137,6 +137,31 @@ func TestActionWorkerSharedGapAsksManagers(t *testing.T) {
 	}
 }
 
+// When no account is shared yet the card says so instead of calling a
+// missing share broken.
+func TestActionWorkerUnsharedGapSaysNothingIsShared(t *testing.T) {
+	store := kerneltest.NewStore(t)
+	now := time.Now().UTC()
+	catalog, scope := actiontest.PersonCatalog(t)
+	run := actiontest.ClaimedPersonChatRun(t, store, scope, now, actiontest.ActingUser)
+	proposal := proposePersonAction(t, store, catalog, scope, run, now, "step-1", "send-1", nil)
+	worker := action.NewWorker(store, catalog, nil, action.DispatcherFunc(func(context.Context, agentrun.ActionDispatchInput) (map[string]interface{}, error) {
+		t.Fatal("an unshared gap must not dispatch")
+		return nil, nil
+	}))
+	worker.SetCredentialAvailabilityChecker(actiontest.AvailabilityFunc(func(context.Context, action.CredentialAvailabilityRequest) (action.CredentialAvailability, error) {
+		return action.CredentialAvailability{Gaps: map[string]action.CredentialGap{"google": action.CredentialGapSharedNone}}, nil
+	}))
+	result := executePersonAction(t, worker, scope, proposal)
+	card, err := store.GetSkillSetupRequest(context.Background(), scope, "connect-account:"+result.Call.ID)
+	if err != nil || card == nil || card.Mode != "shared" || card.Reason != "No Google account is shared with this Agent yet." {
+		t.Fatalf("unshared card = %#v, %v", card, err)
+	}
+	if summary := skillbinding.ConnectAccountWaitSummary(card); summary != "Waiting for someone who manages this Agent to connect Google" {
+		t.Fatalf("summary = %q", summary)
+	}
+}
+
 func TestActionWorkerNoPersonGapFailsWithoutCard(t *testing.T) {
 	store := kerneltest.NewStore(t)
 	now := time.Now().UTC()

@@ -67,7 +67,7 @@ func (w *Worker) checkCredentialAvailability(ctx context.Context, run *models.Ag
 	if err != nil {
 		return umbrella, err
 	}
-	var person, shared []string
+	var person, shared, unshared []string
 	for slot, gap := range availability.Gaps {
 		switch gap {
 		case CredentialGapNoPerson:
@@ -76,20 +76,24 @@ func (w *Worker) checkCredentialAvailability(ctx context.Context, run *models.Ag
 			person = append(person, slot)
 		case CredentialGapSharedSignIn:
 			shared = append(shared, slot)
+		case CredentialGapSharedNone:
+			unshared = append(unshared, slot)
 		default:
 			return umbrella, fmt.Errorf("credential availability reported an unknown gap for %s", slot)
 		}
 	}
-	mode, slots := "", []string(nil)
+	ask := skillbinding.ConnectAccountAsk{}
 	switch {
 	case len(person) > 0:
-		mode, slots = models.SkillSetupModePerPerson, person
+		ask.Mode, ask.Slots = models.SkillSetupModePerPerson, person
 	case len(shared) > 0:
-		mode, slots = models.SkillSetupModeShared, shared
+		ask.Mode, ask.Slots = models.SkillSetupModeShared, append(shared, unshared...)
+	case len(unshared) > 0:
+		ask.Mode, ask.Slots, ask.Unshared = models.SkillSetupModeShared, unshared, true
 	default:
 		return umbrella, nil
 	}
-	request, err := skillbinding.CreateConnectAccountRequest(ctx, w.store, run, call, bound, umbrella, skillbinding.ConnectAccountSlots(bound, slots), mode)
+	request, err := skillbinding.CreateConnectAccountRequest(ctx, w.store, run, call, bound, umbrella, ask)
 	if err != nil {
 		return umbrella, err
 	}

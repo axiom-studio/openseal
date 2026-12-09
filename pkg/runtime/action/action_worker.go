@@ -64,8 +64,13 @@ const (
 	// CredentialGapPersonSignIn: the acting person has not connected an
 	// account for a per_person slot.
 	CredentialGapPersonSignIn CredentialGap = "person_sign_in"
-	// CredentialGapSharedSignIn: no usable shared sign-in fills the slot.
+	// CredentialGapSharedSignIn: the account shared for the slot no longer
+	// works (its link, sharer or sign-in stopped holding).
 	CredentialGapSharedSignIn CredentialGap = "shared_sign_in"
+	// CredentialGapSharedNone: no account is shared for the slot yet: the
+	// umbrella has none of its own and none shared with the run's place
+	// reaches it.
+	CredentialGapSharedNone CredentialGap = "shared_none"
 	// CredentialGapNoPerson: a per_person slot, and no person asked for the run.
 	CredentialGapNoPerson CredentialGap = "no_person"
 )
