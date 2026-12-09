@@ -352,6 +352,27 @@ func decodeAppAddress(value, reason string) (models.ConnectAppTarget, string, er
 	return models.ConnectAppTarget{Address: address, Name: parsed.Hostname(), SignIn: models.AppSignInUnknown}, reason, nil
 }
 
+// CatalogAppTarget is the card target of a catalog app: its name (the slug
+// when it has none), sign-in and logo.
+func CatalogAppTarget(entry AppCatalogEntry) models.ConnectAppTarget {
+	target := models.ConnectAppTarget{Name: strings.TrimSpace(entry.Name), Official: entry.Official, SignIn: appSignIn(entry.SignIn), LogoSHA256: entry.LogoSHA256, LogoMonochrome: entry.LogoMonochrome}
+	if entry.Skill != nil {
+		target.Skill = &models.ConnectAppSkill{ID: entry.Skill.ID, Version: entry.Skill.Version}
+	} else {
+		target.CatalogSlug = entry.Slug
+	}
+	if target.Name == "" {
+		target.Name = entry.Slug
+	}
+	if len(target.Name) > 256 {
+		target.Name = models.TruncateRunes(target.Name, 64)
+	}
+	if !models.IsValidLogoDigest(target.LogoSHA256) {
+		target.LogoSHA256, target.LogoMonochrome = "", false
+	}
+	return target
+}
+
 // requestConnection saves a connect card in the run's chat (under umbrella)
 // for owner, the Agent or Team the app is connected for: the umbrella, or
 // the Agent a builder names with targetAgentId.
@@ -375,21 +396,7 @@ func (d *ActionDispatcher) requestConnection(ctx context.Context, input agentrun
 		if entry == nil {
 			return nil, refuseInteraction("no catalog app is " + ConnectAppKey(target) + "; call find_apps and copy the app of a result with type app. A Skill (type skill) is not connected: set it up with request_setup")
 		}
-		target = models.ConnectAppTarget{Name: strings.TrimSpace(entry.Name), Official: entry.Official, SignIn: appSignIn(entry.SignIn), LogoSHA256: entry.LogoSHA256, LogoMonochrome: entry.LogoMonochrome}
-		if entry.Skill != nil {
-			target.Skill = &models.ConnectAppSkill{ID: entry.Skill.ID, Version: entry.Skill.Version}
-		} else {
-			target.CatalogSlug = entry.Slug
-		}
-		if target.Name == "" {
-			target.Name = entry.Slug
-		}
-		if len(target.Name) > 256 {
-			target.Name = models.TruncateRunes(target.Name, 64)
-		}
-		if !models.IsValidLogoDigest(target.LogoSHA256) {
-			target.LogoSHA256, target.LogoMonochrome = "", false
-		}
+		target = CatalogAppTarget(*entry)
 	}
 	// An app the owner can already use needs no card: the model gets its tools.
 	set, err := d.runHostBindings(ctx, run, owner)
