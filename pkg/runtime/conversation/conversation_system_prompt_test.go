@@ -95,3 +95,15 @@ func TestSystemSectionsHaveNoFormWords(t *testing.T) {
 	}
 }
 
+
+func TestChannelRulesProposeLastingInstructionsAsAgentChanges(t *testing.T) {
+	for _, want := range []string{
+		"meant to hold beyond this conversation",
+		"with amend_behavior rather than keeping it only in this chat",
+		"If they decline, keep it as a note in this chat and say it only applies here.",
+	} {
+		if !strings.Contains(ChannelRules, want) {
+			t.Errorf("ChannelRules is missing %q", want)
+		}
+	}
+}
