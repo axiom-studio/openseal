@@ -68,3 +68,20 @@ func TestModuleAddsSpokenReplyRules(t *testing.T) {
 		t.Errorf("spoken_rules kept the old form wording: %q", text)
 	}
 }
+
+// The call-start greeting is never offered start_task, so the voice never
+// is: otherwise the tools and system sections change after the greeting and
+// no turn of the call reuses the cached prompt. The binding's own task
+// context is not changed in place.
+func TestModuleWithdrawsTaskStart(t *testing.T) {
+	binding := chatBinding()
+	tasks := &models.HostedConversationTaskContext{ConversationID: "c", CanStart: true}
+	binding.Authority.TaskStart = tasks
+	New(DefaultConfig()).Attach(&models.ChannelMessage{ID: "m", ResponseMode: ResponseMode}, binding)
+	if got := binding.Authority.TaskStart; got == nil || got.CanStart || got.ConversationID != "c" {
+		t.Fatalf("task start = %#v, want the snapshots without the start right", got)
+	}
+	if !tasks.CanStart {
+		t.Fatal("Attach changed the resolved task context in place")
+	}
+}

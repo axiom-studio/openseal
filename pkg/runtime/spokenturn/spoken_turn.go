@@ -109,9 +109,24 @@ func (m Module) Attach(trigger *models.ChannelMessage, binding *agentrun.TurnRun
 		models.ModelStepSystemSection{ID: replySectionID, Title: replySectionTitle, Text: replySectionText},
 	)
 	binding.Authority.ControlToolsOnly = m.config.ControlToolsOnly
+	withdrawTaskStart(&binding.Authority)
 	spokenUpdates := m.config.SpokenUpdates
 	binding.SpokenUpdates = &spokenUpdates
 	if m.config.Routing != nil {
 		binding.Routing = m.config.Routing.Clone()
 	}
+}
+
+// withdrawTaskStart takes the conversation task start right from the voice:
+// it hands work to subagents, and the call-start greeting already has no
+// task start, so every Run of a call offers the same tools and system
+// sections (start_task brings its own section) and the prompt cache carries
+// from one turn to the next. The task snapshots stay visible.
+func withdrawTaskStart(authority *agentrun.ControlAuthority) {
+	if authority.TaskStart == nil || !authority.TaskStart.CanStart {
+		return
+	}
+	tasks := *authority.TaskStart
+	tasks.CanStart = false
+	authority.TaskStart = &tasks
 }
