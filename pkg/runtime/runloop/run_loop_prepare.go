@@ -145,14 +145,15 @@ func (p *CatalogModelStepPreparer) PrepareModelStep(ctx context.Context, in agen
 		req.Purpose = models.ModelStepPurposeExplanation
 		req.Tools = nil
 	}
-	entries, err := modelstep.ProjectSessionPath(ctx, in.Path, p.config.Render)
+	history := modelstep.HistoryFrom(in.Path, binding.Prompt.HistoryFromMessageID)
+	entries, err := modelstep.ProjectSessionPath(ctx, history, p.config.Render)
 	if err != nil {
 		return models.ModelStepRequest{}, err
 	}
 	req.Entries = entries
 	req.PromptSessionID = in.Path.RootSessionID()
 	if len(req.Tools) > 0 {
-		req.Tools = modelstep.ApplySurfaces(req.Tools, in.Path, req.Entries)
+		req.Tools = modelstep.ApplySurfaces(req.Tools, history, req.Entries)
 	}
 	return req, nil
 }

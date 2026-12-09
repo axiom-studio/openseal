@@ -270,6 +270,10 @@ func (p *Producer) render(ctx context.Context, in agentrun.StepInput, prepared m
 	if err != nil {
 		return models.ModelStepRequest{}, fmt.Errorf("load session path: %w", err)
 	}
+	rootSessionID := path.RootSessionID()
+	if in.Binding != nil {
+		path = HistoryFrom(path, in.Binding.Prompt.HistoryFromMessageID)
+	}
 	opts := SessionRenderOptions{
 		Artifacts: p.Media.Artifacts, Content: p.Media.Content, Actions: p.sessions,
 		ChatFiles: p.Media.ChatFiles, Run: in.Run,
@@ -282,7 +286,7 @@ func (p *Producer) render(ctx context.Context, in agentrun.StepInput, prepared m
 		return models.ModelStepRequest{}, fmt.Errorf("render session path: %w", err)
 	}
 	req.Entries = entries
-	req.PromptSessionID = path.RootSessionID()
+	req.PromptSessionID = rootSessionID
 	if len(req.Tools) > 0 {
 		req.Tools = ApplySurfaces(req.Tools, path, req.Entries)
 	}

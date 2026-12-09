@@ -14,6 +14,12 @@ import (
 type PromptContribution struct {
 	AgentInstructions []string
 	Sections          []models.ModelStepSystemSection
+	// HistoryFromMessageID starts the history the model steps read at the
+	// session entry of this channel message: earlier entries stay in the
+	// session, where compaction, forks and subagents still read them, but
+	// are not sent. "" sends the whole path, as does a message the path no
+	// longer holds (a compaction already left it behind).
+	HistoryFromMessageID string
 }
 
 // SteeringPlan is what consumeSteering decided for this step: the

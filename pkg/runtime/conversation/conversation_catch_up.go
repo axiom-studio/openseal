@@ -88,7 +88,8 @@ type CatchUpResult struct {
 	// Omitted > 0. It goes before Entries.
 	HistoryOmitted *models.SessionEntry
 	// Backdrop is the thread backdrop of a thread session, read once, at seed
-	// time (the run_context note's thread_backdrop section).
+	// time, or the chat before a call, read for the call's greeting (the
+	// run_context note's thread_backdrop section).
 	Backdrop []*models.ChannelMessage
 }
 
@@ -123,6 +124,13 @@ func (c *CatchUp) Collect(ctx context.Context, req CatchUpRequest) (*CatchUpResu
 			}
 			result.Backdrop = backdrop
 		}
+	}
+	if models.VoiceCallStartedMessage(req.Trigger) {
+		backdrop, err := loadConversationCallBackdrop(ctx, c.conversations, req.Conversation, req.Trigger, req.Viewer)
+		if err != nil {
+			return nil, err
+		}
+		result.Backdrop = backdrop
 	}
 	messages, dropped, err := c.read(ctx, req, from)
 	if err != nil {

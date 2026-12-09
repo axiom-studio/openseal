@@ -105,7 +105,7 @@ func New(config Config) Module { return Module{config: config} }
 
 // Attach adds the module to binding when trigger is spoken; any other
 // trigger leaves binding exactly as it was.
-func (m Module) Attach(trigger *models.ChannelMessage, binding *agentrun.TurnRunnerBinding) {
+func (m Module) Attach(trigger *models.ChannelMessage, call *models.CallSession, binding *agentrun.TurnRunnerBinding) {
 	if trigger == nil || binding == nil || trigger.ResponseMode != ResponseMode {
 		return
 	}
@@ -116,6 +116,14 @@ func (m Module) Attach(trigger *models.ChannelMessage, binding *agentrun.TurnRun
 	)
 	binding.Authority.ControlToolsOnly = m.config.ControlToolsOnly
 	withdrawTaskStart(&binding.Authority)
+	if call != nil {
+		// The voice reads the call, not the whole chat: every turn of a long
+		// chat would otherwise send its full history before the caller hears
+		// anything. The call starts from a fixed message, so its history only
+		// grows and stays a cached prefix. The greeting's run context carries
+		// excerpts from before the call, and subagents read the whole chat.
+		binding.Prompt.HistoryFromMessageID = call.StartMessageID
+	}
 	spokenUpdates := m.config.SpokenUpdates
 	binding.SpokenUpdates = &spokenUpdates
 	if m.config.Routing != nil {

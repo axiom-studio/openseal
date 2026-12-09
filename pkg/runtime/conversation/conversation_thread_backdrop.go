@@ -3,6 +3,7 @@ package conversation
 import (
 	"context"
 	"sort"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/axiom-studio/openseal/pkg/models"
@@ -91,22 +92,65 @@ func loadConversationThreadBackdrop(ctx context.Context, service *Service, conve
 			return
 		}
 		seen[message.ID] = true
-		copy := models.CloneChannelMessage(message)
-		copy.Historical = true
-		if len(copy.Content) > maximumConversationThreadBackdropContentBytes {
-			end := maximumConversationThreadBackdropContentBytes
-			for end > 0 && !utf8.RuneStart(copy.Content[end]) {
-				end--
-			}
-			copy.Content = copy.Content[:end]
-		}
-		selected = append(selected, copy)
+		selected = append(selected, backdropExcerpt(message))
 	}
 	// Always retain the exact selected parent, even when a long parent thread
 	// has pushed its root outside the most recent page.
 	add(parent, true)
 	for _, message := range prior {
 		add(message, false)
+	}
+	sort.Slice(selected, func(i, j int) bool { return selected[i].Sequence < selected[j].Sequence })
+	return selected, nil
+}
+
+// backdropExcerpt is message as a historical excerpt, its content cut to the
+// backdrop's bound on a character boundary.
+func backdropExcerpt(message *models.ChannelMessage) *models.ChannelMessage {
+	excerpt := models.CloneChannelMessage(message)
+	excerpt.Historical = true
+	if len(excerpt.Content) > maximumConversationThreadBackdropContentBytes {
+		end := maximumConversationThreadBackdropContentBytes
+		for end > 0 && !utf8.RuneStart(excerpt.Content[end]) {
+			end--
+		}
+		excerpt.Content = excerpt.Content[:end]
+	}
+	return excerpt
+}
+
+// A call's voice reads only the call (spokenturn), so the greeting gets the
+// chat's last messages before the call as excerpts, the way a thread gets
+// the discussion it continued: prompt-only context, never requests. Only
+// messages both the Agent and the person who called may see are used.
+func loadConversationCallBackdrop(ctx context.Context, service *Service, conversation *models.Conversation, start *models.ChannelMessage, viewer models.ConversationViewer) ([]*models.ChannelMessage, error) {
+	if service == nil || conversation == nil || !models.VoiceCallStartedMessage(start) || start.Initiator == nil || start.Initiator.Type != models.ConversationParticipantUser {
+		return nil, nil
+	}
+	filter := models.ChannelMessageFilter{
+		Scope: conversation.Scope, ConversationID: conversation.ID, ChannelTimeline: true,
+		BeforeSequence: start.Sequence, Descending: true, Limit: maximumConversationThreadBackdropMessages * 2,
+	}
+	prior, err := service.store.ListChannelMessages(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	if prior, err = service.filterVisibleChannelMessages(ctx, filter.Scope, filter.ConversationID, prior, viewer); err != nil {
+		return nil, err
+	}
+	if prior, err = service.filterVisibleChannelMessages(ctx, filter.Scope, filter.ConversationID, prior, models.ConversationViewer{Participant: *start.Initiator}); err != nil {
+		return nil, err
+	}
+	selected := make([]*models.ChannelMessage, 0, maximumConversationThreadBackdropMessages)
+	for _, message := range prior {
+		if len(selected) == maximumConversationThreadBackdropMessages {
+			break
+		}
+		// Call start and end notices say nothing about the chat.
+		if message.Sequence >= start.Sequence || message.Sender.Type == models.ConversationParticipantService || strings.TrimSpace(message.Content) == "" {
+			continue
+		}
+		selected = append(selected, backdropExcerpt(message))
 	}
 	sort.Slice(selected, func(i, j int) bool { return selected[i].Sequence < selected[j].Sequence })
 	return selected, nil

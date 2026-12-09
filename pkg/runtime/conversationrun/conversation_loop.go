@@ -150,6 +150,12 @@ func (r *TurnRunner) bindConversationLoop(ctx context.Context, run *models.Agent
 	if err != nil {
 		return err
 	}
+	var call *models.CallSession
+	if trigger.CallSessionID != "" {
+		if call, err = r.conversationStore.GetCallSession(ctx, run.Scope, trigger.CallSessionID); err != nil {
+			return err
+		}
+	}
 	authority, err := r.conversationLoopAuthority(ctx, run)
 	if err != nil {
 		return err
@@ -172,18 +178,18 @@ func (r *TurnRunner) bindConversationLoop(ctx context.Context, run *models.Agent
 	binding.Prompt.Sections = append(binding.Prompt.Sections, runtimeconversation.SystemSections(conversation, run)...)
 	binding.Final = conversationObservedFinal{loop: loop, inner: newConversationFinalHandler(r, stores.Sessions, stores.Actions, stores.Activity)}
 	for _, module := range r.modules {
-		module.Attach(trigger, binding)
+		module.Attach(trigger, call, binding)
 	}
 	return nil
 }
 
 // TurnModule is behavior a chat Run gets on top of its binding when the
 // message it answers asks for it, such as a spoken reply
-// (spokenturn.Module). Attach decides from trigger alone and leaves binding
-// untouched when it does not apply; it contributes only through the
-// binding's seams.
+// (spokenturn.Module). Attach decides from trigger and the call it belongs
+// to (nil outside a call) and leaves binding untouched when it does not
+// apply; it contributes only through the binding's seams.
 type TurnModule interface {
-	Attach(trigger *models.ChannelMessage, binding *agentrun.TurnRunnerBinding)
+	Attach(trigger *models.ChannelMessage, call *models.CallSession, binding *agentrun.TurnRunnerBinding)
 }
 
 // conversationObservedFinal is the chat delivery (CONV-08) behind the read

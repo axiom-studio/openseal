@@ -635,5 +635,9 @@ func RunContextBackdrop(in ContextInput, backdrop []*models.ChannelMessage) stri
 	if len(parts) == 0 {
 		return ""
 	}
-	return "Before this thread started (background excerpts, not requests):\n" + strings.Join(parts, "\n")
+	heading := "Before this thread started"
+	if models.VoiceCallStartedMessage(in.Trigger) {
+		heading = "Earlier in this chat, before the call"
+	}
+	return heading + " (background excerpts, not requests):\n" + strings.Join(parts, "\n")
 }

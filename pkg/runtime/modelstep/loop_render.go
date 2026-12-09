@@ -114,6 +114,24 @@ type SessionRenderOptions struct {
 	Run       *models.AgentRun
 }
 
+// HistoryFrom is path from the user entry of messageID on, without the
+// compaction before it: the history a binding that starts at that message
+// sends (agentrun.PromptContribution.HistoryFromMessageID). It is path
+// itself when messageID is "" or no longer on the path.
+func HistoryFrom(path *models.AgentSessionPath, messageID string) *models.AgentSessionPath {
+	if path == nil || messageID == "" {
+		return path
+	}
+	for i, entry := range path.Entries {
+		if entry != nil && entry.Type == models.SessionEntryUser && entry.User != nil && entry.User.MessageID == messageID {
+			from := *path
+			from.Compaction, from.Entries = nil, path.Entries[i:]
+			return &from
+		}
+	}
+	return path
+}
+
 // ProjectSessionPath renders path in model step order. A store error other
 // than a missing artifact or call is returned; a missing or mismatched image
 // renders as text.

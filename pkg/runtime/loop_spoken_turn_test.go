@@ -2,12 +2,15 @@ package runtime
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
+	"github.com/axiom-studio/openseal/pkg/runtime/callsession"
 	"github.com/axiom-studio/openseal/pkg/runtime/control"
+	runtimeconversation "github.com/axiom-studio/openseal/pkg/runtime/conversation"
 	"github.com/axiom-studio/openseal/pkg/runtime/looptest"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 	"github.com/axiom-studio/openseal/pkg/runtime/spokenturn"
@@ -116,4 +119,94 @@ func TestSpokenRunCannotCallOrLoadCapabilities(t *testing.T) {
 			t.Fatalf("refused calls = %d, want 2", refused)
 		}
 	})
+}
+
+// A call's voice reads the call, not the chat before it: the typed exchange
+// reaches the greeting only as a background excerpt in its run context, and
+// the next turn sends the greeting's history unchanged as its prefix.
+func TestCallVoiceReadsTheCallNotTheWholeChat(t *testing.T) {
+	looptest.EachStore(t, "call_voice_history", func(t *testing.T, store models.KernelStore) {
+		f := looptest.NewFixture(t, store, looptest.WithRules(&looptest.ModelRule{Name: "answer", When: stepPurpose, Reply: func(v looptest.StepView) models.ModelStepResult {
+			return looptest.Say("Reply to " + v.LastUserText())
+		}}))
+		calls, err := callsession.New(f.Chats, callFixtureConversations{f}, callsession.NewRunCanceller(callFixtureRuns{f}), models.WithClock(f.Clock.Now))
+		if err != nil {
+			t.Fatal(err)
+		}
+		conversation, _, err := f.Convs.CreateConversation(f.Ctx, runtimeconversation.CreateConversationRequest{
+			Scope: f.Scope, Owner: models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: looptest.FixtureAgent}, Title: "Chat", IdempotencyKey: "history-chat",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		typed := f.PostIn(conversation.ID, looptest.FixtureUser, "Plan my trip to Lisbon in May.", "")
+		f.MustStatus(f.DriveToRest(f.ChatRun(conversation, typed).ID, 3), models.AgentRunStatusCompleted)
+
+		current, err := f.Convs.GetConversation(f.Ctx, f.Scope, conversation.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ana := models.ConversationParticipant{Type: models.ConversationParticipantUser, ID: looptest.FixtureUser}
+		started, err := calls.Start(f.Ctx, callsession.StartRequest{
+			Scope: f.Scope, ConversationID: conversation.ID, CallSessionID: "call-1", Kind: models.CallSessionCall, StartedBy: ana,
+			ExpectedRevision: current.Revision,
+			Line: callsession.Line{Sender: models.ConversationParticipant{Type: models.ConversationParticipantService, ID: models.VoiceCallCoordinatorParticipantID},
+				Initiator: &ana, Content: "Voice call started.", ResponseMode: spokenturn.ResponseMode, RequiresResponse: true, IdempotencyKey: "call-1:start"},
+		})
+		if err != nil || started.Message == nil || started.Message.Message == nil {
+			t.Fatalf("start call = %#v, %v", started, err)
+		}
+		f.MustStatus(f.DriveToRest(f.ChatRun(conversation, started.Message.Message).ID, 3), models.AgentRunStatusCompleted)
+
+		current, err = f.Convs.GetConversation(f.Ctx, f.Scope, conversation.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		posted, err := calls.PostTurn(f.Ctx, callsession.TurnRequest{CallSessionID: "call-1", Message: runtimeconversation.PostChannelMessageRequest{
+			Scope: f.Scope, ConversationID: conversation.ID, ExpectedRevision: current.Revision, Sender: ana, Intent: models.MessageIntentQuestion,
+			Content: "What did we plan?", Audience: models.ConversationAudience{Kind: models.ConversationAudienceChannel}, IdempotencyKey: "turn-1",
+		}})
+		if err != nil || posted.Run == nil {
+			t.Fatalf("post turn = %#v, %v", posted, err)
+		}
+		f.MustStatus(f.DriveToRest(posted.Run.ID, 3), models.AgentRunStatusCompleted)
+
+		steps := f.Model.Calls(models.ModelStepPurposeStep)
+		if len(steps) != 3 {
+			t.Fatalf("model steps = %d, want the typed answer, the greeting and the turn", len(steps))
+		}
+		greeting, turn := steps[1], steps[2]
+		for name, step := range map[string]models.ModelStepRequest{"greeting": greeting, "turn": turn} {
+			for _, entry := range step.Entries {
+				if entry.User != nil && strings.Contains(userText(entry), "Lisbon") {
+					t.Fatalf("the %s step sent the chat before the call as history", name)
+				}
+			}
+		}
+		notes := strings.Join(looptest.StepView{Req: greeting}.Notes(), "\n")
+		if !strings.Contains(notes, "Earlier in this chat, before the call") || !strings.Contains(notes, "Plan my trip to Lisbon") {
+			t.Fatalf("greeting run context lacks the excerpts before the call: %s", notes)
+		}
+		// The turn starts with exactly the greeting's history, so the
+		// provider's cached prefix carries.
+		if len(turn.Entries) <= len(greeting.Entries) || !reflect.DeepEqual(viewIDs(turn.Entries[:len(greeting.Entries)]), viewIDs(greeting.Entries)) {
+			t.Fatalf("turn history %v does not start with the greeting's %v", viewIDs(turn.Entries), viewIDs(greeting.Entries))
+		}
+	})
+}
+
+func userText(entry models.SessionEntryView) string {
+	var text []string
+	for _, part := range entry.User.Content {
+		text = append(text, part.Text)
+	}
+	return strings.Join(text, " ")
+}
+
+func viewIDs(entries []models.SessionEntryView) []string {
+	ids := make([]string, len(entries))
+	for i, entry := range entries {
+		ids[i] = entry.ID
+	}
+	return ids
 }

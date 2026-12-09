@@ -21,7 +21,7 @@ func chatBinding() *agentrun.TurnRunnerBinding {
 func TestModuleLeavesOtherTriggersUntouched(t *testing.T) {
 	for _, trigger := range []*models.ChannelMessage{nil, {ID: "m"}, {ID: "m", ResponseMode: "text"}} {
 		binding := chatBinding()
-		New(DefaultConfig()).Attach(trigger, binding)
+		New(DefaultConfig()).Attach(trigger, nil, binding)
 		if !reflect.DeepEqual(binding, chatBinding()) {
 			t.Fatalf("trigger %#v changed the binding: %#v", trigger, binding)
 		}
@@ -30,7 +30,7 @@ func TestModuleLeavesOtherTriggersUntouched(t *testing.T) {
 
 func TestModuleAddsSpokenReplyRules(t *testing.T) {
 	binding := chatBinding()
-	New(DefaultConfig()).Attach(&models.ChannelMessage{ID: "m", ResponseMode: ResponseMode}, binding)
+	New(DefaultConfig()).Attach(&models.ChannelMessage{ID: "m", ResponseMode: ResponseMode}, nil, binding)
 	if !binding.Authority.ControlToolsOnly || binding.Authority.OffersCapabilities() {
 		t.Fatalf("authority = %#v, want control tools only", binding.Authority)
 	}
@@ -77,11 +77,28 @@ func TestModuleWithdrawsTaskStart(t *testing.T) {
 	binding := chatBinding()
 	tasks := &models.HostedConversationTaskContext{ConversationID: "c", CanStart: true}
 	binding.Authority.TaskStart = tasks
-	New(DefaultConfig()).Attach(&models.ChannelMessage{ID: "m", ResponseMode: ResponseMode}, binding)
+	New(DefaultConfig()).Attach(&models.ChannelMessage{ID: "m", ResponseMode: ResponseMode}, nil, binding)
 	if got := binding.Authority.TaskStart; got == nil || got.CanStart || got.ConversationID != "c" {
 		t.Fatalf("task start = %#v, want the snapshots without the start right", got)
 	}
 	if !tasks.CanStart {
 		t.Fatal("Attach changed the resolved task context in place")
+	}
+}
+
+// In a call the voice reads its history from the call's start message on,
+// a fixed point, so a long chat is not sent on every turn and the call's
+// prompt stays a growing, cached prefix. Outside a call nothing is cut.
+func TestModuleStartsTheVoicesHistoryAtTheCall(t *testing.T) {
+	spoken := &models.ChannelMessage{ID: "m", ResponseMode: ResponseMode, CallSessionID: "call-1"}
+	binding := chatBinding()
+	New(DefaultConfig()).Attach(spoken, &models.CallSession{ID: "call-1", StartMessageID: "start"}, binding)
+	if binding.Prompt.HistoryFromMessageID != "start" {
+		t.Fatalf("history from %q, want the call's start message", binding.Prompt.HistoryFromMessageID)
+	}
+	binding = chatBinding()
+	New(DefaultConfig()).Attach(&models.ChannelMessage{ID: "m", ResponseMode: ResponseMode}, nil, binding)
+	if binding.Prompt.HistoryFromMessageID != "" {
+		t.Fatalf("a spoken turn outside a call reads history from %q", binding.Prompt.HistoryFromMessageID)
 	}
 }
