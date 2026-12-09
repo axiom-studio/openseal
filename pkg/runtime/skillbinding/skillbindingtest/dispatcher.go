@@ -138,6 +138,6 @@ func (c AppCatalog) GetSkillApp(_ context.Context, _ models.Scope, skillID strin
 // Accounts is an AccountAvailability with a fixed answer.
 type Accounts struct{ Available bool }
 
-func (a Accounts) AccountsAvailable(context.Context, models.Scope, models.ObjectiveOwner, string, *skill.Binding, map[string]skill.CredentialRequirement) (bool, error) {
+func (a Accounts) AccountsAvailable(context.Context, models.Scope, models.ObjectiveOwner, string, string, *skill.Binding, map[string]skill.CredentialRequirement) (bool, error) {
 	return a.Available, nil
 }

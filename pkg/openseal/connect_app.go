@@ -182,7 +182,7 @@ func (e *Engine) connectedAppFor(ctx context.Context, r *SkillSetupRequest) (*sk
 				actingUser = run.ActingUser
 			}
 		}
-		return skillbinding.SkillAppBinding(ctx, e.skills, engineAccountAvailability{e}, r.Scope, r.Owner, actingUser, r.App.Skill.ID)
+		return skillbinding.SkillAppBinding(ctx, e.skills, engineAccountAvailability{e}, r.Scope, r.Owner, r.RunID, actingUser, r.App.Skill.ID)
 	}
 	actor := skill.RunActor{RunID: r.RunID, AgentID: agentID, Umbrella: models.SkillUmbrella(r.Owner), ActingUser: r.RequestedFor}
 	set, err := e.skills.HostBindings(ctx, skill.ScopeReference{Kind: r.Scope.Kind, ID: r.Scope.ID}, r.Owner.ID, actor)
@@ -232,7 +232,7 @@ const connectAppReconciliationActor = "system:connection-reconciliation"
 // cards use too.
 type engineAccountAvailability struct{ e *Engine }
 
-func (a engineAccountAvailability) AccountsAvailable(ctx context.Context, scope models.Scope, owner models.ObjectiveOwner, actingUser string, binding *skill.Binding, requirements map[string]skill.CredentialRequirement) (bool, error) {
+func (a engineAccountAvailability) AccountsAvailable(ctx context.Context, scope models.Scope, owner models.ObjectiveOwner, runID, actingUser string, binding *skill.Binding, requirements map[string]skill.CredentialRequirement) (bool, error) {
 	if a.e == nil || a.e.credentialAvailability == nil {
 		return false, errors.New("account connections cannot be checked on this host")
 	}
@@ -245,7 +245,7 @@ func (a engineAccountAvailability) AccountsAvailable(ctx context.Context, scope 
 		references[slot] = reference
 	}
 	availability, err := a.e.credentialAvailability.CheckCredentialAvailability(ctx, action.CredentialAvailabilityRequest{
-		Scope: scope, Umbrella: owner, ActingUser: actingUser, DeploymentID: owner.ID, BindingID: binding.ID,
+		Scope: scope, Umbrella: owner, RunID: runID, ActingUser: actingUser, DeploymentID: owner.ID, BindingID: binding.ID,
 		References: references, Requirements: requirements,
 	})
 	if err != nil {

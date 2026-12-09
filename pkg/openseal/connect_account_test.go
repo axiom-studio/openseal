@@ -211,7 +211,7 @@ func TestReconcileConnectAccountRequestsByRequestedFor(t *testing.T) {
 		t.Fatalf("reconcile: %#v %v", resolved, err)
 	}
 	last := (*checks)[len(*checks)-1]
-	if last.ActingUser != "7" || last.Umbrella != agentOwner("agent") || last.References["google"].ID != skill.PersonCredentialReferenceID {
+	if last.ActingUser != "7" || last.RunID != run.ID || last.Umbrella != agentOwner("agent") || last.References["google"].ID != skill.PersonCredentialReferenceID {
 		t.Fatalf("evidence check = %#v", last)
 	}
 	resumed, _ := store.GetAgentRun(ctx, scope, run.ID)

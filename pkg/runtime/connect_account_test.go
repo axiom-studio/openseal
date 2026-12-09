@@ -117,10 +117,16 @@ func TestActionWorkerSharedGapAsksManagers(t *testing.T) {
 		t.Fatal("a shared gap must not dispatch")
 		return nil, nil
 	}))
-	worker.SetCredentialAvailabilityChecker(actiontest.AvailabilityFunc(func(context.Context, action.CredentialAvailabilityRequest) (action.CredentialAvailability, error) {
+	var asked action.CredentialAvailabilityRequest
+	worker.SetCredentialAvailabilityChecker(actiontest.AvailabilityFunc(func(_ context.Context, request action.CredentialAvailabilityRequest) (action.CredentialAvailability, error) {
+		asked = request
 		return action.CredentialAvailability{Gaps: map[string]action.CredentialGap{"google": action.CredentialGapSharedSignIn}}, nil
 	}))
 	result := executePersonAction(t, worker, scope, proposal)
+	// The host decides which shared accounts reach the call by its run.
+	if asked.RunID != proposal.Call.RunID || asked.ActingUser != actiontest.ActingUser {
+		t.Fatalf("availability asked for run %q person %q, want %q %q", asked.RunID, asked.ActingUser, proposal.Call.RunID, actiontest.ActingUser)
+	}
 	card, err := store.GetSkillSetupRequest(context.Background(), scope, "connect-account:"+result.Call.ID)
 	if err != nil || card == nil || card.Mode != "shared" || card.RequestedFor != "" ||
 		card.Reason != "The Google account shared with this Agent is no longer available." {

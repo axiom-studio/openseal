@@ -71,9 +71,9 @@ type AppCatalog interface {
 
 // AccountAvailability is the host's check, without reading a secret, that
 // every given credential slot of an umbrella's binding resolves for a
-// person.
+// person in a run.
 type AccountAvailability interface {
-	AccountsAvailable(ctx context.Context, scope models.Scope, owner models.ObjectiveOwner, actingUser string, binding *skill.Binding,
+	AccountsAvailable(ctx context.Context, scope models.Scope, owner models.ObjectiveOwner, runID, actingUser string, binding *skill.Binding,
 		requirements map[string]skill.CredentialRequirement) (bool, error)
 }
 
@@ -659,7 +659,7 @@ func (d *ActionDispatcher) connectedAppTools(ctx context.Context, run *models.Ag
 	if d.accounts == nil {
 		return nil, false, nil
 	}
-	binding, tools, err := SkillAppBinding(ctx, d.catalog, d.accounts, run.Scope, owner, run.ActingUser, target.Skill.ID)
+	binding, tools, err := SkillAppBinding(ctx, d.catalog, d.accounts, run.Scope, owner, run.ID, run.ActingUser, target.Skill.ID)
 	return tools, binding != nil, err
 }
 
@@ -693,9 +693,10 @@ func skillAppBindingOf(ctx context.Context, catalog *skill.Catalog, scope models
 }
 
 // SkillAppBinding returns owner's enabled binding of the Skill app when
-// every account its effective actions need is available for actingUser, with
+// every account its effective actions need is available for actingUser in
+// run runID, with
 // the binding's model action names. Nil when the app is not connected.
-func SkillAppBinding(ctx context.Context, catalog *skill.Catalog, accounts AccountAvailability, scope models.Scope, owner models.ObjectiveOwner, actingUser, skillID string) (*skill.Binding, []string, error) {
+func SkillAppBinding(ctx context.Context, catalog *skill.Catalog, accounts AccountAvailability, scope models.Scope, owner models.ObjectiveOwner, runID, actingUser, skillID string) (*skill.Binding, []string, error) {
 	binding, err := skillAppBindingOf(ctx, catalog, scope, owner, skillID)
 	if err != nil || binding == nil {
 		return nil, nil, err
@@ -729,7 +730,7 @@ func SkillAppBinding(ctx context.Context, catalog *skill.Catalog, accounts Accou
 		}
 	}
 	if len(requirements) > 0 {
-		available, err := accounts.AccountsAvailable(ctx, scope, owner, actingUser, binding, requirements)
+		available, err := accounts.AccountsAvailable(ctx, scope, owner, runID, actingUser, binding, requirements)
 		if err != nil || !available {
 			return nil, nil, err
 		}

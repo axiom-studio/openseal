@@ -61,7 +61,7 @@ func (w *Worker) checkCredentialAvailability(ctx context.Context, run *models.Ag
 		return umbrella, nil
 	}
 	availability, err := checker.CheckCredentialAvailability(ctx, CredentialAvailabilityRequest{
-		Scope: call.Scope, Umbrella: umbrella, ActingUser: run.ActingUser, DeploymentID: call.DeploymentID, BindingID: call.BindingID,
+		Scope: call.Scope, Umbrella: umbrella, RunID: run.ID, ActingUser: run.ActingUser, DeploymentID: call.DeploymentID, BindingID: call.BindingID,
 		References: maps.Clone(call.CredentialRefs), Requirements: skillbinding.ActionCredentialRequirements(bound),
 	})
 	if err != nil {

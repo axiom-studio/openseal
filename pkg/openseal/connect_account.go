@@ -190,7 +190,7 @@ func (e *Engine) connectAccountSatisfied(ctx context.Context, r *models.SkillSet
 		references[slot.Name], requirements[slot.Name] = reference, slot.Requirement
 	}
 	availability, err := e.credentialAvailability.CheckCredentialAvailability(ctx, action.CredentialAvailabilityRequest{
-		Scope: r.Scope, Umbrella: r.Owner, ActingUser: actingUser, DeploymentID: r.Owner.ID, BindingID: binding.ID,
+		Scope: r.Scope, Umbrella: r.Owner, RunID: r.RunID, ActingUser: actingUser, DeploymentID: r.Owner.ID, BindingID: binding.ID,
 		References: references, Requirements: requirements,
 	})
 	if err != nil {

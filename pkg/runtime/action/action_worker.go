@@ -45,8 +45,11 @@ type CredentialResolutionRequest struct {
 // issued, whether every referenced slot of a bound action can be resolved
 // for the run's umbrella and acting person.
 type CredentialAvailabilityRequest struct {
-	Scope        models.Scope
-	Umbrella     models.ObjectiveOwner
+	Scope    models.Scope
+	Umbrella models.ObjectiveOwner
+	// RunID is the run the accounts are for; required. Where the run is (its
+	// chat's space) decides which shared accounts reach it.
+	RunID        string
 	ActingUser   string
 	DeploymentID string
 	BindingID    string
