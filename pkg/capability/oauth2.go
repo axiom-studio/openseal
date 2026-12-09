@@ -2,6 +2,7 @@ package capability
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 )
@@ -93,6 +94,9 @@ func OAuth2GrantSatisfies(requirement *OAuth2Requirement, grant *OAuth2GrantSumm
 	return true
 }
 
+// maximumOAuth2Scopes bounds the scopes one authorization may ask for.
+const maximumOAuth2Scopes = 1024
+
 func normalizeOAuth2Fields(provider string, subject OAuth2Subject, scopes []string, resource string) (string, OAuth2Subject, []string, string, error) {
 	provider = strings.TrimSpace(provider)
 	resource = strings.TrimSpace(resource)
@@ -106,8 +110,10 @@ func normalizeOAuth2Fields(provider string, subject OAuth2Subject, scopes []stri
 	}
 	// No scopes is valid: a server that lists none (MCP servers often don't)
 	// is authorized without a scope parameter and grants its default access.
-	if len(scopes) > 128 {
-		return "", "", nil, "", errors.New("OAuth 2 authorization allows at most 128 scopes")
+	// MCP servers list fine-grained scopes (PostHog lists 240), and a sign-in
+	// with no catalog scopes asks for all of them.
+	if len(scopes) > maximumOAuth2Scopes {
+		return "", "", nil, "", fmt.Errorf("OAuth 2 authorization allows at most %d scopes", maximumOAuth2Scopes)
 	}
 	normalizedScopes := make([]string, 0, len(scopes))
 	seen := make(map[string]struct{}, len(scopes))
