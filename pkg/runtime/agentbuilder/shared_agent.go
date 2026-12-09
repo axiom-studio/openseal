@@ -129,7 +129,7 @@ func (i *AgentInstaller) PlanSharedAgentInstall(ctx context.Context, request Sha
 	profile.DisplayName = name
 	plan.DisplayName = name
 
-	skills, err := i.resolveSharedSkills(ctx, request.Grants, request.AccountSkills)
+	skills, err := i.resolveSharedSkills(ctx, request.SkillVersions, request.Grants, request.AccountSkills)
 	if err != nil {
 		return nil, err
 	}
@@ -251,9 +251,10 @@ func (i *AgentInstaller) RetireSharedAgentInstall(ctx context.Context, scope mod
 }
 
 // resolveSharedSkills resolves every grant and account skill against the
-// catalog. A skill that does not resolve exactly is unavailable, never
-// dropped. Only catalog failures are errors.
-func (i *AgentInstaller) resolveSharedSkills(ctx context.Context, grants, accountSkills []SharedAgentSkill) ([]sharedSkill, error) {
+// catalog at the version the workspace has enabled (versions, by skill id).
+// A skill without an enabled version, or that does not resolve at it, is
+// unavailable, never dropped. Only catalog failures are errors.
+func (i *AgentInstaller) resolveSharedSkills(ctx context.Context, versions map[string]string, grants, accountSkills []SharedAgentSkill) ([]sharedSkill, error) {
 	if len(grants)+len(accountSkills) > models.MaxAgentBuilderSkillGrants {
 		return nil, fmt.Errorf("an agent can be given at most %d Skills at once", models.MaxAgentBuilderSkillGrants)
 	}
@@ -261,14 +262,14 @@ func (i *AgentInstaller) resolveSharedSkills(ctx context.Context, grants, accoun
 	seen := map[string]bool{}
 	add := func(value SharedAgentSkill, account bool) error {
 		id := strings.TrimSpace(value.SkillID)
-		if id == "" || strings.TrimSpace(value.SkillVersion) == "" {
-			return errors.New("each Skill needs a skillId and skillVersion")
+		if id == "" {
+			return errors.New("each Skill needs a skillId")
 		}
 		if seen[id] {
 			return fmt.Errorf("Skill %s is listed more than once", id)
 		}
 		seen[id] = true
-		resolved, err := i.resolveSharedSkill(ctx, value, account)
+		resolved, err := i.resolveSharedSkill(ctx, value, strings.TrimSpace(versions[id]), account)
 		if err != nil {
 			return err
 		}
@@ -288,13 +289,14 @@ func (i *AgentInstaller) resolveSharedSkills(ctx context.Context, grants, accoun
 	return result, nil
 }
 
-// resolveSharedSkill resolves one shared skill with its Config. Its risk is
-// the catalog's. An account skill's slots the person's own sign-in may fill
+// resolveSharedSkill resolves one shared skill with its Config at version,
+// the workspace's enabled version ("" when it has none). Its risk is the
+// catalog's. An allowed action version does not define makes the skill
+// unavailable, as any binding that does not validate. An account skill's slots the person's own sign-in may fill
 // are bound to the person ref; every other slot is a key slot, left empty
 // until a key is saved for it.
-func (i *AgentInstaller) resolveSharedSkill(ctx context.Context, value SharedAgentSkill, account bool) (sharedSkill, error) {
+func (i *AgentInstaller) resolveSharedSkill(ctx context.Context, value SharedAgentSkill, version string, account bool) (sharedSkill, error) {
 	value.SkillID = strings.TrimSpace(value.SkillID)
-	value.SkillVersion = strings.TrimSpace(value.SkillVersion)
 	value.SourceIdentity = strings.TrimSpace(value.SourceIdentity)
 	value.AllowedActions = models.TrimmedUniqueStrings(value.AllowedActions)
 	resolved := sharedSkill{spec: value, account: account, name: strings.TrimSpace(value.Name)}
@@ -304,7 +306,7 @@ func (i *AgentInstaller) resolveSharedSkill(ctx context.Context, value SharedAge
 	if models.RoutineUngrantableSkill(value.SkillID) || value.SkillID == sharedAgentMCPSkillID || value.SkillID == sharedAgentExternalConversationSkillID {
 		return resolved, nil
 	}
-	definition, err := sharedSkillDefinition(ctx, i.catalog, value.SkillID, value.SkillVersion, value.SourceIdentity)
+	definition, err := sharedSkillDefinition(ctx, i.catalog, value.SkillID, version, value.SourceIdentity)
 	if err != nil || definition == nil {
 		return resolved, err
 	}
@@ -313,7 +315,7 @@ func (i *AgentInstaller) resolveSharedSkill(ctx context.Context, value SharedAge
 		resolved.name = definition.Name
 	}
 	grant := models.AgentSkillGrant{
-		SkillID: value.SkillID, SkillVersion: value.SkillVersion, SourceIdentity: value.SourceIdentity,
+		SkillID: value.SkillID, SkillVersion: version, SourceIdentity: value.SourceIdentity,
 		AllowedActions: value.AllowedActions, EnablePrompt: value.EnablePrompt,
 		MaximumRisk: catalogGrantRisk(definition, value.AllowedActions), Config: models.CloneJSONObject(value.Config),
 	}

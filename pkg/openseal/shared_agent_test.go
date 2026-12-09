@@ -33,7 +33,8 @@ func TestSharedAgentEngineInstallsAndExports(t *testing.T) {
 		Source:  SharedAgentSource{ShareID: "sa1", Version: 1},
 		Profile: SharedAgentProfile{DisplayName: "Scout", Purpose: "Find things.", SystemPrompt: "Find things on the web."},
 		SpaceID: home.ID, ExpectedMaximumRisk: skill.RiskLevelRead,
-		Grants: []SharedAgentSkill{{SkillID: "acme.search", SkillVersion: "1.0.0", AllowedActions: []string{"search"}}},
+		Grants:        []SharedAgentSkill{{SkillID: "acme.search", AllowedActions: []string{"search"}}},
+		SkillVersions: map[string]string{"acme.search": "1.0.0"},
 	}
 	plan, err := engine.PlanSharedAgentInstall(ctx, request)
 	if err != nil {

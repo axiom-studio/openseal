@@ -102,9 +102,9 @@ func sharedAgentSpecV1() agentbuilder.SharedAgentSpec {
 			DisplayName: "Planner", Purpose: "Plan the week.", SystemPrompt: "Plan the week from the calendar.",
 			Personality: "Calm", OperatingPrinciples: []string{"Be brief."},
 		},
-		Grants: []agentbuilder.SharedAgentSkill{{SkillID: "acme.search", SkillVersion: "1.0.0", Name: "Search", AllowedActions: []string{"search"}}},
+		Grants: []agentbuilder.SharedAgentSkill{{SkillID: "acme.search", Name: "Search", AllowedActions: []string{"search"}}},
 		AccountSkills: []agentbuilder.SharedAgentSkill{{
-			SkillID: "acme.calendar", SkillVersion: "1.0.0", Name: "Calendar", AllowedActions: []string{"list_events"},
+			SkillID: "acme.calendar", Name: "Calendar", AllowedActions: []string{"list_events"},
 			Slots: []agentbuilder.SharedAgentSlot{{Slot: "google", Provider: "google"}},
 		}},
 	}
@@ -114,8 +114,18 @@ func (f *sharedAgentFixture) installRequest(spec agentbuilder.SharedAgentSpec, k
 	return agentbuilder.SharedAgentInstallRequest{
 		Scope: f.Scope, ActingUserID: sharedAgentAdopter, IdempotencyKey: key,
 		Source: agentbuilder.SharedAgentSource{ShareID: "sa1", Version: version}, Profile: spec.Profile, SpaceID: f.SalesID,
-		Grants: spec.Grants, AccountSkills: spec.AccountSkills, ExpectedMaximumRisk: risk,
+		Grants: spec.Grants, AccountSkills: spec.AccountSkills, SkillVersions: sharedAgentWorkspaceVersions(), ExpectedMaximumRisk: risk,
 	}
+}
+
+// sharedAgentWorkspaceVersions are the versions the adopter's workspace has
+// enabled, as the host resolves them.
+func sharedAgentWorkspaceVersions() map[string]string {
+	versions := map[string]string{}
+	for _, id := range []string{"acme.search", "acme.calendar", "acme.drive", "acme.crm", "acme.mail", "acme.notes", "acme.api", "acme.chat", "slack"} {
+		versions[id] = "1.0.0"
+	}
+	return versions
 }
 
 func (f *sharedAgentFixture) install(t *testing.T, request agentbuilder.SharedAgentInstallRequest) *agentbuilder.SharedAgentInstalled {
@@ -350,11 +360,11 @@ func TestSharedAgentPlanResolvesAgainstTheCatalog(t *testing.T) {
 	spec.Profile.DisplayName = "Researcher"
 	spec.AccountSkills[0].AllowedActions = []string{"list_events", "create_event"}
 	spec.Grants = append(spec.Grants,
-		agentbuilder.SharedAgentSkill{SkillID: "acme.unknown", SkillVersion: "1.0.0", Name: "Unknown", AllowedActions: []string{"x"}},
-		agentbuilder.SharedAgentSkill{SkillID: "acme.drive", SkillVersion: "1.0.0", AllowedActions: []string{"list_files"}},
+		agentbuilder.SharedAgentSkill{SkillID: "acme.unknown", Name: "Unknown", AllowedActions: []string{"x"}},
+		agentbuilder.SharedAgentSkill{SkillID: "acme.drive", AllowedActions: []string{"list_files"}},
 	)
 	spec.AccountSkills = append(spec.AccountSkills, agentbuilder.SharedAgentSkill{
-		SkillID: "acme.crm", SkillVersion: "1.0.0", AllowedActions: []string{"lookup"},
+		SkillID: "acme.crm", AllowedActions: []string{"lookup"},
 		Slots: []agentbuilder.SharedAgentSlot{{Slot: "apikey", Kind: agentbuilder.SharedAgentSlotKey, CredentialKind: "api_key"}},
 	})
 
@@ -430,6 +440,120 @@ func TestSharedAgentPlanResolvesAgainstTheCatalog(t *testing.T) {
 	secret.Profile.SystemPrompt = "Use the key sk-ant-api03-" + strings.Repeat("a", 90)
 	if _, err := f.installer.PlanSharedAgentInstall(ctx, secret); err == nil {
 		t.Fatal("a secret in the instructions was accepted")
+	}
+}
+
+// registerSearchVersion registers another version of acme.search with
+// actions, all read.
+func (f *sharedAgentFixture) registerSearchVersion(t *testing.T, version string, actions ...string) {
+	t.Helper()
+	definition := &skill.Definition{
+		ID: "acme.search", Version: version, Name: "Search", Description: "Search the web",
+		Transport: skill.TransportReference{Kind: "kernel", Endpoint: "kernel://search"}, Actions: map[string]skill.Action{},
+	}
+	for _, name := range actions {
+		definition.Actions[name] = skill.Action{
+			Name: name, Description: name, Risk: skill.RiskLevelRead, SideEffect: skill.SideEffectRead,
+			Idempotency: skill.IdempotencySupported, Retry: skill.ActionRetryPolicy{MaxAttempts: 1},
+			InputSchema: map[string]interface{}{"type": "object"}, OutputSchema: map[string]interface{}{"type": "object"},
+		}
+	}
+	if err := f.Catalog.Register(context.Background(), definition); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSharedAgentInstallUsesTheWorkspaceVersion(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedAgentFixture(t)
+	f.registerSearchVersion(t, "2.0.0", "search")
+	f.registerSearchVersion(t, "3.0.0", "find")
+
+	// The share names acme.search without a version; the copy binds the
+	// version the workspace has enabled.
+	request := f.installRequest(sharedAgentSpecV1(), "adoption-1", 1, skill.RiskLevelRead)
+	request.SkillVersions["acme.search"] = "2.0.0"
+	installed := f.install(t, request)
+	versions := map[string]string{}
+	for _, binding := range installed.Bindings {
+		versions[binding.SkillID] = binding.SkillVersion
+	}
+	if !reflect.DeepEqual(versions, map[string]string{"acme.search": "2.0.0", "acme.calendar": "1.0.0"}) {
+		t.Fatalf("bound versions = %v", versions)
+	}
+
+	// A skill the workspace has no enabled version of is unavailable.
+	missing := f.installRequest(sharedAgentSpecV1(), "adoption-2", 1, skill.RiskLevelRead)
+	delete(missing.SkillVersions, "acme.search")
+	_, err := f.installer.PlanSharedAgentInstall(ctx, missing)
+	var unavailable agentbuilder.SharedAgentSkillUnavailableError
+	if !errors.As(err, &unavailable) || unavailable.SkillID != "acme.search" {
+		t.Fatalf("install without an enabled version = %v", err)
+	}
+
+	// So is one whose enabled version lacks an allowed action.
+	renamed := f.installRequest(sharedAgentSpecV1(), "", 1, "")
+	renamed.SkillVersions["acme.search"] = "3.0.0"
+	plan, err := f.installer.PlanSharedAgentInstall(ctx, renamed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, planned := range plan.Skills {
+		if planned.SkillID == "acme.search" && (planned.Available || planned.Reason != agentbuilder.SharedAgentSkillUnavailable) {
+			t.Fatalf("search without its action = %#v", planned)
+		}
+	}
+}
+
+func TestSharedAgentUpdateUsesTheWorkspaceVersion(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedAgentFixture(t)
+	installed := f.install(t, f.installRequest(sharedAgentSpecV1(), "adoption-1", 1, skill.RiskLevelRead))
+	if err := f.Catalog.Register(ctx, &skill.Definition{
+		ID: "acme.news", Version: "2.0.0", Name: "News", Description: "News",
+		Transport: skill.TransportReference{Kind: "kernel", Endpoint: "kernel://news"},
+		Actions: map[string]skill.Action{"headlines": {
+			Name: "headlines", Description: "headlines", Risk: skill.RiskLevelRead, SideEffect: skill.SideEffectRead,
+			Idempotency: skill.IdempotencySupported, Retry: skill.ActionRetryPolicy{MaxAttempts: 1},
+			InputSchema: map[string]interface{}{"type": "object"}, OutputSchema: map[string]interface{}{"type": "object"},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The update adds News, which binds the workspace's version, and
+	// changes the Calendar, whose binding keeps its own version although
+	// the workspace names another.
+	to := sharedAgentSpecV1()
+	to.Grants = append(to.Grants, agentbuilder.SharedAgentSkill{SkillID: "acme.news", Name: "News", AllowedActions: []string{"headlines"}})
+	to.AccountSkills[0].AllowedActions = []string{"list_events", "create_event"}
+	versions := sharedAgentWorkspaceVersions()
+	versions["acme.news"], versions["acme.calendar"] = "2.0.0", "2.0.0"
+	deployment, _ := f.Agents.GetDeployment(ctx, f.Reference(), installed.AgentID)
+	request := agentbuilder.SharedAgentUpdateRequest{
+		Scope: f.Scope, DeploymentID: installed.AgentID, ActingUserID: sharedAgentAdopter, IdempotencyKey: "update-1",
+		Source: agentbuilder.SharedAgentSource{ShareID: "sa1", Version: 2}, From: sharedAgentSpecV1(), To: to,
+		SkillVersions: versions, ExpectedDeploymentRevision: deployment.Revision, ExpectedMaximumRisk: skill.RiskLevelWrite,
+	}
+	preview, err := f.installer.PreviewSharedAgentUpdate(ctx, request)
+	if err != nil || len(preview.Changes) != 2 || len(preview.Unavailable) != 0 {
+		t.Fatalf("preview = %#v, %v", preview, err)
+	}
+	if _, err := f.installer.ApplySharedAgentUpdate(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := f.Catalog.ListBindings(ctx, skill.ScopeReference{Kind: f.Scope.Kind, ID: f.Scope.ID}, installed.AgentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := map[string]string{}
+	for _, binding := range bindings {
+		if binding != nil && !binding.Disabled && !strings.HasPrefix(binding.ID, "bundled:") {
+			bound[binding.SkillID] = binding.SkillVersion
+		}
+	}
+	if !reflect.DeepEqual(bound, map[string]string{"acme.search": "1.0.0", "acme.calendar": "1.0.0", "acme.news": "2.0.0"}) {
+		t.Fatalf("bound versions = %v", bound)
 	}
 }
 
@@ -613,14 +737,14 @@ func sharedAgentSpecV2() agentbuilder.SharedAgentSpec {
 	spec := sharedAgentSpecV1()
 	spec.Profile.Purpose = "Plan the week and take notes."
 	spec.Profile.SystemPrompt = "Plan the week from the calendar and write notes."
-	spec.Grants = []agentbuilder.SharedAgentSkill{{SkillID: "acme.notes", SkillVersion: "1.0.0", Name: "Notes", AllowedActions: []string{"write_note"}}}
+	spec.Grants = []agentbuilder.SharedAgentSkill{{SkillID: "acme.notes", Name: "Notes", AllowedActions: []string{"write_note"}}}
 	spec.AccountSkills = []agentbuilder.SharedAgentSkill{
 		{
-			SkillID: "acme.calendar", SkillVersion: "1.0.0", Name: "Calendar", AllowedActions: []string{"list_events", "create_event"},
+			SkillID: "acme.calendar", Name: "Calendar", AllowedActions: []string{"list_events", "create_event"},
 			Slots: []agentbuilder.SharedAgentSlot{{Slot: "google", Provider: "google"}},
 		},
 		{
-			SkillID: "acme.drive", SkillVersion: "1.0.0", Name: "Drive", AllowedActions: []string{"list_files"},
+			SkillID: "acme.drive", Name: "Drive", AllowedActions: []string{"list_files"},
 			Slots: []agentbuilder.SharedAgentSlot{{Slot: "drive", Provider: "google"}},
 		},
 	}
@@ -658,6 +782,7 @@ func TestSharedAgentUpdate(t *testing.T) {
 	request := agentbuilder.SharedAgentUpdateRequest{
 		Scope: f.Scope, DeploymentID: installed.AgentID, ActingUserID: sharedAgentAdopter, IdempotencyKey: "update-1",
 		Source: agentbuilder.SharedAgentSource{ShareID: "sa1", Version: 2}, From: sharedAgentSpecV1(), To: sharedAgentSpecV2(),
+		SkillVersions:              sharedAgentWorkspaceVersions(),
 		ExpectedDeploymentRevision: deployment.Revision, ExpectedMaximumRisk: skill.RiskLevelWrite,
 	}
 	preview, err := f.installer.PreviewSharedAgentUpdate(ctx, request)
@@ -771,6 +896,7 @@ func TestSharedAgentUpdateReplacesYourSkillEdit(t *testing.T) {
 		return agentbuilder.SharedAgentUpdateRequest{
 			Scope: f.Scope, DeploymentID: installed.AgentID, ActingUserID: sharedAgentAdopter,
 			Source: agentbuilder.SharedAgentSource{ShareID: "sa1", Version: 2}, From: sharedAgentSpecV1(), To: sharedAgentSpecV2(),
+			SkillVersions:              sharedAgentWorkspaceVersions(),
 			ExpectedDeploymentRevision: deployment.Revision,
 		}
 	}
@@ -822,6 +948,7 @@ func TestSharedAgentUpdateRefusals(t *testing.T) {
 	request := agentbuilder.SharedAgentUpdateRequest{
 		Scope: f.Scope, DeploymentID: "researcher", ActingUserID: sharedAgentAdopter, IdempotencyKey: "update-1",
 		Source: agentbuilder.SharedAgentSource{ShareID: "sa1", Version: 2}, From: sharedAgentSpecV1(), To: sharedAgentSpecV2(),
+		SkillVersions:              sharedAgentWorkspaceVersions(),
 		ExpectedDeploymentRevision: 1, ExpectedMaximumRisk: skill.RiskLevelWrite,
 	}
 	if _, err := f.installer.PreviewSharedAgentUpdate(ctx, request); !errors.Is(err, agentbuilder.ErrSharedAgentNotCopy) {
@@ -829,7 +956,7 @@ func TestSharedAgentUpdateRefusals(t *testing.T) {
 	}
 	request.DeploymentID = installed.AgentID
 	request.ExpectedDeploymentRevision = deployment.Revision
-	request.To.Grants = append(request.To.Grants, agentbuilder.SharedAgentSkill{SkillID: "acme.unknown", SkillVersion: "1.0.0", AllowedActions: []string{"x"}})
+	request.To.Grants = append(request.To.Grants, agentbuilder.SharedAgentSkill{SkillID: "acme.unknown", AllowedActions: []string{"x"}})
 	preview, err := f.installer.PreviewSharedAgentUpdate(ctx, request)
 	if err != nil || len(preview.Unavailable) != 1 || preview.Unavailable[0].SkillID != "acme.unknown" {
 		t.Fatalf("preview with an unavailable skill = %#v, %v", preview, err)

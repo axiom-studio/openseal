@@ -15,8 +15,8 @@ import (
 )
 
 // ExportSharedAgent reads the whitelist snapshot of deploymentID: the active
-// profile, enabled non-bundled skills by exact identity with their
-// non-secret Config (never credentials), per-slot provider or key kind, the
+// profile, enabled non-bundled skills by id and source (never version) with
+// their non-secret Config (never credentials), per-slot provider or key kind, the
 // channel providers it is messaged from and its scheduled routines. Only the
 // platform assistant (and any fixed-policy Agent) can't be exported; a copy
 // of a shared agent can be shared again.
@@ -121,7 +121,7 @@ func (i *AgentInstaller) exportSharedSkill(ctx context.Context, binding *skill.B
 	})
 	shared := &SharedAgentExportSkill{
 		SharedAgentSkill: SharedAgentSkill{
-			SkillID: binding.SkillID, SkillVersion: binding.SkillVersion, SourceIdentity: binding.SourceIdentity,
+			SkillID: binding.SkillID, SourceIdentity: binding.SourceIdentity,
 			Name: definition.Name, AllowedActions: actions, EnablePrompt: binding.EnablePrompt,
 			Config: models.CloneJSONObject(binding.Config),
 		},
@@ -154,7 +154,7 @@ func sharedSkillChannels(definition *skill.Definition, binding *skill.Binding) [
 		}
 		seen[provider] = true
 		channels = append(channels, SharedAgentChannel{
-			Provider: provider, SkillID: binding.SkillID, SkillVersion: binding.SkillVersion, SourceIdentity: binding.SourceIdentity,
+			Provider: provider, SkillID: binding.SkillID, SourceIdentity: binding.SourceIdentity,
 		})
 	}
 	for _, id := range binding.EnabledConversationAdapters {

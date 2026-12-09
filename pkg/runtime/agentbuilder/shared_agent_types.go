@@ -92,12 +92,12 @@ type SharedAgentSlot struct {
 	ProviderName   string `json:"providerName,omitempty"`
 }
 
-// SharedAgentSkill is one skill of a shared Agent by exact catalog identity.
+// SharedAgentSkill is one skill of a shared Agent by id and source, never
+// by version: a copy uses the version its adopter's workspace has enabled.
 // It carries the binding's non-secret Config but never credentials or risk:
 // the risk is recomputed from the adopter's catalog.
 type SharedAgentSkill struct {
 	SkillID        string                 `json:"skillId"`
-	SkillVersion   string                 `json:"skillVersion"`
 	SourceIdentity string                 `json:"sourceIdentity,omitempty"`
 	Name           string                 `json:"name,omitempty"`
 	AllowedActions []string               `json:"allowedActions"`
@@ -112,7 +112,6 @@ type SharedAgentSkill struct {
 type SharedAgentChannel struct {
 	Provider       string `json:"provider"`
 	SkillID        string `json:"skillId"`
-	SkillVersion   string `json:"skillVersion"`
 	SourceIdentity string `json:"sourceIdentity,omitempty"`
 }
 
@@ -242,8 +241,12 @@ type SharedAgentInstallRequest struct {
 	// KeyCredentials are the adopter's own saved keys by skill id and key
 	// slot, each validated by the host as the adopter tenant's own vault
 	// credential. A key slot without one is installed empty.
-	KeyCredentials      map[string]map[string]skill.CredentialReference `json:"keyCredentials,omitempty"`
-	ExpectedMaximumRisk skill.RiskLevel                                 `json:"expectedMaximumRisk,omitempty"`
+	KeyCredentials map[string]map[string]skill.CredentialReference `json:"keyCredentials,omitempty"`
+	// SkillVersions are the versions the adopter's workspace has enabled,
+	// by skill id, as the host resolves them. A shared skill without one is
+	// unavailable.
+	SkillVersions       map[string]string `json:"skillVersions,omitempty"`
+	ExpectedMaximumRisk skill.RiskLevel   `json:"expectedMaximumRisk,omitempty"`
 }
 
 // SharedAgentPlannedSkill is one skill of an install plan as the adopter's
@@ -305,13 +308,17 @@ type SharedAgentInstalled struct {
 // SharedAgentUpdateRequest moves a copy from one published version to
 // another: fields where From and To differ take To's value.
 type SharedAgentUpdateRequest struct {
-	Scope                      models.Scope      `json:"scope"`
-	DeploymentID               string            `json:"deploymentId"`
-	ActingUserID               string            `json:"actingUserId"`
-	IdempotencyKey             string            `json:"idempotencyKey,omitempty"`
-	Source                     SharedAgentSource `json:"source"`
-	From                       SharedAgentSpec   `json:"fromSpec"`
-	To                         SharedAgentSpec   `json:"toSpec"`
+	Scope          models.Scope      `json:"scope"`
+	DeploymentID   string            `json:"deploymentId"`
+	ActingUserID   string            `json:"actingUserId"`
+	IdempotencyKey string            `json:"idempotencyKey,omitempty"`
+	Source         SharedAgentSource `json:"source"`
+	From           SharedAgentSpec   `json:"fromSpec"`
+	To             SharedAgentSpec   `json:"toSpec"`
+	// SkillVersions are the workspace's enabled versions by skill id, as on
+	// SharedAgentInstallRequest. A skill the update adds uses its version; a
+	// skill the copy already has a binding for keeps that binding's version.
+	SkillVersions              map[string]string `json:"skillVersions,omitempty"`
 	ExpectedDeploymentRevision int64             `json:"expectedDeploymentRevision,omitempty"`
 	ExpectedMaximumRisk        skill.RiskLevel   `json:"expectedMaximumRisk,omitempty"`
 }

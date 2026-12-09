@@ -100,7 +100,7 @@ func (i *AgentInstaller) replaySharedAgentUpdate(ctx context.Context, request Sh
 	if err != nil {
 		return nil, err
 	}
-	diff, err := i.resolveSharedAgentSkillDiff(ctx, request.Scope, deployment.ID, request.From, request.To)
+	diff, err := i.resolveSharedAgentSkillDiff(ctx, request.Scope, deployment.ID, request.From, request.To, request.SkillVersions)
 	if err != nil {
 		return nil, err
 	}
@@ -265,7 +265,7 @@ func (i *AgentInstaller) planSharedAgentUpdate(ctx context.Context, request Shar
 		return nil, err
 	}
 
-	diff, err := i.resolveSharedAgentSkillDiff(ctx, scope, deployment.ID, request.From, request.To)
+	diff, err := i.resolveSharedAgentSkillDiff(ctx, scope, deployment.ID, request.From, request.To, request.SkillVersions)
 	if err != nil {
 		return nil, err
 	}
@@ -311,22 +311,36 @@ type sharedAgentSkillDiff struct {
 }
 
 // resolveSharedAgentSkillDiff compares From's and To's skills by id: added
-// and changed skills are granted with To's value, removed ones disabled. The
+// and changed skills are granted with To's value, removed ones disabled. An
+// added skill is granted at the workspace's enabled version (versions); a
+// skill the copy already has a binding for keeps that binding's version. The
 // ceiling is recomputed over the copy's resulting enabled non-bundled
 // bindings, each at its catalog risk. A granted skill whose copy binding the
 // adopter turned off or changed away from From replaces their edit.
-func (i *AgentInstaller) resolveSharedAgentSkillDiff(ctx context.Context, scope models.Scope, deploymentID string, from, to SharedAgentSpec) (*sharedAgentSkillDiff, error) {
+func (i *AgentInstaller) resolveSharedAgentSkillDiff(ctx context.Context, scope models.Scope, deploymentID string, from, to SharedAgentSpec, versions map[string]string) (*sharedAgentSkillDiff, error) {
 	diff := &sharedAgentSkillDiff{
 		changes: []SharedAgentChange{}, newSlots: []SharedAgentPlannedSlot{}, unavailableSkills: []SharedAgentPlannedSkill{},
 		account: map[string]map[string]skill.CredentialRequirement{}, risks: map[string]capability.RiskLevel{},
 	}
 	before := sharedAgentSpecSkills(from)
-	toSkills, err := i.resolveSharedSkills(ctx, to.Grants, to.AccountSkills)
+	skillScope := skill.ScopeReference{Kind: scope.Kind, ID: scope.ID}
+	bindings, err := i.catalog.ListBindings(ctx, skillScope, deploymentID)
 	if err != nil {
 		return nil, err
 	}
-	skillScope := skill.ScopeReference{Kind: scope.Kind, ID: scope.ID}
-	bindings, err := i.catalog.ListBindings(ctx, skillScope, deploymentID)
+	// A binding's Skill version changes only through a Skill reference
+	// upgrade, so a skill the copy already has a binding for is granted at
+	// that binding's version.
+	versions = maps.Clone(versions)
+	if versions == nil {
+		versions = map[string]string{}
+	}
+	for _, binding := range bindings {
+		if binding != nil && binding.ID == agentBuilderBindingID(deploymentID, binding.SkillID) {
+			versions[binding.SkillID] = binding.SkillVersion
+		}
+	}
+	toSkills, err := i.resolveSharedSkills(ctx, versions, to.Grants, to.AccountSkills)
 	if err != nil {
 		return nil, err
 	}
@@ -448,8 +462,7 @@ func sharedAgentSpecSkills(spec SharedAgentSpec) map[string]sharedAgentSpecSkill
 }
 
 func sameSharedAgentSkill(left, right SharedAgentSkill) bool {
-	if strings.TrimSpace(left.SkillVersion) != strings.TrimSpace(right.SkillVersion) ||
-		strings.TrimSpace(left.SourceIdentity) != strings.TrimSpace(right.SourceIdentity) || left.EnablePrompt != right.EnablePrompt ||
+	if strings.TrimSpace(left.SourceIdentity) != strings.TrimSpace(right.SourceIdentity) || left.EnablePrompt != right.EnablePrompt ||
 		!equalStrings(sortedStrings(left.AllowedActions), sortedStrings(right.AllowedActions)) || len(left.Slots) != len(right.Slots) ||
 		!sameSharedAgentConfig(left.Config, right.Config) {
 		return false
@@ -464,11 +477,11 @@ func sameSharedAgentSkill(left, right SharedAgentSkill) bool {
 }
 
 // sharedAgentBindingMatches reports whether the copy's binding still holds
-// value's version, actions, prompt and Config, i.e. the adopter did not
-// change it. Turning on action switches is a change.
+// value's source, actions, prompt and Config, i.e. the adopter did not
+// change it. Its version is the workspace's, not the share's. Turning on
+// action switches is a change.
 func sharedAgentBindingMatches(binding *skill.Binding, value SharedAgentSkill) bool {
-	return !binding.ActionSwitches && strings.TrimSpace(binding.SkillVersion) == strings.TrimSpace(value.SkillVersion) &&
-		strings.TrimSpace(binding.SourceIdentity) == strings.TrimSpace(value.SourceIdentity) &&
+	return !binding.ActionSwitches && strings.TrimSpace(binding.SourceIdentity) == strings.TrimSpace(value.SourceIdentity) &&
 		binding.EnablePrompt == value.EnablePrompt &&
 		equalStrings(sortedStrings(models.TrimmedUniqueStrings(binding.AllowedActions)), sortedStrings(models.TrimmedUniqueStrings(value.AllowedActions))) &&
 		sameSharedAgentConfig(binding.Config, value.Config)

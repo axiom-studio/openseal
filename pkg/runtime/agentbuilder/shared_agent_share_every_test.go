@@ -44,7 +44,7 @@ func sharedAgentAPIConfig(endpoint string) map[string]interface{} {
 
 func sharedAgentAPISkill(endpoint string) agentbuilder.SharedAgentSkill {
 	return agentbuilder.SharedAgentSkill{
-		SkillID: "acme.api", SkillVersion: "1.0.0", Name: "API", AllowedActions: []string{"call"}, Config: sharedAgentAPIConfig(endpoint),
+		SkillID: "acme.api", Name: "API", AllowedActions: []string{"call"}, Config: sharedAgentAPIConfig(endpoint),
 		Slots: []agentbuilder.SharedAgentSlot{{Slot: "integration-access", Kind: agentbuilder.SharedAgentSlotKey, CredentialKind: "integration-access"}},
 	}
 }
@@ -119,7 +119,7 @@ func TestSharedAgentExportKeysConfigChannelsAndRoutines(t *testing.T) {
 	}
 	// The channel travels as a provider; its skill had nothing but the
 	// adapter, so it is not a skill. The MCP connector is the host's.
-	if !reflect.DeepEqual(export.Channels, []agentbuilder.SharedAgentChannel{{Provider: "slack", SkillID: "slack", SkillVersion: "1.0.0"}}) {
+	if !reflect.DeepEqual(export.Channels, []agentbuilder.SharedAgentChannel{{Provider: "slack", SkillID: "slack"}}) {
 		t.Fatalf("channels = %#v", export.Channels)
 	}
 	for _, value := range append(append([]agentbuilder.SharedAgentExportSkill{}, export.Grants...), export.AccountSkills...) {
@@ -185,7 +185,7 @@ func TestSharedAgentExportChannelSkillWithActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(export.Channels, []agentbuilder.SharedAgentChannel{{Provider: "slack", SkillID: "acme.chat", SkillVersion: "1.0.0"}}) {
+	if !reflect.DeepEqual(export.Channels, []agentbuilder.SharedAgentChannel{{Provider: "slack", SkillID: "acme.chat"}}) {
 		t.Fatalf("channels = %#v", export.Channels)
 	}
 	// The skill travels with its adapter off and its unused adapter
@@ -274,14 +274,14 @@ func TestSharedAgentUpdateDiffsConfigKeysAndChannels(t *testing.T) {
 
 	to := sharedAgentSpecV1()
 	to.AccountSkills = append(to.AccountSkills, sharedAgentAPISkill("https://api2.example"), agentbuilder.SharedAgentSkill{
-		SkillID: "acme.crm", SkillVersion: "1.0.0", Name: "CRM", AllowedActions: []string{"lookup"},
+		SkillID: "acme.crm", Name: "CRM", AllowedActions: []string{"lookup"},
 		Slots: []agentbuilder.SharedAgentSlot{{Slot: "apikey", Kind: agentbuilder.SharedAgentSlotKey, CredentialKind: "api_key"}},
 	})
-	to.Channels = []agentbuilder.SharedAgentChannel{{Provider: "slack", SkillID: "slack", SkillVersion: "1.0.0"}}
+	to.Channels = []agentbuilder.SharedAgentChannel{{Provider: "slack", SkillID: "slack"}}
 	deployment, _ := f.Agents.GetDeployment(ctx, f.Reference(), installed.AgentID)
 	update := agentbuilder.SharedAgentUpdateRequest{
 		Scope: f.Scope, DeploymentID: installed.AgentID, ActingUserID: sharedAgentAdopter, IdempotencyKey: "update-1",
-		Source: agentbuilder.SharedAgentSource{ShareID: "sa1", Version: 2}, From: from, To: to,
+		Source: agentbuilder.SharedAgentSource{ShareID: "sa1", Version: 2}, From: from, To: to, SkillVersions: sharedAgentWorkspaceVersions(),
 		ExpectedDeploymentRevision: deployment.Revision, ExpectedMaximumRisk: skill.RiskLevelRead,
 	}
 	preview, err := f.installer.PreviewSharedAgentUpdate(ctx, update)
@@ -347,7 +347,7 @@ func TestSharedAgentUpdateDiffsConfigKeysAndChannels(t *testing.T) {
 	deployment, _ = f.Agents.GetDeployment(ctx, f.Reference(), installed.AgentID)
 	preview, err = f.installer.PreviewSharedAgentUpdate(ctx, agentbuilder.SharedAgentUpdateRequest{
 		Scope: f.Scope, DeploymentID: installed.AgentID, ActingUserID: sharedAgentAdopter,
-		Source: agentbuilder.SharedAgentSource{ShareID: "sa1", Version: 3}, From: to, To: next, ExpectedDeploymentRevision: deployment.Revision,
+		Source: agentbuilder.SharedAgentSource{ShareID: "sa1", Version: 3}, From: to, To: next, SkillVersions: sharedAgentWorkspaceVersions(), ExpectedDeploymentRevision: deployment.Revision,
 	})
 	if err != nil {
 		t.Fatal(err)
