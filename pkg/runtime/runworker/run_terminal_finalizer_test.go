@@ -199,6 +199,68 @@ func TestActionRunTerminalFinalizerQuarantinesUnavailableHistoricalBindingOnce(t
 	}
 }
 
+// A call made through a binding the host builds per run (a connected app)
+// is resolved as that run, so its finalizer runs instead of being quarantined.
+func TestActionRunTerminalFinalizerReleasesThroughRunHostBinding(t *testing.T) {
+	ctx := context.Background()
+	store := &terminalFinalizerStore{Store: kerneltest.NewStore(t)}
+	catalog := skill.NewCatalog()
+	scope := models.Scope{Kind: "tenant", ID: "one"}
+	definition := &skill.Definition{
+		ID: "session", Version: "1.0.0", Name: "Session", Transport: skill.TransportReference{Kind: "test"},
+		Actions: map[string]skill.Action{
+			"start": {
+				Name: "start", Description: "Acquire session", Risk: skill.RiskLevelRead, SideEffect: skill.SideEffectRead,
+				InputSchema:  map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{}},
+				OutputSchema: map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{"sessionId": map[string]interface{}{"type": "string"}}, "required": []interface{}{"sessionId"}},
+				Retry:        skill.ActionRetryPolicy{MaxAttempts: 1}, Idempotency: skill.IdempotencySupported, FinalizerAction: "release",
+			},
+			"release": {
+				Name: "release", Description: "Release session", Risk: skill.RiskLevelRead, SideEffect: skill.SideEffectNone,
+				InputSchema:  map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{"sessionId": map[string]interface{}{"type": "string"}}, "required": []interface{}{"sessionId"}},
+				OutputSchema: map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{"released": map[string]interface{}{"type": "boolean"}}, "required": []interface{}{"released"}},
+				Retry:        skill.ActionRetryPolicy{MaxAttempts: 1}, Idempotency: skill.IdempotencySupported,
+			},
+		},
+	}
+	if err := catalog.Register(ctx, definition); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 9, 21, 46, 0, 0, time.UTC)
+	run := &models.AgentRun{ID: "connected", Scope: scope, Owner: models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "agent"}, AssignedAgentID: "agent", ActingUser: "person", Goal: "use app", Source: models.RunSourceObjective, Status: models.AgentRunStatusCompleted, CreatedAt: now, UpdatedAt: now}
+	if err := store.CreateAgentRun(ctx, models.CloneAgentRun(run)); err != nil {
+		t.Fatal(err)
+	}
+	catalog.SetHostBindingProvider(func(_ context.Context, skillScope skill.ScopeReference, deploymentID string, actor skill.RunActor) (*skill.HostBindingSet, error) {
+		if actor.RunID != run.ID || actor.ActingUser != "person" {
+			return nil, nil
+		}
+		return &skill.HostBindingSet{Fingerprint: "app@2", Bindings: []*skill.Binding{{
+			ID: "mcp:app", Revision: 2, Scope: skillScope, DeploymentID: deploymentID, SkillID: definition.ID, SkillVersion: definition.Version,
+			AllowedActions: []string{"start", "release"}, MaximumRisk: skill.RiskLevelRead,
+		}}}, nil
+	})
+	store.actions.put(&models.ActionCall{ID: "start-call", Scope: scope, RunID: run.ID, DeploymentID: "agent", BindingID: "mcp:app", BindingRevision: 2, SkillID: definition.ID, SkillVersion: definition.Version, Action: "start", Status: models.ActionCallStatusSucceeded, Risk: skill.RiskLevelRead, SideEffect: skill.SideEffectRead, Arguments: map[string]interface{}{}, Output: map[string]interface{}{"sessionId": "app-session"}, MaxAttempts: 1, Attempt: 1, AvailableAt: now, Revision: 1, CreatedAt: now, UpdatedAt: now})
+	dispatches := 0
+	finalizer := agentrun.NewActionRunTerminalFinalizer(store, catalog, action.DispatcherFunc(func(_ context.Context, input agentrun.ActionDispatchInput) (map[string]interface{}, error) {
+		dispatches++
+		if input.Bound.Action.Name != "release" || input.Arguments["sessionId"] != "app-session" {
+			t.Fatalf("finalizer dispatch = %#v", input)
+		}
+		return map[string]interface{}{"released": true}, nil
+	}), models.WithClock(func() time.Time { return now.Add(time.Second) }))
+	if err := finalizer.FinalizeRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if dispatches != 1 {
+		t.Fatalf("finalizer dispatched %d times", dispatches)
+	}
+	events, err := store.ListActivity(ctx, models.ActivityFilter{Scope: scope, RunID: run.ID, EventTypes: []string{"run.resources_released", "run.resources_release_quarantined"}, Limit: 10})
+	if err != nil || len(events) != 1 || events[0].EventType != "run.resources_released" {
+		t.Fatalf("cleanup events = %#v, %v", events, err)
+	}
+}
+
 func TestTerminalRunFinalizerReconciliationPagesNewestFirst(t *testing.T) {
 	ctx := context.Background()
 	store := kerneltest.NewStore(t)

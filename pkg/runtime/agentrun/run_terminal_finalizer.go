@@ -71,6 +71,9 @@ func (f *ActionRunTerminalFinalizer) FinalizeRun(ctx context.Context, run *model
 	if err != nil {
 		return err
 	}
+	// Resolve as the run, as its action calls were: bindings the host builds
+	// per run (a person's connected apps) exist only for that actor.
+	resolveCtx := skill.WithRunActor(ctx, models.RunSkillActor(run))
 	finalized := 0
 	seenFinalizers := make(map[string]struct{})
 	for index := len(calls) - 1; index >= 0; index-- {
@@ -82,7 +85,7 @@ func (f *ActionRunTerminalFinalizer) FinalizeRun(ctx context.Context, run *model
 		if call.BindingID != "" || call.BindingRevision != 0 {
 			selection = append(selection, skill.BindingReference{ID: call.BindingID, Revision: call.BindingRevision})
 		}
-		acquisition, err := f.catalog.Resolve(ctx, skill.ScopeReference{Kind: run.Scope.Kind, ID: run.Scope.ID},
+		acquisition, err := f.catalog.Resolve(resolveCtx, skill.ScopeReference{Kind: run.Scope.Kind, ID: run.Scope.ID},
 			call.DeploymentID, call.SkillID, call.SkillVersion, call.Action, selection...)
 		if err != nil {
 			if errors.Is(err, skill.ErrBindingUnavailable) {
@@ -94,7 +97,7 @@ func (f *ActionRunTerminalFinalizer) FinalizeRun(ctx context.Context, run *model
 		if finalizerName == "" {
 			continue
 		}
-		finalizer, err := f.catalog.Resolve(ctx, skill.ScopeReference{Kind: run.Scope.Kind, ID: run.Scope.ID},
+		finalizer, err := f.catalog.Resolve(resolveCtx, skill.ScopeReference{Kind: run.Scope.Kind, ID: run.Scope.ID},
 			call.DeploymentID, call.SkillID, call.SkillVersion, finalizerName, selection...)
 		if err != nil {
 			if errors.Is(err, skill.ErrBindingUnavailable) {
