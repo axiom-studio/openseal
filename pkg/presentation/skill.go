@@ -39,7 +39,7 @@ var rubric = []struct {
 	{"\"What if\" questions → %s.", []string{"explorer"}},
 	{"A routine you run, work you handed to helpers, another agent to chat with → %s.", []string{"routine", "tasks", "agent"}},
 	{"Information you need from the user → %s.", []string{"form"}},
-	{"Likely next requests → %s chips.", []string{"choices"}},
+	{"An answer that leaves the person a decision or a next step (whether to go ahead, which option, what to do next) → end with %s chips for those steps, the one you recommend first; also likely next requests.", []string{"choices"}},
 	{"Images already in this chat → %s.", []string{"image", "gallery"}},
 	{"A visual none of these can show (an interactive calculator, a custom diagram or layout) → %s: self-contained HTML with inline CSS and JS; " +
 		"no network, so no outside scripts, fonts or images (data: URLs or inline SVG); colour it with the theme variables " +
