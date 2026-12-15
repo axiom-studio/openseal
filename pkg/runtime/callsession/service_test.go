@@ -14,10 +14,16 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/kerneltest"
 )
 
-type recordedRuns struct{ canceled []string }
+// recordedRuns records the triggers whose Runs were canceled: a withdrawn
+// turn's in canceled, the session's at its end in ended.
+type recordedRuns struct{ canceled, ended []string }
 
-func (r *recordedRuns) CancelTurnRuns(_ context.Context, _ models.Scope, _ string, messageID string) error {
-	r.canceled = append(r.canceled, messageID)
+func (r *recordedRuns) CancelTurnRuns(_ context.Context, _ models.Scope, _ string, messageIDs []string, why string) error {
+	if why == "The call ended." {
+		r.ended = append(r.ended, messageIDs...)
+		return nil
+	}
+	r.canceled = append(r.canceled, messageIDs...)
 	return nil
 }
 
@@ -313,7 +319,7 @@ func TestEndCountsTheSessionAndWithdrawsOpenTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	open := f.turn("call-1", "thanks b", "turn-3", true)
-	f.chats.PostChannelMessage(f.ctx, conversation.PostChannelMessageRequest{ // typed outside the call
+	typed, _ := f.chats.PostChannelMessage(f.ctx, conversation.PostChannelMessageRequest{ // typed outside the call
 		Scope: f.scope, ConversationID: f.conversation.ID, ExpectedRevision: f.revision(), Sender: ana, Intent: models.MessageIntentQuestion,
 		Content: "typed", Audience: models.ConversationAudience{Kind: models.ConversationAudienceChannel}, IdempotencyKey: "typed",
 	})
@@ -334,6 +340,12 @@ func TestEndCountsTheSessionAndWithdrawsOpenTurns(t *testing.T) {
 	turn, err := f.store.GetCallTurn(f.ctx, f.scope, f.conversation.ID, open.ID)
 	if err != nil || turn.State != models.CallTurnWithdrawn {
 		t.Fatalf("open turn after the end = %+v, %v", turn, err)
+	}
+	// The end cancels the Runs every message of the call started, the call
+	// line first, and not the typed message's.
+	if len(f.runs.ended) != 4 || f.runs.ended[0] != started.Session.StartMessageID || slices.Contains(f.runs.ended, typed.Message.ID) ||
+		slices.Contains(f.runs.ended, open.ID) || slices.Contains(f.runs.ended, ended.Message.Message.ID) {
+		t.Fatalf("Runs canceled at the end were triggered by %v", f.runs.ended)
 	}
 	replay := f.end("call-1")
 	if replay.Session.Revision != session.Revision || replay.Message.Message.ID != session.EndMessageID {

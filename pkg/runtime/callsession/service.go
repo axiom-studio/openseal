@@ -30,10 +30,11 @@ type Conversations interface {
 	PostChannelMessage(ctx context.Context, request conversation.PostChannelMessageRequest) (*models.ChannelMessageCommitResult, error)
 }
 
-// TurnRuns cancels the Runs a turn started, so a withdrawn or replaced turn
-// stops thinking and never acts.
+// TurnRuns cancels the Runs the call's messages started, so a withdrawn or
+// replaced turn stops thinking and never acts, and hanging up stops the work
+// the call started.
 type TurnRuns interface {
-	CancelTurnRuns(ctx context.Context, scope models.Scope, conversationID, messageID string) error
+	CancelTurnRuns(ctx context.Context, scope models.Scope, conversationID string, messageIDs []string, why string) error
 }
 
 type Service struct {
@@ -158,8 +159,11 @@ type EndRequest struct {
 }
 
 // End closes a session with its end row and summary. Turns still
-// provisional are withdrawn: their speaker hung up before finishing. Ending
-// an ended session replays it.
+// provisional are withdrawn: their speaker hung up before finishing. Every
+// unfinished Run a message of the session started is canceled with its
+// subagents: ending the call ends the work it started. The Runs are canceled
+// before the end row, so a failed cancel leaves the session open and the
+// host's retry cancels again. Ending an ended session replays it.
 func (s *Service) End(ctx context.Context, req EndRequest) (*SessionResult, error) {
 	session, err := s.session(ctx, req.Scope, req.ConversationID, req.CallSessionID)
 	if err != nil {
@@ -179,8 +183,11 @@ func (s *Service) End(ctx context.Context, req EndRequest) (*SessionResult, erro
 	if err := s.withdrawOpenTurns(ctx, session); err != nil {
 		return nil, err
 	}
-	summary, err := s.summarize(ctx, session)
+	summary, said, err := s.summarize(ctx, session)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.runs.CancelTurnRuns(ctx, session.Scope, session.ConversationID, said, "The call ended."); err != nil {
 		return nil, err
 	}
 	summary.Outcome = outcome
@@ -239,25 +246,29 @@ func (s *Service) lineRequest(scope models.Scope, conversationID, callSessionID 
 const summarizePage = 500
 
 // summarize counts what the session said from its messages: a person's turns
-// (withdrawn ones are not listed) and the Agents' replies.
-func (s *Service) summarize(ctx context.Context, session *models.CallSession) (*models.CallSummary, error) {
+// (withdrawn ones are not listed) and the Agents' replies. It also returns
+// the ids of the session's messages, the call line first: the triggers of
+// the Runs the call started.
+func (s *Service) summarize(ctx context.Context, session *models.CallSession) (*models.CallSummary, []string, error) {
 	start, err := s.conversations.GetChannelMessage(ctx, session.Scope, session.ConversationID, session.StartMessageID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	summary := &models.CallSummary{}
+	said := []string{start.ID}
 	after := start.Sequence
 	for {
 		page, err := s.conversations.ListChannelMessages(ctx, models.ChannelMessageFilter{
 			Scope: session.Scope, ConversationID: session.ConversationID, AfterSequence: after, Limit: summarizePage,
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, message := range page {
 			if message.CallSessionID != session.ID {
 				continue
 			}
+			said = append(said, message.ID)
 			switch message.Sender.Type {
 			case models.ConversationParticipantUser:
 				summary.Turns++
@@ -266,7 +277,7 @@ func (s *Service) summarize(ctx context.Context, session *models.CallSession) (*
 			}
 		}
 		if len(page) < summarizePage {
-			return summary, nil
+			return summary, said, nil
 		}
 		after = page[len(page)-1].Sequence
 	}

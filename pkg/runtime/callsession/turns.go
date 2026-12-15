@@ -123,7 +123,7 @@ func (s *Service) Confirm(ctx context.Context, req ConfirmRequest) (*ConfirmResu
 // a settled turn and records the provisional one as withdrawn by it. The
 // Runs are canceled first so a held action never runs on the old words.
 func (s *Service) replace(ctx context.Context, turn *models.CallTurn, provisional *models.ChannelMessage, content string) (*ConfirmResult, error) {
-	if err := s.runs.CancelTurnRuns(ctx, turn.Scope, turn.ConversationID, turn.MessageID); err != nil {
+	if err := s.runs.CancelTurnRuns(ctx, turn.Scope, turn.ConversationID, []string{turn.MessageID}, "The call turn was withdrawn."); err != nil {
 		return nil, err
 	}
 	posted, err := s.postReplacement(ctx, provisional, content)
@@ -207,7 +207,7 @@ func (s *Service) Withdraw(ctx context.Context, req WithdrawRequest) (*models.Ca
 }
 
 func (s *Service) withdraw(ctx context.Context, turn *models.CallTurn) (*models.CallTurn, error) {
-	if err := s.runs.CancelTurnRuns(ctx, turn.Scope, turn.ConversationID, turn.MessageID); err != nil {
+	if err := s.runs.CancelTurnRuns(ctx, turn.Scope, turn.ConversationID, []string{turn.MessageID}, "The call turn was withdrawn."); err != nil {
 		return nil, err
 	}
 	return s.settle(ctx, turn, models.CallTurnWithdrawn, "")

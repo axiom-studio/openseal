@@ -55,7 +55,7 @@ func triggeredRun(id, trigger string) *models.AgentRun {
 
 func TestRunCancellerCancelsOnlyTheTurnsRuns(t *testing.T) {
 	store := &fakeRunStore{runs: []*models.AgentRun{triggeredRun("agent", "turn-1"), triggeredRun("other", "turn-0"), triggeredRun("member", "turn-1")}, conflicts: 1}
-	if err := NewRunCanceller(store).CancelTurnRuns(context.Background(), models.Scope{Kind: "tenant", ID: "1"}, "chat", "turn-1"); err != nil {
+	if err := NewRunCanceller(store).CancelTurnRuns(context.Background(), models.Scope{Kind: "tenant", ID: "1"}, "chat", []string{"turn-1"}, "The call turn was withdrawn."); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(store.commands, []string{"agent", "member"}) {
