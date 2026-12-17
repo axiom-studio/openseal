@@ -1,0 +1,73 @@
+package workspace
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestDesktopOpsAreComputerOnlyAndApartFromMachineOps(t *testing.T) {
+	for _, op := range DesktopOps {
+		if MachineOp(op) {
+			t.Errorf("%s must not be a machine operation: a chat's secure VM has no screen", op)
+		}
+		if !DesktopOp(op) {
+			t.Errorf("DesktopOp(%s) = false", op)
+		}
+	}
+	if DesktopOp(OpReadFile) || DesktopOp("screenshots") {
+		t.Fatal("DesktopOp accepts what is not a desktop operation")
+	}
+	for _, op := range []string{OpScreenshot, OpReadScreen} {
+		if !DesktopOpReads(op) {
+			t.Errorf("%s only looks at the screen", op)
+		}
+	}
+	for _, op := range []string{OpClick, OpMove, OpDrag, OpScroll, OpType, OpKey} {
+		if DesktopOpReads(op) {
+			t.Errorf("%s changes the computer and must follow its approval setting", op)
+		}
+	}
+}
+
+func TestDesktopOperationsDescribeCoordinatesForTheModel(t *testing.T) {
+	computer := map[string]interface{}{"type": "string"}
+	operations := DesktopOperations(ComputerTarget("computer", computer))
+	if len(operations) != len(DesktopOps) {
+		t.Fatalf("operations = %d, want %d", len(operations), len(DesktopOps))
+	}
+	for i, operation := range operations {
+		if operation.Op != DesktopOps[i] {
+			t.Errorf("operation %d = %s, want %s", i, operation.Op, DesktopOps[i])
+		}
+		if !strings.HasPrefix(operation.Description, ComputerPreamble) {
+			t.Errorf("%s must say it acts on the person's computer", operation.Op)
+		}
+		if operation.Reads != DesktopOpReads(operation.Op) || operation.Repeatable == operation.Reads {
+			t.Errorf("%s: reads %v, repeatable %v", operation.Op, operation.Reads, operation.Repeatable)
+		}
+		properties := operation.InputSchema["properties"].(map[string]interface{})
+		if _, ok := properties["computer"]; !ok {
+			t.Errorf("%s lacks the computer argument", operation.Op)
+		}
+		if operation.InputSchema["additionalProperties"] != false || operation.OutputSchema == nil {
+			t.Errorf("%s must have a closed input and an output schema", operation.Op)
+		}
+		if _, ok := properties["x"]; ok && !strings.Contains(operation.Description, "pixels of the last screenshot") {
+			t.Errorf("%s takes x but does not say which pixels", operation.Op)
+		}
+	}
+	screenshot := operations[0]
+	if !strings.Contains(screenshot.Description, "scale") || !strings.Contains(screenshot.Description, "this picture's pixels") {
+		t.Errorf("screenshot must say its scale and that later coordinates are its pixels: %q", screenshot.Description)
+	}
+	required := screenshot.OutputSchema["required"].([]interface{})
+	for _, field := range []string{"width", "height", "scale", "data", "mediaType"} {
+		found := false
+		for _, name := range required {
+			found = found || name == field
+		}
+		if !found {
+			t.Errorf("screenshot output must require %s", field)
+		}
+	}
+}

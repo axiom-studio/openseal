@@ -1,0 +1,380 @@
+package workspace
+
+import "strings"
+
+// The desktop operations see and drive a person's own computer: its screen,
+// pointer and keyboard. Only a computer offers them (the openseal.computer
+// skill, through the bridge); a chat's secure VM has no screen. Like the
+// machine operations they are defined once here: names, inputs, results.
+//
+// Coordinates are always in the pixels of the last screenshot: screenshot
+// states its size and scale, and click, move, drag and scroll take x and y
+// in that picture. read_screen reports where elements are in the same
+// pixels, so the model can act on the tree without a new picture.
+
+// Desktop operation names, carried bare by the openseal.computer actions and
+// the bridge's calls.
+const (
+	OpScreenshot = "screenshot"
+	OpReadScreen = "read_screen"
+	OpClick      = "click"
+	OpMove       = "move"
+	OpDrag       = "drag"
+	OpScroll     = "scroll"
+	OpType       = "type"
+	OpKey        = "key"
+)
+
+// DesktopOps are the desktop operations in the order tools list them.
+var DesktopOps = []string{OpScreenshot, OpReadScreen, OpClick, OpMove, OpDrag, OpScroll, OpType, OpKey}
+
+// DesktopOpReads reports whether a desktop op only looks at the screen. The
+// others move the pointer or type, and change the computer.
+func DesktopOpReads(op string) bool { return op == OpScreenshot || op == OpReadScreen }
+
+// DesktopOp reports whether op is a desktop operation.
+func DesktopOp(op string) bool {
+	for _, known := range DesktopOps {
+		if op == known {
+			return true
+		}
+	}
+	return false
+}
+
+// Limits of the desktop operations.
+const (
+	// DefaultScreenshotWidth and DefaultScreenshotHeight bound a screenshot
+	// when the call names no size; MinimumScreenshotEdge and
+	// MaximumScreenshotEdge bound the size a call may ask for.
+	DefaultScreenshotWidth  = 1280
+	DefaultScreenshotHeight = 800
+	MinimumScreenshotEdge   = 64
+	MaximumScreenshotEdge   = 4096
+	// MaximumScreenshotBytes bounds the encoded picture, so its result
+	// (base64) stays under the host's 1 MB request limit.
+	MaximumScreenshotBytes = 640 << 10
+	// MaximumDisplays bounds display.
+	MaximumDisplays = 16
+	// DefaultScreenNodes and MaximumScreenNodes bound read_screen's
+	// maxNodes; ScreenTextBytes is the most of an element's name or value it
+	// returns.
+	DefaultScreenNodes = 300
+	MaximumScreenNodes = 1000
+	ScreenTextBytes    = 200
+	// MaximumClicks bounds click's clicks (a triple click selects a line).
+	MaximumClicks = 3
+	// DefaultScrollAmount and MaximumScrollAmount bound scroll's amount, in
+	// wheel notches.
+	DefaultScrollAmount = 3
+	MaximumScrollAmount = 50
+	// MaximumTypeText bounds type's text; MaximumKeyRepeat key's repeat.
+	MaximumTypeText  = 5000
+	MaximumKeyRepeat = 50
+)
+
+// Screenshot formats.
+const (
+	FormatPNG  = "png"
+	FormatJPEG = "jpeg"
+)
+
+// Pointer buttons.
+const (
+	ButtonLeft   = "left"
+	ButtonRight  = "right"
+	ButtonMiddle = "middle"
+)
+
+// Scroll directions.
+const (
+	ScrollUp    = "up"
+	ScrollDown  = "down"
+	ScrollLeft  = "left"
+	ScrollRight = "right"
+)
+
+// read_screen scopes.
+const (
+	ScopeWindow = "window"
+	ScopeScreen = "screen"
+)
+
+// Modifiers are the modifier keys click takes and key combines; cmd is
+// Command on macOS and the Windows/Super key elsewhere.
+var Modifiers = []string{"ctrl", "shift", "alt", "cmd"}
+
+// NamedKeys are the keys key takes by name, besides single characters and
+// Modifiers.
+var NamedKeys = []string{
+	"enter", "tab", "escape", "backspace", "delete", "space", "insert",
+	"up", "down", "left", "right", "home", "end", "pageup", "pagedown",
+	"f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+	"capslock", "printscreen",
+}
+
+// Region is a rectangle in a screenshot's pixels.
+type Region struct {
+	X      int `json:"x"`
+	Y      int `json:"y"`
+	Width  int `json:"width"`
+	Height int `json:"height"`
+}
+
+// ScreenshotInput is screenshot's input.
+type ScreenshotInput struct {
+	Display   *int    `json:"display,omitempty"`
+	Region    *Region `json:"region,omitempty"`
+	MaxWidth  int     `json:"maxWidth,omitempty"`
+	MaxHeight int     `json:"maxHeight,omitempty"`
+	Format    string  `json:"format,omitempty"`
+}
+
+// ReadScreenInput is read_screen's input.
+type ReadScreenInput struct {
+	Scope    string `json:"scope,omitempty"`
+	MaxNodes int    `json:"maxNodes,omitempty"`
+}
+
+// PointerInput is the input of click, move, drag and scroll: a point in the
+// last screenshot's pixels and what to do there.
+type PointerInput struct {
+	X         int      `json:"x"`
+	Y         int      `json:"y"`
+	ToX       int      `json:"toX"`
+	ToY       int      `json:"toY"`
+	Button    string   `json:"button,omitempty"`
+	Clicks    int      `json:"clicks,omitempty"`
+	Modifiers []string `json:"modifiers,omitempty"`
+	Direction string   `json:"direction,omitempty"`
+	Amount    int      `json:"amount,omitempty"`
+}
+
+// TypeInput is type's input.
+type TypeInput struct {
+	Text string `json:"text"`
+}
+
+// KeyInput is key's input: a key or combination such as ctrl+c.
+type KeyInput struct {
+	Keys   string `json:"keys"`
+	Repeat int    `json:"repeat,omitempty"`
+}
+
+// Display is one of the computer's screens.
+type Display struct {
+	Index   int  `json:"index"`
+	Width   int  `json:"width"`
+	Height  int  `json:"height"`
+	Primary bool `json:"primary"`
+}
+
+// ScreenshotResult answers screenshot. Data is the picture, base64. Width
+// and Height are its pixels, the space every later x and y is in; Scale is
+// how many screen points one of its pixels covers.
+type ScreenshotResult struct {
+	MediaType string    `json:"mediaType"`
+	Data      string    `json:"data"`
+	Width     int       `json:"width"`
+	Height    int       `json:"height"`
+	Scale     float64   `json:"scale"`
+	Display   int       `json:"display"`
+	Displays  []Display `json:"displays"`
+	Note      string    `json:"note"`
+}
+
+// ScreenNode is one element on screen. X and Y are its centre and Width and
+// Height its size, in the last screenshot's pixels; they are left out when
+// the element is not in that screenshot.
+type ScreenNode struct {
+	Depth    int    `json:"depth"`
+	Role     string `json:"role"`
+	Name     string `json:"name,omitempty"`
+	Value    string `json:"value,omitempty"`
+	X        *int   `json:"x,omitempty"`
+	Y        *int   `json:"y,omitempty"`
+	Width    int    `json:"width,omitempty"`
+	Height   int    `json:"height,omitempty"`
+	Focused  bool   `json:"focused,omitempty"`
+	Disabled bool   `json:"disabled,omitempty"`
+}
+
+// ReadScreenResult answers read_screen: the elements in tree order, each
+// with its depth below the window (or screen), at most maxNodes; Truncated
+// says there were more. Width, Height and Scale are the screenshot the
+// positions are in.
+type ReadScreenResult struct {
+	App       string       `json:"app,omitempty"`
+	Window    string       `json:"window,omitempty"`
+	Nodes     []ScreenNode `json:"nodes"`
+	Truncated bool         `json:"truncated"`
+	Width     int          `json:"width"`
+	Height    int          `json:"height"`
+	Scale     float64      `json:"scale"`
+}
+
+// DesktopActionResult answers click, move, drag, scroll, type and key.
+type DesktopActionResult struct {
+	Success bool `json:"success"`
+}
+
+// DesktopOperations are the desktop operations a computer offers, in
+// DesktopOps order; target's Arguments (the computer argument) are added to
+// every input.
+func DesktopOperations(target MachineTarget) []MachineOperation {
+	operations := make([]MachineOperation, 0, len(DesktopOps))
+	for _, op := range DesktopOps {
+		input := desktopInput(op)
+		properties := input["properties"].(map[string]interface{})
+		for name, property := range target.Arguments {
+			properties[name] = property
+		}
+		operations = append(operations, MachineOperation{
+			Op: op, Reads: DesktopOpReads(op), Repeatable: !DesktopOpReads(op),
+			Description:  ComputerPreamble + desktopDescription(op),
+			InputSchema:  input,
+			OutputSchema: desktopOutputSchema(op),
+		})
+	}
+	return operations
+}
+
+const pointSentence = "x and y are pixels of the last screenshot (0,0 is its top-left), so take a screenshot first and use its coordinates, or the centre of an element from read_screen. "
+
+func desktopDescription(op string) string {
+	switch op {
+	case OpScreenshot:
+		return "See the person's screen: returns a picture of a display, scaled to fit maxWidth × maxHeight, with its width, height and scale. " +
+			"Every later click, move, drag and scroll takes x and y in this picture's pixels, until the next screenshot. " +
+			"To read small text, take a screenshot of a region of the last one: it is captured again in more detail, and later coordinates are in the new picture."
+	case OpReadScreen:
+		return "Read what is on the person's screen as text: the elements of the focused window (or every window with scope screen) from the accessibility tree, " +
+			"each with its role, name, value and centre in the last screenshot's pixels. Cheaper than a screenshot for finding buttons, fields and links; " +
+			"some apps expose little, so take a screenshot when the tree does not show what you need."
+	case OpClick:
+		return "Click at a point on the person's screen. " + pointSentence + "Set clicks to 2 for a double click and 3 to select a line; hold modifiers such as cmd or shift while clicking."
+	case OpMove:
+		return "Move the pointer to a point on the person's screen without clicking, such as to open a menu or tooltip that shows on hover. " + pointSentence
+	case OpDrag:
+		return "Press the left button at x,y, move to toX,toY and release: drag a file, a slider or a selection. " + pointSentence
+	case OpScroll:
+		return "Scroll at a point on the person's screen: the pointer moves there and the wheel turns amount notches in direction. " + pointSentence
+	case OpType:
+		return "Type text on the person's computer into whatever has keyboard focus, as if on a keyboard; click the field first. " +
+			"For Enter, Tab or shortcuts use key."
+	case OpKey:
+		return "Press a key or a combination on the person's computer, such as enter, escape, ctrl+c, cmd+space or ctrl+shift+t. " +
+			"Join keys with +. Modifiers: ctrl, shift, alt, cmd (Command on macOS, the Windows or Super key elsewhere). Keys: a single letter, digit or symbol, or " +
+			strings.Join(NamedKeys, ", ") + "."
+	}
+	return ""
+}
+
+func desktopInput(op string) map[string]interface{} {
+	integer := func(minimum, maximum int, description string) map[string]interface{} {
+		property := map[string]interface{}{"type": "integer", "minimum": minimum, "maximum": maximum}
+		if description != "" {
+			property["description"] = description
+		}
+		return property
+	}
+	enum := func(values ...string) map[string]interface{} {
+		items := make([]interface{}, len(values))
+		for i, value := range values {
+			items[i] = value
+		}
+		return map[string]interface{}{"type": "string", "enum": items}
+	}
+	coordinate := func(axis string) map[string]interface{} {
+		return integer(0, 100000, axis+" in the last screenshot's pixels.")
+	}
+	var required []interface{}
+	properties := map[string]interface{}{}
+	switch op {
+	case OpScreenshot:
+		properties["display"] = integer(0, MaximumDisplays-1, "Which display to capture, by index from displays; 0, the main display, when left out. Not with region.")
+		properties["region"] = map[string]interface{}{"type": "object", "additionalProperties": false,
+			"required": []interface{}{"x", "y", "width", "height"},
+			"properties": map[string]interface{}{
+				"x": integer(0, 100000, ""), "y": integer(0, 100000, ""),
+				"width": integer(1, 100000, ""), "height": integer(1, 100000, ""),
+			},
+			"description": "Part of the last screenshot, in its pixels, to capture again in more detail. Leave out for the whole display."}
+		properties["maxWidth"] = map[string]interface{}{"type": "integer", "minimum": MinimumScreenshotEdge, "maximum": MaximumScreenshotEdge, "default": DefaultScreenshotWidth}
+		properties["maxHeight"] = map[string]interface{}{"type": "integer", "minimum": MinimumScreenshotEdge, "maximum": MaximumScreenshotEdge, "default": DefaultScreenshotHeight}
+		format := enum(FormatJPEG, FormatPNG)
+		format["default"] = FormatJPEG
+		format["description"] = "jpeg is smaller; png keeps small text sharp."
+		properties["format"] = format
+	case OpReadScreen:
+		scope := enum(ScopeWindow, ScopeScreen)
+		scope["default"] = ScopeWindow
+		scope["description"] = "window reads the focused window; screen reads every window."
+		properties["scope"] = scope
+		properties["maxNodes"] = map[string]interface{}{"type": "integer", "minimum": 1, "maximum": MaximumScreenNodes, "default": DefaultScreenNodes}
+	case OpClick:
+		required = []interface{}{"x", "y"}
+		properties["x"], properties["y"] = coordinate("Horizontal position"), coordinate("Vertical position")
+		button := enum(ButtonLeft, ButtonRight, ButtonMiddle)
+		button["default"] = ButtonLeft
+		properties["button"] = button
+		properties["clicks"] = map[string]interface{}{"type": "integer", "minimum": 1, "maximum": MaximumClicks, "default": 1}
+		properties["modifiers"] = map[string]interface{}{"type": "array", "uniqueItems": true, "maxItems": len(Modifiers), "items": enum(Modifiers...),
+			"description": "Keys held during the click."}
+	case OpMove:
+		required = []interface{}{"x", "y"}
+		properties["x"], properties["y"] = coordinate("Horizontal position"), coordinate("Vertical position")
+	case OpDrag:
+		required = []interface{}{"x", "y", "toX", "toY"}
+		properties["x"], properties["y"] = coordinate("Horizontal start"), coordinate("Vertical start")
+		properties["toX"], properties["toY"] = coordinate("Horizontal end"), coordinate("Vertical end")
+	case OpScroll:
+		required = []interface{}{"x", "y", "direction"}
+		properties["x"], properties["y"] = coordinate("Horizontal position"), coordinate("Vertical position")
+		properties["direction"] = enum(ScrollUp, ScrollDown, ScrollLeft, ScrollRight)
+		properties["amount"] = map[string]interface{}{"type": "integer", "minimum": 1, "maximum": MaximumScrollAmount, "default": DefaultScrollAmount,
+			"description": "Wheel notches; one is a few lines."}
+	case OpType:
+		required = []interface{}{"text"}
+		properties["text"] = map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumTypeText}
+	case OpKey:
+		required = []interface{}{"keys"}
+		properties["keys"] = map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 64, "pattern": `^[^+\s]+(\+[^+\s]+)*$|^\+$`,
+			"description": "A key or combination joined with +, such as enter, ctrl+c or cmd+shift+4."}
+		properties["repeat"] = map[string]interface{}{"type": "integer", "minimum": 1, "maximum": MaximumKeyRepeat, "default": 1,
+			"description": "How many times to press it, such as 3 for down three times."}
+	}
+	schema := map[string]interface{}{"type": "object", "additionalProperties": false, "properties": properties}
+	if required != nil {
+		schema["required"] = required
+	}
+	return schema
+}
+
+func desktopOutputSchema(op string) map[string]interface{} {
+	str := map[string]interface{}{"type": "string"}
+	integer := map[string]interface{}{"type": "integer"}
+	number := map[string]interface{}{"type": "number"}
+	boolean := map[string]interface{}{"type": "boolean"}
+	object := func(required []interface{}, properties map[string]interface{}) map[string]interface{} {
+		return map[string]interface{}{"type": "object", "required": required, "properties": properties}
+	}
+	switch op {
+	case OpScreenshot:
+		return object([]interface{}{"mediaType", "data", "width", "height", "scale", "display", "displays"}, map[string]interface{}{
+			"mediaType": str, "data": str, "width": integer, "height": integer, "scale": number, "display": integer, "note": str,
+			"displays": map[string]interface{}{"type": "array", "items": object([]interface{}{"index", "width", "height", "primary"}, map[string]interface{}{
+				"index": integer, "width": integer, "height": integer, "primary": boolean,
+			})},
+		})
+	case OpReadScreen:
+		return object([]interface{}{"nodes", "truncated", "width", "height", "scale"}, map[string]interface{}{
+			"app": str, "window": str, "truncated": boolean, "width": integer, "height": integer, "scale": number,
+			"nodes": map[string]interface{}{"type": "array", "items": object([]interface{}{"depth", "role"}, map[string]interface{}{
+				"depth": integer, "role": str, "name": str, "value": str, "x": integer, "y": integer,
+				"width": integer, "height": integer, "focused": boolean, "disabled": boolean,
+			})},
+		})
+	}
+	return object([]interface{}{"success"}, map[string]interface{}{"success": boolean})
+}
