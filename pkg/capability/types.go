@@ -179,7 +179,8 @@ type Action struct {
 	// something, such as a page snapshot of one browser tab: a later
 	// successful result with the same key replaces it. The kernel then shows
 	// the model only the newest such result verbatim and a one-line stub for
-	// each older one. Only sideEffect none or read may set it.
+	// each older one. Only sideEffect none or read may set it, or a write
+	// whose supersession is ImagesOnly.
 	Supersedes *ResultSupersession `json:"supersedes,omitempty"`
 	// LatencySensitive marks an action that is called step after step while
 	// a person watches, such as driving a screen: the model step right after
@@ -201,8 +202,20 @@ type Action struct {
 // describes (a browser snapshot without a tab reads the tab in front, and
 // its output names that tab). A result whose output lacks any key field
 // neither supersedes nor is superseded.
+//
+// Group lets several actions of one skill replace each other's results,
+// such as a screenshot and a click that returns a picture of the screen
+// after it: actions declaring the same Group share it. Without one, only
+// the action's own results replace each other.
+//
+// ImagesOnly replaces only a result's images: a superseded result keeps
+// its text and JSON, and its images become a one-line note. A result with
+// no image takes no part. A write may declare it, since the record of
+// what it did stays in the conversation.
 type ResultSupersession struct {
-	KeyFields []string `json:"keyFields"`
+	KeyFields  []string `json:"keyFields"`
+	Group      string   `json:"group,omitempty"`
+	ImagesOnly bool     `json:"imagesOnly,omitempty"`
 }
 
 // MaxResultSupersessionKeyFields bounds ResultSupersession.KeyFields.
@@ -213,7 +226,7 @@ func (s *ResultSupersession) Clone() *ResultSupersession {
 	if s == nil {
 		return nil
 	}
-	return &ResultSupersession{KeyFields: append([]string(nil), s.KeyFields...)}
+	return &ResultSupersession{KeyFields: append([]string(nil), s.KeyFields...), Group: s.Group, ImagesOnly: s.ImagesOnly}
 }
 
 // ActionReview is a manifest-declared review floor for one Action. Empty

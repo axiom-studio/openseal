@@ -22,6 +22,9 @@ import (
 //     takes no part.
 //   - Order is path order, so the view depends only on the path: the same
 //     path always renders the same bytes.
+//   - An ImagesOnly entry keeps its text and JSON when superseded; only its
+//     images become a one-line note. It takes part only when it has an
+//     image, so a result without one never hides an earlier picture.
 //   - Each superseded entry names the entry that replaced it first, so its
 //     stub never changes when still later results arrive. A newer result
 //     changes the earlier prompt bytes once (its predecessor turns into a
@@ -86,6 +89,9 @@ func supersessionKey(entry *models.SessionEntry) (string, bool) {
 		return "", false
 	}
 	supersession := entry.Tool.Supersession
+	if supersession.ImagesOnly && imageParts(result.Content) == 0 {
+		return "", false
+	}
 	values := make([]string, 0, len(supersession.KeyFields))
 	for _, field := range supersession.KeyFields {
 		raw := strings.TrimSpace(string(value.Output[field]))
@@ -105,9 +111,46 @@ func supersededToolText(action, callID string) string {
 	return "[Superseded: this " + action + " result was replaced by a later one (tool call " + callID + ").]"
 }
 
-// supersededEntryTokens is what a superseded entry costs in the view.
+// supersededImageText is the one line an ImagesOnly result's images render
+// as once superseded.
+func supersededImageText(action, callID string) string {
+	return "[Superseded: this " + action + " result's image was replaced by a later one (tool call " + callID + ").]"
+}
+
+// imageParts counts the image parts of content.
+func imageParts(content []models.ContentPart) int64 {
+	var images int64
+	for _, part := range content {
+		if part.Type == models.ContentPartImage {
+			images++
+		}
+	}
+	return images
+}
+
+// withoutImages is content with its images dropped and note after the
+// rest.
+func withoutImages(content []models.ContentPart, note string) []models.ContentPart {
+	kept := make([]models.ContentPart, 0, len(content)+1)
+	for _, part := range content {
+		if part.Type != models.ContentPartImage {
+			kept = append(kept, part)
+		}
+	}
+	return append(kept, models.ContentPart{Type: models.ContentPartText, Text: note})
+}
+
+// supersededEntryTokens is what a superseded entry costs in the view: its
+// stub, or for an ImagesOnly entry the entry without its images plus its
+// note.
 func supersededEntryTokens(entry *models.SessionEntry, by supersededResult) int64 {
-	text := supersededToolText(entry.Tool.Supersession.Action, by.callID)
+	supersession := entry.Tool.Supersession
+	if supersession.ImagesOnly {
+		text := supersededImageText(supersession.Action, by.callID)
+		images := imageParts(entry.Tool.Result.Content)
+		return entry.Tokens - images*estimatedImageTokens + (int64(len(text))+estimatedBytesPerToken-1)/estimatedBytesPerToken
+	}
+	text := supersededToolText(supersession.Action, by.callID)
 	return (int64(len(text))+estimatedBytesPerToken-1)/estimatedBytesPerToken + estimatedEntryFraming
 }
 

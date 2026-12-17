@@ -246,3 +246,51 @@ func TestEstimatePathTokensCountsSupersededStubs(t *testing.T) {
 		t.Fatalf("estimate anchored before two snapshots = %+v, want %d", got, want)
 	}
 }
+
+var (
+	screenSupersession = models.ToolSupersession{Group: "openseal.computer:screen@b1", Action: "screenshot", KeyFields: []string{"display"}}
+	clickSupersession  = models.ToolSupersession{Group: "openseal.computer:screen@b1", Action: "click", KeyFields: []string{"display"}, ImagesOnly: true}
+)
+
+func TestImagesOnlyResultsKeepTheirRecord(t *testing.T) {
+	p := &supersessionPath{t: t}
+	shot := p.call("s1", &screenSupersession, models.ToolEntryCompleted, models.ToolResultSucceeded, map[string]interface{}{"display": 0, "width": 1280})
+	click := p.call("s2", &clickSupersession, models.ToolEntryCompleted, models.ToolResultSucceeded, map[string]interface{}{"success": true, "display": 0})
+	otherDisplay := p.call("s3", &clickSupersession, models.ToolEntryCompleted, models.ToolResultSucceeded, map[string]interface{}{"success": true, "display": 1})
+	last := p.call("s4", &clickSupersession, models.ToolEntryCompleted, models.ToolResultSucceeded, map[string]interface{}{"success": true, "display": 0})
+
+	tools := renderSupersession(t, p.path())
+	// A click's picture replaces the screenshot before it, whole.
+	if got := tools[shot.ID].Result.Content; len(got) != 1 || got[0].Text != supersededToolText("screenshot", "call-s2") {
+		t.Fatalf("screenshot view = %+v", got)
+	}
+	// The next click's picture replaces only the first click's image: what
+	// it did stays.
+	got := tools[click.ID].Result.Content
+	if len(got) != 2 || got[0].Type != models.ContentPartJSON || got[1].Text != supersededImageText("click", "call-s4") {
+		t.Fatalf("click view = %+v", got)
+	}
+	for _, id := range []string{otherDisplay.ID, last.ID} {
+		if content := tools[id].Result.Content; len(content) != 2 || content[1].Type != models.ContentPartImage {
+			t.Fatalf("view %s = %+v, want its image", id, content)
+		}
+	}
+
+	// Its estimate drops the image and adds the note.
+	by := supersededResult{callID: "call-s4"}
+	note := supersededImageText("click", "call-s4")
+	want := click.Tokens - estimatedImageTokens + (int64(len(note))+estimatedBytesPerToken-1)/estimatedBytesPerToken
+	if got := supersededEntryTokens(click, by); got != want {
+		t.Errorf("images-only stub tokens = %d, want %d", got, want)
+	}
+}
+
+func TestImagesOnlyResultWithoutAnImageHidesNothing(t *testing.T) {
+	p := &supersessionPath{t: t}
+	shot := p.call("s1", &screenSupersession, models.ToolEntryCompleted, models.ToolResultSucceeded, map[string]interface{}{"display": 0})
+	blind := p.call("s2", &clickSupersession, models.ToolEntryCompleted, models.ToolResultSucceeded, map[string]interface{}{"success": true, "display": 0})
+	blind.Tool.Result.Content = blind.Tool.Result.Content[:1]
+	if superseded := supersededToolResults(p.path().Entries); len(superseded) != 0 {
+		t.Fatalf("superseded = %v; a result without a picture must not hide %s", superseded, shot.ID)
+	}
+}

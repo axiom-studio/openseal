@@ -504,13 +504,15 @@ type ToolEntry struct {
 
 // ToolSupersession is a tool entry's copy of its action's result
 // supersession declaration. Entries supersede each other only within one
-// Group: the same skill, action (and binding tool) on the same binding.
-// KeyFields are top-level fields of the result's output whose values form
-// the key.
+// Group: the same skill, action or declared group (and binding tool) on
+// the same binding. KeyFields are top-level fields of the result's output
+// whose values form the key. ImagesOnly entries lose only their images
+// when superseded.
 type ToolSupersession struct {
-	Group     string   `json:"group"`
-	Action    string   `json:"action"`
-	KeyFields []string `json:"keyFields"`
+	Group      string   `json:"group"`
+	Action     string   `json:"action"`
+	KeyFields  []string `json:"keyFields"`
+	ImagesOnly bool     `json:"imagesOnly,omitempty"`
 }
 
 // Clone returns a deep copy; nil stays nil.

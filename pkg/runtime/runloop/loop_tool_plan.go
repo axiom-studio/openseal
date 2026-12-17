@@ -139,19 +139,25 @@ func (x *ClaimToolExecutor) planEntry(binding *agentrun.TurnRunnerBinding, entry
 }
 
 // toolSupersession copies a governed action's Supersedes declaration onto its
-// tool entry. The group is the action on its binding, and a binding tool
-// adds its name, since each binding tool is its own operation.
+// tool entry. The group is the action, or the group it declared, on its
+// binding, and a binding tool adds its name, since each binding tool is its
+// own operation.
 func toolSupersession(action *capability.ModelAction) *models.ToolSupersession {
 	if action == nil || action.Supersedes == nil {
 		return nil
 	}
 	group := action.SkillID + "." + action.Action
+	if action.Supersedes.Group != "" {
+		// ":" keeps a declared group apart from any action's name.
+		group = action.SkillID + ":" + action.Supersedes.Group
+	}
 	if action.BindingTool != nil {
 		group += "/" + action.BindingTool.Name
 	}
 	return &models.ToolSupersession{
-		Group:     group + "@" + action.BindingID,
-		Action:    action.Action,
-		KeyFields: append([]string(nil), action.Supersedes.KeyFields...),
+		Group:      group + "@" + action.BindingID,
+		Action:     action.Action,
+		KeyFields:  append([]string(nil), action.Supersedes.KeyFields...),
+		ImagesOnly: action.Supersedes.ImagesOnly,
 	}
 }

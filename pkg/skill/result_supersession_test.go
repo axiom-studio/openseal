@@ -85,3 +85,26 @@ func TestBindingModelActionsCarrySupersedes(t *testing.T) {
 		t.Fatal("model action shares the definition's key fields")
 	}
 }
+
+func TestSkillManifestSupersedesImagesOnlyOnWrites(t *testing.T) {
+	write := func(supersedes *ResultSupersession) *Definition {
+		definition := snapshotDefinition(supersedes)
+		action := definition.Actions["deploy"]
+		action.SideEffect, action.Risk, action.Idempotency = SideEffectWrite, RiskLevelWrite, IdempotencyRequired
+		definition.Actions["deploy"] = action
+		return definition
+	}
+	if err := validateDefinition(write(&ResultSupersession{KeyFields: []string{"sessionId"}, Group: "screen", ImagesOnly: true})); err != nil {
+		t.Fatalf("an imagesOnly write was rejected: %v", err)
+	}
+	if err := validateDefinition(write(&ResultSupersession{KeyFields: []string{"sessionId"}, Group: "screen"})); err == nil {
+		t.Fatal("a write superseding its whole result was accepted")
+	}
+	if err := validateDefinition(snapshotDefinition(&ResultSupersession{KeyFields: []string{"sessionId"}, Group: " screen"})); err == nil {
+		t.Fatal("a padded group was accepted")
+	}
+	clone := (&ResultSupersession{KeyFields: []string{"a"}, Group: "screen", ImagesOnly: true}).Clone()
+	if clone.Group != "screen" || !clone.ImagesOnly {
+		t.Fatalf("clone = %+v", clone)
+	}
+}

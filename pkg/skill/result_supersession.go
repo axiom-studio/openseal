@@ -16,16 +16,23 @@ const maxResultSupersessionKeyFieldBytes = 64
 
 // validateResultSupersession checks an action's Supersedes declaration. Only
 // a read (or an action with no side effect) may declare it: a write's result
-// is the record of what was done and must stay in the conversation. Every key
-// field must be a declared top-level property of the action's output schema,
-// because the kernel reads the key from the output.
+// is the record of what was done and must stay in the conversation. A write
+// may declare an ImagesOnly one, which keeps that record and drops only its
+// images. Every key field must be a declared top-level property of the
+// action's output schema, because the kernel reads the key from the output.
 func validateResultSupersession(action Action) error {
 	supersedes := action.Supersedes
 	if supersedes == nil {
 		return nil
 	}
-	if action.SideEffect != SideEffectNone && action.SideEffect != SideEffectRead {
-		return fmt.Errorf("supersedes is only allowed on sideEffect none or read, not %q", action.SideEffect)
+	switch {
+	case action.SideEffect == SideEffectNone || action.SideEffect == SideEffectRead:
+	case action.SideEffect == SideEffectWrite && supersedes.ImagesOnly:
+	default:
+		return fmt.Errorf("supersedes is only allowed on sideEffect none or read, or imagesOnly on write, not %q", action.SideEffect)
+	}
+	if group := supersedes.Group; group != "" && (group != strings.TrimSpace(group) || len(group) > maxResultSupersessionKeyFieldBytes) {
+		return fmt.Errorf("supersedes group %q is invalid", group)
 	}
 	if len(supersedes.KeyFields) == 0 || len(supersedes.KeyFields) > capability.MaxResultSupersessionKeyFields {
 		return fmt.Errorf("supersedes needs 1 to %d keyFields", capability.MaxResultSupersessionKeyFields)

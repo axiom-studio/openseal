@@ -49,3 +49,17 @@ func TestToolSupersessionGroupsBindingToolsApart(t *testing.T) {
 		t.Fatal("an action without supersedes was stamped")
 	}
 }
+
+func TestToolSupersessionSharesADeclaredGroup(t *testing.T) {
+	screenshot := &capability.ModelAction{SkillID: "openseal.computer", Action: "screenshot", BindingID: "b1",
+		Supersedes: &capability.ResultSupersession{KeyFields: []string{"display"}, Group: "screen"}}
+	click := &capability.ModelAction{SkillID: "openseal.computer", Action: "click", BindingID: "b1",
+		Supersedes: &capability.ResultSupersession{KeyFields: []string{"display"}, Group: "screen", ImagesOnly: true}}
+	shot, clicked := toolSupersession(screenshot), toolSupersession(click)
+	if shot.Group != "openseal.computer:screen@b1" || clicked.Group != shot.Group {
+		t.Fatalf("groups = %q, %q; want one shared group", shot.Group, clicked.Group)
+	}
+	if clicked.Action != "click" || !clicked.ImagesOnly || shot.ImagesOnly {
+		t.Fatalf("click supersession = %#v", clicked)
+	}
+}

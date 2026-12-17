@@ -337,6 +337,14 @@ func (r *sessionRenderer) tool(ctx context.Context, assistant *models.SessionEnt
 	case !entry.State.Terminal():
 		view.State = models.ToolEntryCompleted
 		view.Result = models.ToolResultView{Content: []models.ContentPart{{Type: models.ContentPartText, Text: renderOpenToolText}}}
+	case superseded && entry.Tool.Supersession.ImagesOnly:
+		view.State = entry.State
+		note := supersededImageText(entry.Tool.Supersession.Action, by.callID)
+		content, err := r.parts(ctx, withoutImages(entry.Tool.Result.Content, note))
+		if err != nil {
+			return models.SessionEntryView{}, err
+		}
+		view.Result.Content = fitToolResultView(content)
 	case superseded:
 		view.State = entry.State
 		view.Result = models.ToolResultView{Content: []models.ContentPart{{Type: models.ContentPartText, Text: supersededToolText(entry.Tool.Supersession.Action, by.callID)}}}
