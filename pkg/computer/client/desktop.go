@@ -1,0 +1,687 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/jpeg"
+	"image/png"
+	"io"
+	"math"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	xdraw "golang.org/x/image/draw"
+
+	"github.com/axiom-studio/openseal/pkg/computer/bridge"
+	"github.com/axiom-studio/openseal/pkg/computer/desktop"
+	"github.com/axiom-studio/openseal/pkg/workspace"
+)
+
+// Screen captures the computer's displays.
+type Screen interface {
+	// Displays are the screens, the primary one first.
+	Displays(ctx context.Context) ([]desktop.Display, error)
+	// Capture takes a picture of area, in screen coordinates. The picture
+	// may have more pixels than area has points.
+	Capture(ctx context.Context, area image.Rectangle) (image.Image, error)
+}
+
+// Input drives the computer's pointer and keyboard.
+type Input interface {
+	// MoveTo moves the pointer, dragging when a button is held.
+	MoveTo(ctx context.Context, at image.Point) error
+	// Button presses or releases a button where the pointer is; click is
+	// 1 for a single click, 2 for the second of a double click, and so on.
+	Button(ctx context.Context, button desktop.Button, down bool, click int) error
+	// Scroll turns the wheel where the pointer is: dy notches down when
+	// positive (up when negative), dx right when positive.
+	Scroll(ctx context.Context, dx, dy int) error
+	// Key presses or releases a key. Held modifiers apply to the pointer
+	// too, such as cmd while clicking.
+	Key(ctx context.Context, key desktop.Key, down bool) error
+	// Type types text into whatever has keyboard focus.
+	Type(ctx context.Context, text string) error
+}
+
+// ScreenReader reads the accessibility tree: of every window when screen
+// is set, else of the focused window.
+type ScreenReader interface {
+	Tree(ctx context.Context, screen bool, maxNodes int) (desktop.Tree, error)
+}
+
+// Desktop is one computer's screen control, as a platform backend
+// (pkg/computer/desktop/...) offers it. A nil part makes the operations
+// that need it fail as not supported. Closer, when set, is closed when the
+// bridge stops.
+type Desktop struct {
+	Screen Screen
+	Input  Input
+	Reader ScreenReader
+	Closer io.Closer
+}
+
+// screenControl runs the desktop operations (workspace.DesktopOps) on this
+// computer's screen, one at a time: there is one pointer. It opens the
+// desktop on first use, and again after a failed open (the person may log
+// in to the desktop later), and keeps the last screenshot's view, so the x
+// and y of later calls are read in that screenshot's pixels.
+type screenControl struct {
+	open func() (Desktop, error)
+
+	mu      sync.Mutex
+	opened  bool
+	desktop Desktop
+	view    *view
+}
+
+func newScreenControl(open func() (Desktop, error)) *screenControl {
+	return &screenControl{open: open}
+}
+
+func (s *screenControl) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.opened && s.desktop.Closer != nil {
+		_ = s.desktop.Closer.Close()
+	}
+	s.opened, s.desktop = false, Desktop{}
+}
+
+// unsupported is a missing part of the desktop as the model reads it.
+func unsupported(what string) error {
+	return fmt.Errorf("%w (%s)", desktop.ErrUnsupported, what)
+}
+
+// view is how a screenshot maps onto the screen: it shows area (screen
+// coordinates) at width × height pixels.
+type view struct {
+	area    image.Rectangle
+	width   int
+	height  int
+	display int
+}
+
+// scale is how many screen points one screenshot pixel covers.
+func (v view) scale() float64 { return float64(v.area.Dx()) / float64(v.width) }
+
+// toScreen is the screen point under pixel x,y of the screenshot: the
+// centre of the area that pixel shows.
+func (v view) toScreen(x, y int) (image.Point, error) {
+	if x < 0 || y < 0 || x >= v.width || y >= v.height {
+		return image.Point{}, callError(bridge.ErrorFailed, fmt.Sprintf("%d,%d is outside the last screenshot, which is %d×%d pixels; x must be 0–%d and y 0–%d.",
+			x, y, v.width, v.height, v.width-1, v.height-1))
+	}
+	return image.Pt(
+		v.area.Min.X+int(math.Floor((float64(x)+0.5)*float64(v.area.Dx())/float64(v.width))),
+		v.area.Min.Y+int(math.Floor((float64(y)+0.5)*float64(v.area.Dy())/float64(v.height))),
+	), nil
+}
+
+// fromScreen is the screenshot pixel showing screen point at; ok is false
+// when the screenshot does not show it.
+func (v view) fromScreen(at image.Point) (x, y int, ok bool) {
+	x = int(math.Floor(float64(at.X-v.area.Min.X) * float64(v.width) / float64(v.area.Dx())))
+	y = int(math.Floor(float64(at.Y-v.area.Min.Y) * float64(v.height) / float64(v.area.Dy())))
+	return x, y, x >= 0 && y >= 0 && x < v.width && y < v.height
+}
+
+// fit is the size an area of size is shown at: as large as maxWidth ×
+// maxHeight allows, keeping its shape, never larger than it is.
+func fit(size image.Point, maxWidth, maxHeight int) (int, int) {
+	ratio := math.Min(1, math.Min(float64(maxWidth)/float64(size.X), float64(maxHeight)/float64(size.Y)))
+	return max(1, int(math.Round(float64(size.X)*ratio))), max(1, int(math.Round(float64(size.Y)*ratio)))
+}
+
+// current is the last screenshot's view; before any, the one a default
+// screenshot of the primary display has.
+func (s *screenControl) current(ctx context.Context) (view, error) {
+	if s.view != nil {
+		return *s.view, nil
+	}
+	if s.desktop.Screen == nil {
+		return view{}, unsupported("no screen capture")
+	}
+	displays, err := s.desktop.Screen.Displays(ctx)
+	if err != nil {
+		return view{}, err
+	}
+	if len(displays) == 0 {
+		return view{}, errors.New("this computer reports no display")
+	}
+	area := displays[0].Bounds
+	width, height := fit(area.Size(), workspace.DefaultScreenshotWidth, workspace.DefaultScreenshotHeight)
+	s.view = &view{area: area, width: width, height: height}
+	return *s.view, nil
+}
+
+// execute runs one desktop operation.
+func (s *screenControl) execute(ctx context.Context, call bridge.Call) bridge.Result {
+	if call.DeadlineUnixMs > 0 {
+		deadline := call.Deadline()
+		if !time.Now().Before(deadline) {
+			return failed(call.ID, callError(bridge.ErrorTimeout, "The call arrived after the host stopped waiting for it."))
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.opened {
+		if s.open == nil {
+			return failed(call.ID, screenError(desktop.ErrUnsupported))
+		}
+		opened, err := s.open()
+		if err != nil {
+			return failed(call.ID, screenError(err))
+		}
+		s.opened, s.desktop = true, opened
+	}
+	output, err := s.run(ctx, call)
+	if err != nil {
+		return failed(call.ID, screenError(err))
+	}
+	encoded, err := json.Marshal(output)
+	if err != nil {
+		return failed(call.ID, callError(bridge.ErrorFailed, "Could not encode the result."))
+	}
+	return bridge.Result{ID: call.ID, OK: true, Result: encoded}
+}
+
+// screenError is a failure as the model reads it: a sentence.
+func screenError(err error) *bridge.CallError {
+	var callErr *bridge.CallError
+	if errors.As(err, &callErr) {
+		return callErr
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return callError(bridge.ErrorTimeout, "The screen did not answer in time.")
+	}
+	text := err.Error()
+	first, size := utf8.DecodeRuneInString(text)
+	text = string(unicode.ToUpper(first)) + text[size:]
+	if !strings.HasSuffix(text, ".") {
+		text += "."
+	}
+	return callError(bridge.ErrorFailed, text)
+}
+
+func decodeArgs(call bridge.Call, into any) error {
+	if len(call.Args) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(call.Args, into); err != nil {
+		return callError(bridge.ErrorFailed, "The call's arguments are not valid: "+err.Error())
+	}
+	return nil
+}
+
+func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) {
+	if !workspace.DesktopOpReads(call.Op) && s.desktop.Input == nil {
+		return nil, unsupported("no pointer or keyboard control")
+	}
+	switch call.Op {
+	case workspace.OpScreenshot:
+		var in workspace.ScreenshotInput
+		if err := decodeArgs(call, &in); err != nil {
+			return nil, err
+		}
+		return s.screenshot(ctx, in)
+	case workspace.OpReadScreen:
+		var in workspace.ReadScreenInput
+		if err := decodeArgs(call, &in); err != nil {
+			return nil, err
+		}
+		return s.readScreen(ctx, in)
+	case workspace.OpType:
+		var in workspace.TypeInput
+		if err := decodeArgs(call, &in); err != nil {
+			return nil, err
+		}
+		return s.typeText(ctx, in)
+	case workspace.OpKey:
+		var in workspace.KeyInput
+		if err := decodeArgs(call, &in); err != nil {
+			return nil, err
+		}
+		return s.key(ctx, in)
+	}
+	var in workspace.PointerInput
+	if err := decodeArgs(call, &in); err != nil {
+		return nil, err
+	}
+	switch call.Op {
+	case workspace.OpClick:
+		return s.click(ctx, in)
+	case workspace.OpMove:
+		return s.move(ctx, in)
+	case workspace.OpDrag:
+		return s.drag(ctx, in)
+	case workspace.OpScroll:
+		return s.scroll(ctx, in)
+	}
+	return nil, callError(bridge.ErrorFailed, fmt.Sprintf("This version of the bridge cannot run %q. Update the bridge on this computer and start it again.", call.Op))
+}
+
+// bounded is a size argument: fallback when absent, within minimum and
+// maximum.
+func bounded(value, fallback, minimum, maximum int) int {
+	if value == 0 {
+		return fallback
+	}
+	return min(max(value, minimum), maximum)
+}
+
+func (s *screenControl) screenshot(ctx context.Context, in workspace.ScreenshotInput) (workspace.ScreenshotResult, error) {
+	if s.desktop.Screen == nil {
+		return workspace.ScreenshotResult{}, unsupported("no screen capture")
+	}
+	displays, err := s.desktop.Screen.Displays(ctx)
+	if err != nil {
+		return workspace.ScreenshotResult{}, err
+	}
+	if len(displays) == 0 {
+		return workspace.ScreenshotResult{}, errors.New("this computer reports no display")
+	}
+	var area image.Rectangle
+	index := 0
+	switch {
+	case in.Region != nil && in.Display != nil:
+		return workspace.ScreenshotResult{}, callError(bridge.ErrorFailed, "Give display or region, not both: a region is part of the last screenshot, on its display.")
+	case in.Region != nil:
+		last, err := s.current(ctx)
+		if err != nil {
+			return workspace.ScreenshotResult{}, err
+		}
+		if area, err = last.region(*in.Region); err != nil {
+			return workspace.ScreenshotResult{}, err
+		}
+		index = last.display
+	default:
+		if in.Display != nil {
+			index = *in.Display
+		}
+		if index < 0 || index >= len(displays) {
+			return workspace.ScreenshotResult{}, callError(bridge.ErrorFailed, fmt.Sprintf("This computer has %d display(s), numbered 0–%d.", len(displays), len(displays)-1))
+		}
+		area = displays[index].Bounds
+	}
+	maxWidth := bounded(in.MaxWidth, workspace.DefaultScreenshotWidth, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
+	maxHeight := bounded(in.MaxHeight, workspace.DefaultScreenshotHeight, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
+	picture, err := s.desktop.Screen.Capture(ctx, area)
+	if err != nil {
+		return workspace.ScreenshotResult{}, err
+	}
+	width, height := fit(area.Size(), maxWidth, maxHeight)
+	scaled := image.NewRGBA(image.Rect(0, 0, width, height))
+	xdraw.CatmullRom.Scale(scaled, scaled.Bounds(), picture, picture.Bounds(), xdraw.Src, nil)
+	data, mediaType, err := encodeScreenshot(scaled, in.Format)
+	if err != nil {
+		return workspace.ScreenshotResult{}, err
+	}
+	shown := view{area: area, width: width, height: height, display: index}
+	s.view = &shown
+	result := workspace.ScreenshotResult{
+		MediaType: mediaType, Data: base64.StdEncoding.EncodeToString(data),
+		Width: width, Height: height, Scale: math.Round(shown.scale()*1000) / 1000, Display: index,
+		Displays: make([]workspace.Display, len(displays)),
+		Note:     fmt.Sprintf("click, move, drag and scroll take x 0–%d and y 0–%d in this screenshot's pixels until the next screenshot.", width-1, height-1),
+	}
+	for i, display := range displays {
+		result.Displays[i] = workspace.Display{Index: i, Width: display.Bounds.Dx(), Height: display.Bounds.Dy(), Primary: display.Primary}
+	}
+	return result, nil
+}
+
+// region is the screen area a region of this screenshot shows.
+func (v view) region(r workspace.Region) (image.Rectangle, error) {
+	if r.Width < 1 || r.Height < 1 || r.X < 0 || r.Y < 0 || r.X+r.Width > v.width || r.Y+r.Height > v.height {
+		return image.Rectangle{}, callError(bridge.ErrorFailed, fmt.Sprintf("The region must lie inside the last screenshot, which is %d×%d pixels.", v.width, v.height))
+	}
+	at := func(x, y int) image.Point {
+		return image.Pt(
+			v.area.Min.X+int(math.Round(float64(x)*float64(v.area.Dx())/float64(v.width))),
+			v.area.Min.Y+int(math.Round(float64(y)*float64(v.area.Dy())/float64(v.height))),
+		)
+	}
+	area := image.Rectangle{Min: at(r.X, r.Y), Max: at(r.X+r.Width, r.Y+r.Height)}
+	if area.Dx() < 1 || area.Dy() < 1 {
+		return image.Rectangle{}, callError(bridge.ErrorFailed, "The region is smaller than one point of the screen.")
+	}
+	return area, nil
+}
+
+// screenshotQualities are the JPEG qualities tried until the picture fits
+// workspace.MaximumScreenshotBytes.
+var screenshotQualities = []int{80, 65, 50, 35}
+
+func encodeScreenshot(picture image.Image, format string) ([]byte, string, error) {
+	limit := workspace.MaximumScreenshotBytes
+	if format == workspace.FormatPNG {
+		var out bytes.Buffer
+		if err := png.Encode(&out, picture); err != nil {
+			return nil, "", err
+		}
+		if out.Len() > limit {
+			return nil, "", callError(bridge.ErrorTooLarge, fmt.Sprintf("The PNG is %d KB, more than the %d KB a screenshot may be; use jpeg, a region, or a smaller maxWidth and maxHeight.",
+				out.Len()>>10, limit>>10))
+		}
+		return out.Bytes(), "image/png", nil
+	}
+	if format != "" && format != workspace.FormatJPEG {
+		return nil, "", callError(bridge.ErrorFailed, fmt.Sprintf("format must be %s or %s.", workspace.FormatJPEG, workspace.FormatPNG))
+	}
+	for _, quality := range screenshotQualities {
+		var out bytes.Buffer
+		if err := jpeg.Encode(&out, picture, &jpeg.Options{Quality: quality}); err != nil {
+			return nil, "", err
+		}
+		if out.Len() <= limit {
+			return out.Bytes(), "image/jpeg", nil
+		}
+	}
+	return nil, "", callError(bridge.ErrorTooLarge, "The screenshot is too large even at low quality; use a region or a smaller maxWidth and maxHeight.")
+}
+
+func (s *screenControl) readScreen(ctx context.Context, in workspace.ReadScreenInput) (workspace.ReadScreenResult, error) {
+	if in.Scope != "" && in.Scope != workspace.ScopeWindow && in.Scope != workspace.ScopeScreen {
+		return workspace.ReadScreenResult{}, callError(bridge.ErrorFailed, "scope must be window or screen.")
+	}
+	if s.desktop.Reader == nil {
+		return workspace.ReadScreenResult{}, unsupported("no accessibility tree")
+	}
+	shown, err := s.current(ctx)
+	if err != nil {
+		return workspace.ReadScreenResult{}, err
+	}
+	tree, err := s.desktop.Reader.Tree(ctx, in.Scope == workspace.ScopeScreen, bounded(in.MaxNodes, workspace.DefaultScreenNodes, 1, workspace.MaximumScreenNodes))
+	if err != nil {
+		return workspace.ReadScreenResult{}, err
+	}
+	result := workspace.ReadScreenResult{App: clip(tree.App), Window: clip(tree.Window), Truncated: tree.Truncated,
+		Nodes: make([]workspace.ScreenNode, 0, len(tree.Nodes)), Width: shown.width, Height: shown.height,
+		Scale: math.Round(shown.scale()*1000) / 1000}
+	for _, n := range tree.Nodes {
+		node := workspace.ScreenNode{Depth: n.Depth, Role: clip(n.Role), Name: clip(n.Name), Value: clip(n.Value), Focused: n.Focused, Disabled: n.Disabled}
+		if !n.Bounds.Empty() {
+			centre := n.Bounds.Min.Add(n.Bounds.Size().Div(2))
+			if x, y, ok := shown.fromScreen(centre); ok {
+				node.X, node.Y = &x, &y
+				node.Width = max(1, int(math.Round(float64(n.Bounds.Dx())/shown.scale())))
+				node.Height = max(1, int(math.Round(float64(n.Bounds.Dy())/shown.scale())))
+			}
+		}
+		result.Nodes = append(result.Nodes, node)
+	}
+	return result, nil
+}
+
+// clip trims text to workspace.ScreenTextBytes on a character boundary.
+func clip(text string) string {
+	text = strings.TrimSpace(text)
+	if len(text) <= workspace.ScreenTextBytes {
+		return text
+	}
+	cut := workspace.ScreenTextBytes
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + "…"
+}
+
+var done = workspace.DesktopActionResult{Success: true}
+
+// settle gives the app under the pointer a moment to react, as a person's
+// hand would: menus open on hover, and a drag needs motion between press
+// and release.
+func settle(ctx context.Context, wait time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(wait):
+		return nil
+	}
+}
+
+func (s *screenControl) point(ctx context.Context, x, y int) (image.Point, error) {
+	shown, err := s.current(ctx)
+	if err != nil {
+		return image.Point{}, err
+	}
+	return shown.toScreen(x, y)
+}
+
+func button(name string) (desktop.Button, error) {
+	switch name {
+	case "", workspace.ButtonLeft:
+		return desktop.ButtonLeft, nil
+	case workspace.ButtonRight:
+		return desktop.ButtonRight, nil
+	case workspace.ButtonMiddle:
+		return desktop.ButtonMiddle, nil
+	}
+	return 0, callError(bridge.ErrorFailed, "button must be left, right or middle.")
+}
+
+// hold presses keys in order and returns what releases them in reverse;
+// the release runs even when a later step fails, so no key stays down.
+func (s *screenControl) hold(ctx context.Context, keys []desktop.Key) (func(), error) {
+	var pressed []desktop.Key
+	release := func() {
+		for i := len(pressed) - 1; i >= 0; i-- {
+			_ = s.desktop.Input.Key(context.WithoutCancel(ctx), pressed[i], false)
+		}
+	}
+	for _, key := range keys {
+		if err := s.desktop.Input.Key(ctx, key, true); err != nil {
+			release()
+			return nil, err
+		}
+		pressed = append(pressed, key)
+	}
+	return release, nil
+}
+
+func (s *screenControl) click(ctx context.Context, in workspace.PointerInput) (workspace.DesktopActionResult, error) {
+	at, err := s.point(ctx, in.X, in.Y)
+	if err != nil {
+		return workspace.DesktopActionResult{}, err
+	}
+	which, err := button(in.Button)
+	if err != nil {
+		return workspace.DesktopActionResult{}, err
+	}
+	modifiers := make([]desktop.Key, 0, len(in.Modifiers))
+	for _, name := range in.Modifiers {
+		key, ok := keyNamed(name)
+		if !ok || !key.Modifier() {
+			return workspace.DesktopActionResult{}, callError(bridge.ErrorFailed, fmt.Sprintf("%q is not a modifier; use %s.", name, strings.Join(workspace.Modifiers, ", ")))
+		}
+		modifiers = append(modifiers, key)
+	}
+	clicks := bounded(in.Clicks, 1, 1, workspace.MaximumClicks)
+	if err := s.desktop.Input.MoveTo(ctx, at); err != nil {
+		return workspace.DesktopActionResult{}, err
+	}
+	if err := settle(ctx, 20*time.Millisecond); err != nil {
+		return workspace.DesktopActionResult{}, err
+	}
+	release, err := s.hold(ctx, modifiers)
+	if err != nil {
+		return workspace.DesktopActionResult{}, err
+	}
+	defer release()
+	for click := 1; click <= clicks; click++ {
+		if err := s.desktop.Input.Button(ctx, which, true, click); err != nil {
+			return workspace.DesktopActionResult{}, err
+		}
+		if err := s.desktop.Input.Button(context.WithoutCancel(ctx), which, false, click); err != nil {
+			return workspace.DesktopActionResult{}, err
+		}
+	}
+	return done, nil
+}
+
+func (s *screenControl) move(ctx context.Context, in workspace.PointerInput) (workspace.DesktopActionResult, error) {
+	at, err := s.point(ctx, in.X, in.Y)
+	if err != nil {
+		return workspace.DesktopActionResult{}, err
+	}
+	if err := s.desktop.Input.MoveTo(ctx, at); err != nil {
+		return workspace.DesktopActionResult{}, err
+	}
+	return done, nil
+}
+
+// dragSteps is how many moves a drag makes between press and release.
+const dragSteps = 12
+
+func (s *screenControl) drag(ctx context.Context, in workspace.PointerInput) (result workspace.DesktopActionResult, err error) {
+	from, err := s.point(ctx, in.X, in.Y)
+	if err != nil {
+		return workspace.DesktopActionResult{}, err
+	}
+	to, err := s.point(ctx, in.ToX, in.ToY)
+	if err != nil {
+		return workspace.DesktopActionResult{}, err
+	}
+	if err := s.desktop.Input.MoveTo(ctx, from); err != nil {
+		return workspace.DesktopActionResult{}, err
+	}
+	if err := s.desktop.Input.Button(ctx, desktop.ButtonLeft, true, 1); err != nil {
+		return workspace.DesktopActionResult{}, err
+	}
+	defer func() {
+		if releaseErr := s.desktop.Input.Button(context.WithoutCancel(ctx), desktop.ButtonLeft, false, 1); err == nil {
+			err = releaseErr
+		}
+	}()
+	for step := 1; step <= dragSteps; step++ {
+		if err := settle(ctx, 15*time.Millisecond); err != nil {
+			return workspace.DesktopActionResult{}, err
+		}
+		at := image.Pt(from.X+(to.X-from.X)*step/dragSteps, from.Y+(to.Y-from.Y)*step/dragSteps)
+		if err := s.desktop.Input.MoveTo(ctx, at); err != nil {
+			return workspace.DesktopActionResult{}, err
+		}
+	}
+	return done, nil
+}
+
+func (s *screenControl) scroll(ctx context.Context, in workspace.PointerInput) (workspace.DesktopActionResult, error) {
+	at, err := s.point(ctx, in.X, in.Y)
+	if err != nil {
+		return workspace.DesktopActionResult{}, err
+	}
+	amount := bounded(in.Amount, workspace.DefaultScrollAmount, 1, workspace.MaximumScrollAmount)
+	var dx, dy int
+	switch in.Direction {
+	case workspace.ScrollUp:
+		dy = -amount
+	case workspace.ScrollDown:
+		dy = amount
+	case workspace.ScrollLeft:
+		dx = -amount
+	case workspace.ScrollRight:
+		dx = amount
+	default:
+		return workspace.DesktopActionResult{}, callError(bridge.ErrorFailed, "direction must be up, down, left or right.")
+	}
+	if err := s.desktop.Input.MoveTo(ctx, at); err != nil {
+		return workspace.DesktopActionResult{}, err
+	}
+	if err := s.desktop.Input.Scroll(ctx, dx, dy); err != nil {
+		return workspace.DesktopActionResult{}, err
+	}
+	return done, nil
+}
+
+func (s *screenControl) typeText(ctx context.Context, in workspace.TypeInput) (workspace.DesktopActionResult, error) {
+	if in.Text == "" {
+		return workspace.DesktopActionResult{}, callError(bridge.ErrorFailed, "text is required.")
+	}
+	if count := utf8.RuneCountInString(in.Text); count > workspace.MaximumTypeText {
+		return workspace.DesktopActionResult{}, callError(bridge.ErrorTooLarge, fmt.Sprintf("The text is %d characters; type at most %d at a time.", count, workspace.MaximumTypeText))
+	}
+	if err := s.desktop.Input.Type(ctx, in.Text); err != nil {
+		return workspace.DesktopActionResult{}, err
+	}
+	return done, nil
+}
+
+func (s *screenControl) key(ctx context.Context, in workspace.KeyInput) (workspace.DesktopActionResult, error) {
+	keys, err := parseKeys(in.Keys)
+	if err != nil {
+		return workspace.DesktopActionResult{}, err
+	}
+	for range bounded(in.Repeat, 1, 1, workspace.MaximumKeyRepeat) {
+		release, err := s.hold(ctx, keys)
+		if err != nil {
+			return workspace.DesktopActionResult{}, err
+		}
+		release()
+	}
+	return done, nil
+}
+
+// keyAliases are other names people and models give keys.
+var keyAliases = map[string]string{
+	"control": "ctrl", "option": "alt", "opt": "alt",
+	"command": "cmd", "meta": "cmd", "super": "cmd", "win": "cmd", "windows": "cmd",
+	"return": "enter", "esc": "escape", "del": "delete", "spacebar": "space",
+	"pgup": "pageup", "pgdn": "pagedown", "page_up": "pageup", "page_down": "pagedown",
+	"arrowup": "up", "arrowdown": "down", "arrowleft": "left", "arrowright": "right",
+}
+
+// keyNamed is a named key: a modifier or one of workspace.NamedKeys.
+func keyNamed(name string) (desktop.Key, bool) {
+	name = strings.ToLower(name)
+	if alias, ok := keyAliases[name]; ok {
+		name = alias
+	}
+	for _, known := range append(append([]string{}, workspace.Modifiers...), workspace.NamedKeys...) {
+		if name == known {
+			return desktop.Key{Name: name}, true
+		}
+	}
+	return desktop.Key{}, false
+}
+
+// parseKeys reads a combination such as ctrl+shift+t: named keys, or
+// single characters (a letter is its key, whatever its case; shift is
+// explicit). "+" itself is the last key in ctrl++.
+func parseKeys(combination string) ([]desktop.Key, error) {
+	combination = strings.TrimSpace(combination)
+	var parts []string
+	switch {
+	case combination == "+":
+		parts = []string{"+"}
+	case strings.HasSuffix(combination, "++"):
+		parts = append(strings.Split(strings.TrimSuffix(combination, "++"), "+"), "+")
+	default:
+		parts = strings.Split(combination, "+")
+	}
+	keys := make([]desktop.Key, 0, len(parts))
+	for _, part := range parts {
+		if key, ok := keyNamed(part); ok {
+			keys = append(keys, key)
+			continue
+		}
+		if utf8.RuneCountInString(part) == 1 {
+			r, _ := utf8.DecodeRuneInString(part)
+			keys = append(keys, desktop.Key{Rune: unicode.ToLower(r)})
+			continue
+		}
+		return nil, callError(bridge.ErrorFailed, fmt.Sprintf("%q is not a key. Join keys with +, such as ctrl+c; keys are %s, %s, or a single character.",
+			part, strings.Join(workspace.Modifiers, ", "), strings.Join(workspace.NamedKeys, ", ")))
+	}
+	return keys, nil
+}

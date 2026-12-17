@@ -1,0 +1,222 @@
+package client
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/jpeg"
+	"strings"
+	"testing"
+
+	"github.com/axiom-studio/openseal/pkg/computer/bridge"
+	"github.com/axiom-studio/openseal/pkg/computer/desktop"
+	"github.com/axiom-studio/openseal/pkg/workspace"
+)
+
+// fakeDesktop records what the bridge asked of the screen, pointer and
+// keyboard.
+type fakeDesktop struct {
+	displays []desktop.Display
+	captured []image.Rectangle
+	events   []string
+	tree     desktop.Tree
+}
+
+func (f *fakeDesktop) Displays(context.Context) ([]desktop.Display, error) { return f.displays, nil }
+
+func (f *fakeDesktop) Capture(_ context.Context, area image.Rectangle) (image.Image, error) {
+	f.captured = append(f.captured, area)
+	return image.NewRGBA(image.Rectangle{Max: area.Size()}), nil
+}
+
+func (f *fakeDesktop) MoveTo(_ context.Context, at image.Point) error {
+	f.events = append(f.events, fmt.Sprintf("move %d,%d", at.X, at.Y))
+	return nil
+}
+
+func (f *fakeDesktop) Button(_ context.Context, button desktop.Button, down bool, click int) error {
+	f.events = append(f.events, fmt.Sprintf("button %d %v %d", button, down, click))
+	return nil
+}
+
+func (f *fakeDesktop) Scroll(_ context.Context, dx, dy int) error {
+	f.events = append(f.events, fmt.Sprintf("scroll %d,%d", dx, dy))
+	return nil
+}
+
+func (f *fakeDesktop) Key(_ context.Context, key desktop.Key, down bool) error {
+	f.events = append(f.events, fmt.Sprintf("key %s %v", key.Label(), down))
+	return nil
+}
+
+func (f *fakeDesktop) Type(_ context.Context, text string) error {
+	f.events = append(f.events, "type "+text)
+	return nil
+}
+
+func (f *fakeDesktop) Tree(context.Context, bool, int) (desktop.Tree, error) { return f.tree, nil }
+
+func newFakeScreen() (*screenControl, *fakeDesktop) {
+	fake := &fakeDesktop{displays: []desktop.Display{{Bounds: image.Rect(0, 0, 2560, 1600), Primary: true}, {Bounds: image.Rect(2560, 0, 4480, 1080)}}}
+	return newScreenControl(func() (Desktop, error) { return Desktop{Screen: fake, Input: fake, Reader: fake}, nil }), fake
+}
+
+func desktopCall(t *testing.T, s *screenControl, op string, args any) bridge.Result {
+	t.Helper()
+	encoded, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.execute(t.Context(), bridge.Call{ID: "c1", Op: op, Args: encoded})
+}
+
+func (f *fakeDesktop) took(t *testing.T, want ...string) {
+	t.Helper()
+	if strings.Join(f.events, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("events:\n%s\nwant:\n%s", strings.Join(f.events, "\n"), strings.Join(want, "\n"))
+	}
+	f.events = nil
+}
+
+func TestScreenshotStatesItsScaleAndClicksUseItsPixels(t *testing.T) {
+	s, fake := newFakeScreen()
+	result := desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	if !result.OK {
+		t.Fatalf("screenshot = %+v", result.Error)
+	}
+	var shot workspace.ScreenshotResult
+	if err := json.Unmarshal(result.Result, &shot); err != nil {
+		t.Fatal(err)
+	}
+	if shot.Width != 1280 || shot.Height != 800 || shot.Scale != 2 || shot.MediaType != "image/jpeg" || len(shot.Displays) != 2 || !shot.Displays[0].Primary {
+		t.Fatalf("screenshot = %+v", shot)
+	}
+	data, err := base64.StdEncoding.DecodeString(shot.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config, err := jpeg.DecodeConfig(strings.NewReader(string(data))); err != nil || config.Width != 1280 || config.Height != 800 {
+		t.Fatalf("picture = %+v, %v", config, err)
+	}
+
+	result = desktopCall(t, s, workspace.OpClick, map[string]any{"x": 640, "y": 400, "clicks": 2, "modifiers": []string{"cmd", "shift"}})
+	if !result.OK {
+		t.Fatalf("click = %+v", result.Error)
+	}
+	fake.took(t, "move 1281,801", "key cmd true", "key shift true",
+		"button 0 true 1", "button 0 false 1", "button 0 true 2", "button 0 false 2",
+		"key shift false", "key cmd false")
+
+	result = desktopCall(t, s, workspace.OpClick, map[string]any{"x": 1280, "y": 0})
+	if result.OK || !strings.Contains(result.Error.Message, "outside the last screenshot") {
+		t.Fatalf("click outside = %+v", result)
+	}
+}
+
+func TestRegionScreenshotZoomsAndMovesTheCoordinates(t *testing.T) {
+	s, fake := newFakeScreen()
+	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	result := desktopCall(t, s, workspace.OpScreenshot, map[string]any{"region": map[string]any{"x": 100, "y": 100, "width": 200, "height": 100}, "format": "png"})
+	if !result.OK {
+		t.Fatalf("region = %+v", result.Error)
+	}
+	if got := fake.captured[1]; got != image.Rect(200, 200, 600, 400) {
+		t.Fatalf("captured %v", got)
+	}
+	var shot workspace.ScreenshotResult
+	_ = json.Unmarshal(result.Result, &shot)
+	if shot.Width != 400 || shot.Height != 200 || shot.Scale != 1 || shot.MediaType != "image/png" {
+		t.Fatalf("region screenshot = %+v", shot)
+	}
+	desktopCall(t, s, workspace.OpMove, map[string]any{"x": 0, "y": 0})
+	fake.took(t, "move 200,200")
+
+	result = desktopCall(t, s, workspace.OpScreenshot, map[string]any{"display": 1, "region": map[string]any{"x": 0, "y": 0, "width": 1, "height": 1}})
+	if result.OK {
+		t.Fatal("display and region together must be refused")
+	}
+	desktopCall(t, s, workspace.OpScreenshot, map[string]any{"display": 1})
+	if got := fake.captured[len(fake.captured)-1]; got != image.Rect(2560, 0, 4480, 1080) {
+		t.Fatalf("display 1 captured %v", got)
+	}
+}
+
+func TestActionsBeforeAScreenshotUseTheDefaultView(t *testing.T) {
+	s, fake := newFakeScreen()
+	if result := desktopCall(t, s, workspace.OpScroll, map[string]any{"x": 0, "y": 799, "direction": "up", "amount": 4}); !result.OK {
+		t.Fatalf("scroll = %+v", result.Error)
+	}
+	fake.took(t, "move 1,1599", "scroll 0,-4")
+	if result := desktopCall(t, s, workspace.OpDrag, map[string]any{"x": 0, "y": 0, "toX": 10, "toY": 0}); !result.OK {
+		t.Fatalf("drag = %+v", result.Error)
+	}
+	if first, last := fake.events[1], fake.events[len(fake.events)-1]; first != "button 0 true 1" || last != "button 0 false 1" {
+		t.Fatalf("drag events = %v", fake.events)
+	}
+}
+
+func TestKeyCombinationsPressInOrderAndReleaseInReverse(t *testing.T) {
+	s, fake := newFakeScreen()
+	if result := desktopCall(t, s, workspace.OpKey, map[string]any{"keys": "Control+Shift+T", "repeat": 2}); !result.OK {
+		t.Fatalf("key = %+v", result.Error)
+	}
+	fake.took(t, "key ctrl true", "key shift true", "key t true", "key t false", "key shift false", "key ctrl false",
+		"key ctrl true", "key shift true", "key t true", "key t false", "key shift false", "key ctrl false")
+	if result := desktopCall(t, s, workspace.OpKey, map[string]any{"keys": "cmd++"}); !result.OK {
+		t.Fatalf("cmd++ = %+v", result.Error)
+	}
+	fake.took(t, "key cmd true", "key + true", "key + false", "key cmd false")
+	if result := desktopCall(t, s, workspace.OpKey, map[string]any{"keys": "hyper+x"}); result.OK || !strings.Contains(result.Error.Message, `"hyper" is not a key`) {
+		t.Fatalf("hyper+x = %+v", result)
+	}
+	if result := desktopCall(t, s, workspace.OpType, map[string]any{"text": "héllo\n"}); !result.OK {
+		t.Fatalf("type = %+v", result.Error)
+	}
+	fake.took(t, "type héllo\n")
+}
+
+func TestReadScreenPlacesElementsInTheLastScreenshot(t *testing.T) {
+	s, fake := newFakeScreen()
+	fake.tree = desktop.Tree{App: "Mail", Window: "Inbox", Nodes: []desktop.Node{
+		{Depth: 0, Role: "window", Name: "Inbox", Bounds: image.Rect(0, 0, 2560, 1600)},
+		{Depth: 1, Role: "button", Name: "Send", Bounds: image.Rect(100, 200, 140, 240), Focused: true},
+		{Depth: 1, Role: "text", Name: strings.Repeat("é", 300)},
+		{Depth: 1, Role: "button", Name: "Elsewhere", Bounds: image.Rect(3000, 10, 3010, 20)},
+	}}
+	result := desktopCall(t, s, workspace.OpReadScreen, map[string]any{})
+	if !result.OK {
+		t.Fatalf("read_screen = %+v", result.Error)
+	}
+	var read workspace.ReadScreenResult
+	_ = json.Unmarshal(result.Result, &read)
+	if read.App != "Mail" || read.Width != 1280 || read.Scale != 2 || len(read.Nodes) != 4 {
+		t.Fatalf("read = %+v", read)
+	}
+	send := read.Nodes[1]
+	if send.X == nil || *send.X != 60 || *send.Y != 110 || send.Width != 20 || !send.Focused {
+		t.Fatalf("send = %+v", send)
+	}
+	if len(read.Nodes[2].Name) > workspace.ScreenTextBytes+len("…") || read.Nodes[3].X != nil {
+		t.Fatalf("text not clipped or off-screen node placed: %+v", read.Nodes[2:])
+	}
+}
+
+func TestDesktopFailuresReadAsSentences(t *testing.T) {
+	none := newScreenControl(nil)
+	result := none.execute(t.Context(), bridge.Call{ID: "c", Op: workspace.OpScreenshot})
+	if result.OK || result.Error.Message != "Seeing and using the screen is not supported on this computer." {
+		t.Fatalf("no desktop = %+v", result.Error)
+	}
+	failing := newScreenControl(func() (Desktop, error) { return Desktop{}, errors.New("the bridge sees no graphical session") })
+	if result := failing.execute(t.Context(), bridge.Call{ID: "c", Op: workspace.OpClick}); result.Error.Message != "The bridge sees no graphical session." {
+		t.Fatalf("open failure = %+v", result.Error)
+	}
+	fake := &fakeDesktop{displays: []desktop.Display{{Bounds: image.Rect(0, 0, 100, 100), Primary: true}}}
+	readOnly := newScreenControl(func() (Desktop, error) { return Desktop{Screen: fake}, nil })
+	if result := readOnly.execute(t.Context(), bridge.Call{ID: "c", Op: workspace.OpType, Args: json.RawMessage(`{"text":"x"}`)}); result.OK || !strings.Contains(result.Error.Message, "not supported") {
+		t.Fatalf("no input = %+v", result.Error)
+	}
+}

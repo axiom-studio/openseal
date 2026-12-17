@@ -1,14 +1,16 @@
 // Package client is the bridge that runs on a person's computer: it
 // long-polls a host for calls and answers them (Serve), running commands and
 // reading, writing and listing files only inside the folders the person
-// allowed. How it reaches the host is a Transport; how it is kept running is
+// allowed, and seeing and using the screen when the binary hands it a
+// Desktop. How it reaches the host is a Transport; how it is kept running is
 // a ServiceManager.
 //
 // pair.go, api.go and config.go are one host's pairing, Transport and
 // config folder; they leave this package once that host has its own.
 //
-// It imports only the standard library and pkg/computer/bridge, so the
-// bridge builds with CGO_ENABLED=0 for every platform.
+// It imports no platform backend and no cgo, so it builds with
+// CGO_ENABLED=0 for every platform; the binary picks the screen backend
+// (pkg/computer/desktop/...).
 package client
 
 import (
@@ -20,6 +22,7 @@ import (
 	"time"
 
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
+	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
 // Concurrency is how many calls run at once.
@@ -61,9 +64,13 @@ type ServeOptions struct {
 	// paths and contents are never logged.
 	Log io.Writer
 	// Execute runs a call; when nil, Present for a present call (sending
-	// its files through the Transport) and the package Execute for every
-	// other.
+	// its files through the Transport), the Desktop for a desktop
+	// operation, and the package Execute for every other.
 	Execute func(context.Context, bridge.Call) bridge.Result
+	// Desktop opens this computer's screen control on the first desktop
+	// operation, and again after it fails; nil when this binary has none,
+	// so those operations fail as not supported.
+	Desktop func() (Desktop, error)
 	// Backoff is the first wait after a failed poll; 1s when zero.
 	Backoff time.Duration
 	// Heartbeat is how often to tell the host this computer is still there
@@ -77,9 +84,14 @@ type ServeOptions struct {
 func Serve(ctx context.Context, host Transport, options ServeOptions) error {
 	execute := options.Execute
 	if execute == nil {
+		screen := newScreenControl(options.Desktop)
+		defer screen.close()
 		execute = func(ctx context.Context, call bridge.Call) bridge.Result {
-			if call.Op == bridge.OpPresent {
+			switch {
+			case call.Op == bridge.OpPresent:
 				return Present(ctx, call, host)
+			case workspace.DesktopOp(call.Op):
+				return screen.execute(ctx, call)
 			}
 			return Execute(ctx, call)
 		}
