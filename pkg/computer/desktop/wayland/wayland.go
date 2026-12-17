@@ -70,6 +70,16 @@ func Open() (*Desktop, error) {
 	return &Desktop{conn: conn}, nil
 }
 
+// RemoteDesktop reports whether the desktop portal offers the
+// RemoteDesktop portal this backend drives input through. Some do not
+// (xdg-desktop-portal-hyprland and -wlr among them); the binary then
+// drives input another way or not at all.
+func (w *Desktop) RemoteDesktop(ctx context.Context) bool {
+	var version dbus.Variant
+	err := w.conn.Object(portalName, portalPath).CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, portalRemote, "version").Store(&version)
+	return err == nil
+}
+
 func (w *Desktop) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
