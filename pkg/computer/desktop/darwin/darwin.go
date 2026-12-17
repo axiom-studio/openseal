@@ -47,7 +47,7 @@ static void post_mouse(CGEventType type, double x, double y, CGMouseButton butto
 // post_scroll turns the wheel: dy notches down and dx right when positive.
 // macOS's wheel 1 scrolls up and wheel 2 left when positive.
 static void post_scroll(int dy, int dx, CGEventFlags flags) {
-	CGEventRef event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine, 2, -dy, -dx);
+	CGEventRef event = CGEventCreateScrollWheelEvent2(NULL, kCGScrollEventUnitLine, 2, -dy, -dx, 0);
 	if (!event) return;
 	CGEventSetFlags(event, flags);
 	CGEventPost(kCGHIDEventTap, event);
@@ -266,6 +266,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 	"unsafe"
@@ -301,8 +302,16 @@ var (
 // first time it is missing.
 func screenAllowed() bool { return C.screen_access(1) != 0 }
 
+// inputAsked is whether the bridge already showed macOS's Accessibility
+// prompt; it shows once per run, and every later call only checks.
+var inputAsked atomic.Bool
+
 func requireInput() error {
-	if C.input_access(1) == 0 {
+	ask := C.int(0)
+	if !inputAsked.Swap(true) {
+		ask = 1
+	}
+	if C.input_access(ask) == 0 {
 		return errAccessibility
 	}
 	return nil
