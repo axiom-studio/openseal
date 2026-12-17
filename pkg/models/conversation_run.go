@@ -54,6 +54,10 @@ const (
 	// message asked for (ChannelMessage.ServiceTier). Every subagent of the
 	// Run inherits it (InheritServiceTier).
 	ServiceTierContextKey = "serviceTier"
+	// SentFromComputerContextKey is the person's computer the Run's trigger
+	// message was sent from (ChannelMessage.SentFromComputerID). Every
+	// subagent of the Run inherits it (InheritSentFromComputer).
+	SentFromComputerContextKey = "sentFromComputerId"
 )
 
 // RunServiceTier is the provider service tier the host asked for on run, or
@@ -79,6 +83,32 @@ func InheritServiceTier(source *AgentRun, context map[string]interface{}) map[st
 		context = map[string]interface{}{}
 	}
 	context[ServiceTierContextKey] = tier
+	return context
+}
+
+// RunSentFromComputer is the id of the person's computer the work was asked
+// from, or "" when it was not asked from one.
+func RunSentFromComputer(run *AgentRun) string {
+	if run == nil {
+		return ""
+	}
+	id, _ := run.Context[SentFromComputerContextKey].(string)
+	return strings.TrimSpace(id)
+}
+
+// InheritSentFromComputer sets a child Run's context to the computer its
+// source Run was asked from: a subagent works for the same person at the
+// same computer. A branch cannot name a computer of its own.
+func InheritSentFromComputer(source *AgentRun, context map[string]interface{}) map[string]interface{} {
+	id := RunSentFromComputer(source)
+	if id == "" {
+		delete(context, SentFromComputerContextKey)
+		return context
+	}
+	if context == nil {
+		context = map[string]interface{}{}
+	}
+	context[SentFromComputerContextKey] = id
 	return context
 }
 

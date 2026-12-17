@@ -56,6 +56,9 @@ func AgentRunRequest(conversation *models.Conversation, message *models.ChannelM
 	if tier := strings.TrimSpace(message.ServiceTier); tier != "" {
 		request.Context[models.ServiceTierContextKey] = tier
 	}
+	if computer := strings.TrimSpace(message.SentFromComputerID); computer != "" {
+		request.Context[models.SentFromComputerContextKey] = computer
+	}
 	if models.VoiceCallStartedMessage(message) {
 		request.Context["voiceCallStarted"] = true
 	}

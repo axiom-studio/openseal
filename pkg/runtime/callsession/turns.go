@@ -42,7 +42,7 @@ func (s *Service) PostTurn(ctx context.Context, req TurnRequest) (*models.Channe
 	}
 	message := req.Message
 	message.CallSessionID, message.ResponseMode, message.Provisional = session.ID, spokenResponseMode, req.Provisional
-	message.ServiceTier = session.ServiceTier
+	message.ServiceTier, message.SentFromComputerID = session.ServiceTier, session.SentFromComputerID
 	if req.Provisional {
 		// The turn record exists before the message, so the Run the message
 		// starts always finds what to wait on.
@@ -152,7 +152,7 @@ func (s *Service) postReplacement(ctx context.Context, provisional *models.Chann
 		result, err := s.conversations.PostChannelMessage(ctx, conversation.PostChannelMessageRequest{
 			Scope: provisional.Scope, ConversationID: provisional.ConversationID, ExpectedRevision: current.Revision,
 			Sender: provisional.Sender, SenderDisplayName: provisional.SenderDisplayName, Intent: provisional.Intent, Content: content,
-			ResponseMode: spokenResponseMode, ServiceTier: provisional.ServiceTier, Audience: provisional.Audience, Mentions: provisional.Mentions, References: provisional.References,
+			ResponseMode: spokenResponseMode, ServiceTier: provisional.ServiceTier, SentFromComputerID: provisional.SentFromComputerID, Audience: provisional.Audience, Mentions: provisional.Mentions, References: provisional.References,
 			RequiresResponse: provisional.RequiresResponse, CallSessionID: provisional.CallSessionID,
 			IdempotencyKey: replacementKey(provisional.IdempotencyKey),
 		})

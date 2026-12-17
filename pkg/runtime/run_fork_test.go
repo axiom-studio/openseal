@@ -235,3 +235,38 @@ func TestRunForkCoordinatorInheritsServiceTier(t *testing.T) {
 		}
 	}
 }
+
+// Every child works for the person at the computer the source Run was asked
+// from, and a branch cannot name another one.
+func TestRunForkCoordinatorInheritsSentFromComputer(t *testing.T) {
+	store := kerneltest.NewStore(t)
+	scope := models.Scope{Kind: "tenant", ID: "7"}
+	source, err := portfolio.NewService(store).CreateAgentRun(t.Context(), models.CreateAgentRunRequest{
+		Scope: scope, Owner: models.ObjectiveOwner{Type: models.OwnerTypeTeam, ID: "research-team"}, AssignedAgentID: "lead", Goal: "Open the browser", Source: models.RunSourceManual,
+		Context: map[string]interface{}{models.SentFromComputerContextKey: "computer-2"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := agentrun.NewScheduler(store).ClaimNext(t.Context(), agentrun.ClaimRequest{Scope: scope, WorkerID: "worker", LeaseDuration: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := agentrun.NewRunForkCoordinator(store).Create(t.Context(), agentrun.CreateRunForkRequest{
+		Scope: scope, SourceRunID: source.ID, ExpectedSourceRevision: claimed.Revision, WorkerID: "worker", ForkID: "computer-wave",
+		Policy: models.RunDependencyPolicy{Mode: models.FanInModeAll, FailureMode: models.DependencyFailureFailFast},
+		Branches: []agentrun.RunForkBranch{
+			{ID: "self", Goal: "Open the browser", Context: map[string]interface{}{}, Checkpoint: map[string]interface{}{}},
+			{ID: "other", AssignedAgentID: "researcher-a", Goal: "Check the page", Context: map[string]interface{}{models.SentFromComputerContextKey: "computer-1"}, Checkpoint: map[string]interface{}{}},
+		},
+		ContinuationCheckpoint: map[string]interface{}{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, child := range created.Children {
+		if got := models.RunSentFromComputer(child); got != "computer-2" {
+			t.Fatalf("child %s computer = %q, want the source's computer-2", child.ID, got)
+		}
+	}
+}

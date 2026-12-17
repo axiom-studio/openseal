@@ -76,12 +76,16 @@ type CallSession struct {
 	// ServiceTier is the provider service tier the host asks for on the
 	// session's Runs ("" = the provider's default), e.g. for a client where
 	// latency matters most. Every turn carries it (ChannelMessage.ServiceTier).
-	ServiceTier    string            `json:"serviceTier,omitempty"`
-	Status         CallSessionStatus `json:"status"`
-	StartMessageID string            `json:"startMessageId,omitempty"`
-	EndMessageID   string            `json:"endMessageId,omitempty"`
-	EndReason      string            `json:"endReason,omitempty"`
-	Summary        *CallSummary      `json:"summary,omitempty"`
+	ServiceTier string `json:"serviceTier,omitempty"`
+	// SentFromComputerID is the person's own computer whose app placed the
+	// call, set by the host from the caller's verified session. Every turn
+	// carries it (ChannelMessage.SentFromComputerID).
+	SentFromComputerID string            `json:"sentFromComputerId,omitempty"`
+	Status             CallSessionStatus `json:"status"`
+	StartMessageID     string            `json:"startMessageId,omitempty"`
+	EndMessageID       string            `json:"endMessageId,omitempty"`
+	EndReason          string            `json:"endReason,omitempty"`
+	Summary            *CallSummary      `json:"summary,omitempty"`
 	// Cuts are the Agent replies a listener cut off by talking over them,
 	// with how much of each was heard.
 	Cuts      []CallReplyCut `json:"cuts,omitempty"`
@@ -145,6 +149,9 @@ func (s *CallSession) Validate() error {
 	}
 	if s.BrowserSessionID != "" && !IsValidOpaqueIdentifier(s.BrowserSessionID, 128) {
 		return fmt.Errorf("%w: browser session id must be portable", ErrInvalidCallSession)
+	}
+	if s.SentFromComputerID != "" && !IsValidOpaqueIdentifier(s.SentFromComputerID, 128) {
+		return fmt.Errorf("%w: the computer a call was placed from must be a portable id", ErrInvalidCallSession)
 	}
 	for _, id := range []string{s.StartMessageID, s.EndMessageID} {
 		if id != "" && !IsValidOpaqueIdentifier(id, 128) {

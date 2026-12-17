@@ -922,6 +922,9 @@ var (
 	ResolveTeamHandoffRequest                 = conversation.ResolveTeamHandoffRequest
 	ConversationTaskAcknowledgmentMessageID   = models.ConversationTaskAcknowledgmentMessageID
 	FindConversationTaskResultMessage         = conversationrun.FindConversationTaskResultMessage
+	// RunSentFromComputer is the person's computer a Run's work was asked
+	// from (ChannelMessage.SentFromComputerID), "" when none.
+	RunSentFromComputer = models.RunSentFromComputer
 )
 
 const (

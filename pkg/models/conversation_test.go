@@ -114,3 +114,34 @@ func TestChannelMessageFilesOnly(t *testing.T) {
 		t.Fatalf("comment without text = %v, want invalid", err)
 	}
 }
+
+// Only a person sends from a computer: their own message, or a host line
+// they started, such as a call's greeting.
+func TestChannelMessageSentFromComputer(t *testing.T) {
+	at := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	message := func(sender ConversationParticipantType, computer string) *ChannelMessage {
+		return &ChannelMessage{
+			ID: "m_1", Scope: Scope{Kind: "tenant", ID: "1"}, ConversationID: "c_1", Sequence: 1,
+			Sender: ConversationParticipant{Type: sender, ID: "u_7"}, Intent: MessageIntentQuestion, Content: "Open Chrome",
+			Audience: ConversationAudience{Kind: ConversationAudienceChannel}, SentFromComputerID: computer, CreatedAt: at,
+		}
+	}
+	if err := message(ConversationParticipantUser, "computer-2").Validate(); err != nil {
+		t.Fatalf("a person's message from their computer refused: %v", err)
+	}
+	if err := message(ConversationParticipantAgent, "computer-2").Validate(); !errors.Is(err, ErrInvalidConversation) {
+		t.Fatalf("an Agent's message from a computer = %v, want invalid", err)
+	}
+	if err := message(ConversationParticipantUser, "../computer").Validate(); !errors.Is(err, ErrInvalidConversation) {
+		t.Fatalf("a computer id with a path = %v, want invalid", err)
+	}
+	line := message(ConversationParticipantService, "computer-2")
+	line.Intent = MessageIntentUpdate
+	if err := line.Validate(); !errors.Is(err, ErrInvalidConversation) {
+		t.Fatalf("a service line nobody started = %v, want invalid", err)
+	}
+	line.Initiator = &ConversationParticipant{Type: ConversationParticipantUser, ID: "u_7"}
+	if err := line.Validate(); err != nil {
+		t.Fatalf("a call greeting the person started refused: %v", err)
+	}
+}

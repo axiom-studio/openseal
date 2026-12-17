@@ -354,6 +354,11 @@ type ChannelMessage struct {
 	// default). Only the host sets it, e.g. for a client where latency
 	// matters most.
 	ServiceTier string `json:"serviceTier,omitempty"`
+	// SentFromComputerID is the person's own computer (Computers) whose app
+	// the message was sent from. Only the host sets it, from the sender's
+	// verified session, never from client input; it tells the Agent which
+	// computer the person is at.
+	SentFromComputerID string `json:"sentFromComputerId,omitempty"`
 	// ContributionKey is a privacy-safe, normalized semantic claim identifier
 	// used to suppress paraphrased pile-ons (for example rollout-owner:agent-37).
 	// It is user-visible metadata, never hidden reasoning.
@@ -749,6 +754,16 @@ func (m *ChannelMessage) Validate() error {
 	}
 	if !validConversationMessageIntent(m.Intent) || len(m.Content) > 65536 {
 		return fmt.Errorf("%w: valid intent and content of at most 64 KiB are required", ErrInvalidConversation)
+	}
+	if m.SentFromComputerID != "" {
+		// A person's own message, or a host line a person started (a call's
+		// greeting): only a person sends from their computer.
+		if m.Sender.Type != ConversationParticipantUser && m.Initiator == nil {
+			return fmt.Errorf("%w: only a person's message is sent from a computer", ErrInvalidConversation)
+		}
+		if !IsValidOpaqueIdentifier(m.SentFromComputerID, 128) {
+			return fmt.Errorf("%w: the computer a message was sent from must be a portable id", ErrInvalidConversation)
+		}
 	}
 	if m.BuilderParameters != nil {
 		if m.Sender.Type != ConversationParticipantUser {
