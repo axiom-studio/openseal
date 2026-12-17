@@ -191,7 +191,7 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 		MoveFile:      workspace.ChangeResult{Success: true, ChangedPaths: []string{"/Users/k/a.md", "/Users/k/b.md"}},
 		RunCommand:    workspace.CommandResult{ExitStatus: 1, Stderr: "boom", DurationMs: 12},
 		Present:       map[string]interface{}{"artifactRefs": []interface{}{map[string]interface{}{"id": "file-1", "version": 1, "path": "computers/studio-mac/q3.pdf"}}},
-		Screenshot: workspace.ScreenshotResult{MediaType: "image/jpeg", Data: "aGk=", Width: 1280, Height: 800, Scale: 1.5, Display: 0,
+		Screenshot: workspace.ScreenshotResult{ModelMedia: workspace.ModelMedia{MediaType: "image/jpeg", ContentBase64: "aGk="}, Width: 1280, Height: 800, Scale: 1.5, Display: 0,
 			Displays: []workspace.Display{{Index: 0, Width: 1920, Height: 1200, Primary: true}}, Note: "x and y are this screenshot's pixels."},
 		ReadScreen: workspace.ReadScreenResult{App: "Safari", Window: "Start", Width: 1280, Height: 800, Scale: 1.5,
 			Nodes: []workspace.ScreenNode{{Depth: 0, Role: "window", Name: "Start"}, {Depth: 1, Role: "button", Name: "Back", X: &x, Y: &y, Width: 20, Height: 20, Focused: true}}},
@@ -203,6 +203,25 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 		bound := &skill.BoundAction{Definition: d, Binding: binding, Action: d.Actions[action]}
 		if err := catalog.ValidateOutput(t.Context(), bound, asMap(t, output)); err != nil {
 			t.Errorf("%s: %v", action, err)
+		}
+	}
+}
+
+// A screenshot reaches the model as an image (modelMedia), and only the
+// newest of a display stays one: the older ones become a one-line note.
+func TestScreenshotIsModelMediaSupersededByDisplay(t *testing.T) {
+	action := SkillDefinition().Actions[Screenshot]
+	if action.Supersedes == nil || len(action.Supersedes.KeyFields) != 1 || action.Supersedes.KeyFields[0] != "display" {
+		t.Fatalf("screenshot supersedes = %+v, want keyed by display", action.Supersedes)
+	}
+	output := asMap(t, workspace.ScreenshotResult{ModelMedia: workspace.ModelMedia{MediaType: "image/png", ContentBase64: "aGk="}, Width: 1, Height: 1, Scale: 1})
+	media, _ := output["modelMedia"].(map[string]interface{})
+	if media["mediaType"] != "image/png" || media["contentBase64"] != "aGk=" || output["data"] != nil {
+		t.Fatalf("screenshot output = %v, want the picture under modelMedia", output)
+	}
+	for _, name := range Actions() {
+		if name != Screenshot && SkillDefinition().Actions[name].Supersedes != nil {
+			t.Errorf("%s supersedes its earlier results", name)
 		}
 	}
 }

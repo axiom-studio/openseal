@@ -169,18 +169,27 @@ type Display struct {
 	Primary bool `json:"primary"`
 }
 
-// ScreenshotResult answers screenshot. Data is the picture, base64. Width
-// and Height are its pixels, the space every later x and y is in; Scale is
-// how many screen points one of its pixels covers.
+// ScreenshotResult answers screenshot. ModelMedia is the picture, in the
+// kernel's modelMedia shape: the run loop turns it into an image the model
+// sees, not text it reads. Width and Height are its pixels, the space every
+// later x and y is in; Scale is how many screen points one of its pixels
+// covers.
 type ScreenshotResult struct {
-	MediaType string    `json:"mediaType"`
-	Data      string    `json:"data"`
-	Width     int       `json:"width"`
-	Height    int       `json:"height"`
-	Scale     float64   `json:"scale"`
-	Display   int       `json:"display"`
-	Displays  []Display `json:"displays"`
-	Note      string    `json:"note"`
+	ModelMedia ModelMedia `json:"modelMedia"`
+	Width      int        `json:"width"`
+	Height     int        `json:"height"`
+	Scale      float64    `json:"scale"`
+	Display    int        `json:"display"`
+	Displays   []Display  `json:"displays"`
+	Note       string     `json:"note"`
+}
+
+// ModelMedia is an image an action result hands the model: the output's
+// modelMedia field, which the run loop splits off the result and shows the
+// model as an image.
+type ModelMedia struct {
+	MediaType     string `json:"mediaType"`
+	ContentBase64 string `json:"contentBase64"`
 }
 
 // ScreenNode is one element on screen. X and Y are its centre and Width and
@@ -361,8 +370,11 @@ func desktopOutputSchema(op string) map[string]interface{} {
 	}
 	switch op {
 	case OpScreenshot:
-		return object([]interface{}{"mediaType", "data", "width", "height", "scale", "display", "displays"}, map[string]interface{}{
-			"mediaType": str, "data": str, "width": integer, "height": integer, "scale": number, "display": integer, "note": str,
+		return object([]interface{}{"modelMedia", "width", "height", "scale", "display", "displays"}, map[string]interface{}{
+			"modelMedia": object([]interface{}{"mediaType", "contentBase64"}, map[string]interface{}{
+				"mediaType": map[string]interface{}{"type": "string", "enum": []interface{}{"image/jpeg", "image/png"}}, "contentBase64": str,
+			}),
+			"width": integer, "height": integer, "scale": number, "display": integer, "note": str,
 			"displays": map[string]interface{}{"type": "array", "items": object([]interface{}{"index", "width", "height", "primary"}, map[string]interface{}{
 				"index": integer, "width": integer, "height": integer, "primary": boolean,
 			})},

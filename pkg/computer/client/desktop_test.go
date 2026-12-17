@@ -91,10 +91,10 @@ func TestScreenshotStatesItsScaleAndClicksUseItsPixels(t *testing.T) {
 	if err := json.Unmarshal(result.Result, &shot); err != nil {
 		t.Fatal(err)
 	}
-	if shot.Width != 1280 || shot.Height != 800 || shot.Scale != 2 || shot.MediaType != "image/jpeg" || len(shot.Displays) != 2 || !shot.Displays[0].Primary {
+	if shot.Width != 1280 || shot.Height != 800 || shot.Scale != 2 || shot.ModelMedia.MediaType != "image/jpeg" || len(shot.Displays) != 2 || !shot.Displays[0].Primary {
 		t.Fatalf("screenshot = %+v", shot)
 	}
-	data, err := base64.StdEncoding.DecodeString(shot.Data)
+	data, err := base64.StdEncoding.DecodeString(shot.ModelMedia.ContentBase64)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestRegionScreenshotZoomsAndMovesTheCoordinates(t *testing.T) {
 	}
 	var shot workspace.ScreenshotResult
 	_ = json.Unmarshal(result.Result, &shot)
-	if shot.Width != 400 || shot.Height != 200 || shot.Scale != 1 || shot.MediaType != "image/png" {
+	if shot.Width != 400 || shot.Height != 200 || shot.Scale != 1 || shot.ModelMedia.MediaType != "image/png" {
 		t.Fatalf("region screenshot = %+v", shot)
 	}
 	desktopCall(t, s, workspace.OpMove, map[string]any{"x": 0, "y": 0})

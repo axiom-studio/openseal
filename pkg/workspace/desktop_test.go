@@ -61,7 +61,7 @@ func TestDesktopOperationsDescribeCoordinatesForTheModel(t *testing.T) {
 		t.Errorf("screenshot must say its scale and that later coordinates are its pixels: %q", screenshot.Description)
 	}
 	required := screenshot.OutputSchema["required"].([]interface{})
-	for _, field := range []string{"width", "height", "scale", "data", "mediaType"} {
+	for _, field := range []string{"width", "height", "scale", "modelMedia"} {
 		found := false
 		for _, name := range required {
 			found = found || name == field

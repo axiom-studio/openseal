@@ -224,6 +224,13 @@ func SkillDefinition() *skill.Definition {
 		// The same change again is a next step, as on the secure VM: a
 		// second click on the same spot is no duplicate.
 		action.Repeatable = operation.Repeatable
+		if operation.Op == Screenshot {
+			// Only the newest screenshot of a display stays an image in the
+			// model's view; older ones become a one-line note. Coordinates
+			// are in the newest one anyway, and each picture is most of a
+			// step's input.
+			action.Supersedes = &skill.ResultSupersession{KeyFields: []string{"display"}}
+		}
 		actions[operation.Op] = action
 	}
 	return &skill.Definition{

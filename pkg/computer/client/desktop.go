@@ -330,10 +330,13 @@ func (s *screenControl) screenshot(ctx context.Context, in workspace.ScreenshotI
 	shown := view{area: area, width: width, height: height, display: index}
 	s.view = &shown
 	result := workspace.ScreenshotResult{
-		MediaType: mediaType, Data: base64.StdEncoding.EncodeToString(data),
-		Width: width, Height: height, Scale: math.Round(shown.scale()*1000) / 1000, Display: index,
-		Displays: make([]workspace.Display, len(displays)),
-		Note:     fmt.Sprintf("click, move, drag and scroll take x 0–%d and y 0–%d in this screenshot's pixels until the next screenshot.", width-1, height-1),
+		ModelMedia: workspace.ModelMedia{MediaType: mediaType, ContentBase64: base64.StdEncoding.EncodeToString(data)},
+		Width:      width,
+		Height:     height,
+		Scale:      math.Round(shown.scale()*1000) / 1000,
+		Display:    index,
+		Displays:   make([]workspace.Display, len(displays)),
+		Note:       fmt.Sprintf("click, move, drag and scroll take x 0–%d and y 0–%d in this screenshot's pixels until the next screenshot.", width-1, height-1),
 	}
 	for i, display := range displays {
 		result.Displays[i] = workspace.Display{Index: i, Width: display.Bounds.Dx(), Height: display.Bounds.Dy(), Primary: display.Primary}
