@@ -28,7 +28,7 @@ func Execute(ctx context.Context, call bridge.Call) bridge.Result {
 	if call.DeadlineUnixMs > 0 {
 		deadline := call.Deadline()
 		if !time.Now().Before(deadline) {
-			return failed(call.ID, callError(bridge.ErrorTimeout, "The call arrived after HelloSeal stopped waiting for it."))
+			return failed(call.ID, callError(bridge.ErrorTimeout, "The call arrived after the host stopped waiting for it."))
 		}
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithDeadline(ctx, deadline)
@@ -63,7 +63,7 @@ func Execute(ctx context.Context, call bridge.Call) bridge.Result {
 	case workspace.OpRunCommand:
 		output, err = runCommand(ctx, m.allowed, args)
 	default:
-		err = callError(bridge.ErrorFailed, fmt.Sprintf("This version of helloseal-bridge cannot run %q. Update it and run helloseal-bridge start again.", call.Op))
+		err = callError(bridge.ErrorFailed, fmt.Sprintf("This version of the bridge cannot run %q. Update the bridge on this computer and start it again.", call.Op))
 	}
 	if err != nil {
 		return failed(call.ID, asCallError(err))
@@ -79,7 +79,7 @@ func failed(id string, err *bridge.CallError) bridge.Result {
 	return bridge.Result{ID: id, Error: err}
 }
 
-// asCallError carries an operation's failure to HelloSeal with the text a
+// asCallError carries an operation's failure to the host with the text a
 // chat would show.
 func asCallError(err error) *bridge.CallError {
 	var callErr *bridge.CallError

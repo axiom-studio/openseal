@@ -121,7 +121,7 @@ func TestPresentChecksEveryPathBeforeSendingAny(t *testing.T) {
 		t.Fatalf("too large = %+v", result.Error)
 	}
 	if result := present(t, w, &recordingUploader{fail: &StatusError{Status: http.StatusConflict, Body: "this call is no longer waiting for a result"}}, good); result.Error == nil ||
-		result.Error.Message != "Could not send "+good+" to HelloSeal: this call is no longer waiting for a result" {
+		result.Error.Message != "Could not send "+good+" to the host: this call is no longer waiting for a result" {
 		t.Fatalf("refused upload = %+v", result.Error)
 	}
 	if result := Present(context.Background(), bridge.Call{ID: "c", Op: bridge.OpPresent, Args: json.RawMessage(`{"paths":[]}`), Folders: w.folders}, upload); result.OK {

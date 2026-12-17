@@ -252,12 +252,12 @@ func serve(ctx context.Context, store client.Store, config client.Config, out io
 		return fail(err)
 	}
 	fmt.Fprintf(out, "HelloSeal bridge running for %s. Press Ctrl+C to stop.\n", config.Name)
-	err = client.Serve(ctx, client.NewAPI(config.Server, config.ComputerID, key), client.ServeOptions{Log: out})
+	err = client.Serve(ctx, client.NewAPI(config.Server, config.ComputerID, key), client.ServeOptions{Host: "HelloSeal", Log: out})
 	if errors.Is(err, client.ErrDisconnected) {
 		// HelloSeal no longer knows this computer, so its key is useless.
 		// Forgetting it tells the background service to stop restarting.
 		_ = store.Delete()
-		fmt.Fprintln(os.Stderr, client.ErrDisconnected.Error())
+		fmt.Fprintln(os.Stderr, client.DisconnectedText)
 		return client.ExitNotConnected
 	}
 	if err != nil {

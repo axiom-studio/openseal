@@ -1,3 +1,14 @@
+// Package client is the bridge that runs on a person's computer: it
+// long-polls a host for calls and answers them (Serve), running commands and
+// reading, writing and listing files only inside the folders the person
+// allowed. How it reaches the host is a Transport; how it is kept running is
+// a ServiceManager.
+//
+// pair.go, api.go and config.go are one host's pairing, Transport and
+// config folder; they leave this package once that host has its own.
+//
+// It imports only the standard library and pkg/computer/bridge, so the
+// bridge builds with CGO_ENABLED=0 for every platform.
 package client
 
 import (
@@ -20,30 +31,55 @@ const resultTimeout = time.Minute
 // maxBackoff bounds the wait between polls after a network error.
 const maxBackoff = 30 * time.Second
 
+// ErrDisconnected means the host no longer knows this computer: it was
+// disconnected there, or its key no longer matches. A Transport returns an
+// error that is ErrDisconnected (errors.Is), worded for its host; Serve
+// returns that error.
+var ErrDisconnected = errors.New("this computer was disconnected from the host")
+
+// Transport is how the bridge reaches its host.
+type Transport interface {
+	// Next waits up to wait seconds for a call. It returns nil when none
+	// came.
+	Next(ctx context.Context, wait int) (*bridge.Call, error)
+	// Heartbeat tells the host this computer is still there without
+	// claiming a call, for while every call slot is busy.
+	Heartbeat(ctx context.Context) error
+	// PostResult answers a call.
+	PostResult(ctx context.Context, result bridge.Result) error
+	// Uploader sends the files of a present call.
+	Uploader
+	// ServerOffset is how far the host's clock is ahead of this computer's.
+	ServerOffset() time.Duration
+}
+
 // ServeOptions tune Serve; the zero value is the real bridge.
 type ServeOptions struct {
+	// Host names the host in log lines; "the host" when empty.
+	Host string
 	// Log receives one line per call and per connection problem. Commands,
 	// paths and contents are never logged.
 	Log io.Writer
 	// Execute runs a call; when nil, Present for a present call (sending
-	// its files through the API) and the package Execute for every other.
+	// its files through the Transport) and the package Execute for every
+	// other.
 	Execute func(context.Context, bridge.Call) bridge.Result
 	// Backoff is the first wait after a failed poll; 1s when zero.
 	Backoff time.Duration
-	// Heartbeat is how often to tell HelloSeal this computer is still there
+	// Heartbeat is how often to tell the host this computer is still there
 	// while every slot is busy; bridge.HeartbeatSeconds when zero.
 	Heartbeat time.Duration
 }
 
 // Serve long-polls for calls and answers them, up to Concurrency at a time,
-// until ctx ends (nil) or HelloSeal no longer knows this computer
-// (ErrDisconnected).
-func Serve(ctx context.Context, api *API, options ServeOptions) error {
+// until ctx ends (nil) or the host no longer knows this computer (an error
+// that is ErrDisconnected).
+func Serve(ctx context.Context, host Transport, options ServeOptions) error {
 	execute := options.Execute
 	if execute == nil {
 		execute = func(ctx context.Context, call bridge.Call) bridge.Result {
 			if call.Op == bridge.OpPresent {
-				return Present(ctx, call, api)
+				return Present(ctx, call, host)
 			}
 			return Execute(ctx, call)
 		}
@@ -51,6 +87,10 @@ func Serve(ctx context.Context, api *API, options ServeOptions) error {
 	log := options.Log
 	if log == nil {
 		log = io.Discard
+	}
+	name := options.Host
+	if name == "" {
+		name = "the host"
 	}
 	first := options.Backoff
 	if first <= 0 {
@@ -71,28 +111,28 @@ func Serve(ctx context.Context, api *API, options ServeOptions) error {
 	backoff := first
 	online := false
 	for {
-		// Take a slot before polling, so a fifth call waits on HelloSeal
+		// Take a slot before polling, so a fifth call waits on the host
 		// rather than being claimed and left idle here.
 		select {
 		case slots <- struct{}{}:
 		case <-ctx.Done():
 			return serveEnd(ctx)
 		default:
-			if err := waitForSlot(ctx, api, slots, heartbeat, log); err != nil {
+			if err := waitForSlot(ctx, host, name, slots, heartbeat, log); err != nil {
 				return err
 			}
 		}
-		call, err := api.Next(ctx, bridge.LongPollSeconds)
+		call, err := host.Next(ctx, bridge.LongPollSeconds)
 		if err != nil {
 			<-slots
 			if errors.Is(err, ErrDisconnected) {
-				return ErrDisconnected
+				return err
 			}
 			if ctx.Err() != nil {
 				return serveEnd(ctx)
 			}
 			if online {
-				fmt.Fprintf(log, "Lost the connection to HelloSeal (%v). Retrying...\n", err)
+				fmt.Fprintf(log, "Lost the connection to %s (%v). Retrying...\n", name, err)
 				online = false
 			}
 			select {
@@ -112,9 +152,9 @@ func Serve(ctx context.Context, api *API, options ServeOptions) error {
 			<-slots
 			continue
 		}
-		// The deadline is on HelloSeal's clock; run against this one's.
+		// The deadline is on the host's clock; run against this one's.
 		if call.DeadlineUnixMs > 0 {
-			call.DeadlineUnixMs -= api.ServerOffset().Milliseconds()
+			call.DeadlineUnixMs -= host.ServerOffset().Milliseconds()
 		}
 		running.Add(1)
 		go func(call bridge.Call) {
@@ -124,9 +164,9 @@ func Serve(ctx context.Context, api *API, options ServeOptions) error {
 			result := execute(ctx, call)
 			postCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), resultTimeout)
 			defer stop()
-			if err := api.PostResult(postCtx, result); err != nil {
+			if err := host.PostResult(postCtx, result); err != nil {
 				if errors.Is(err, ErrDisconnected) {
-					cancel(ErrDisconnected)
+					cancel(err)
 					return
 				}
 				fmt.Fprintf(log, "%s: could not send the result: %v\n", call.Op, err)
@@ -142,10 +182,10 @@ func Serve(ctx context.Context, api *API, options ServeOptions) error {
 }
 
 // waitForSlot waits until a call slot frees, sending a heartbeat every
-// interval meanwhile: HelloSeal only hears from a computer when it polls,
+// interval meanwhile: the host only hears from a computer when it polls,
 // and long commands in every slot must not make it look offline. It returns
 // nil with a slot taken, or Serve's result when Serve must end.
-func waitForSlot(ctx context.Context, api *API, slots chan struct{}, interval time.Duration, log io.Writer) error {
+func waitForSlot(ctx context.Context, host Transport, name string, slots chan struct{}, interval time.Duration, log io.Writer) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -155,21 +195,21 @@ func waitForSlot(ctx context.Context, api *API, slots chan struct{}, interval ti
 		case <-ctx.Done():
 			return serveEnd(ctx)
 		case <-ticker.C:
-			err := api.Heartbeat(ctx)
+			err := host.Heartbeat(ctx)
 			switch {
 			case errors.Is(err, ErrDisconnected):
-				return ErrDisconnected
+				return err
 			case err != nil && ctx.Err() == nil:
 				// The next heartbeat or poll tries again.
-				fmt.Fprintf(log, "Could not reach HelloSeal (%v). Retrying...\n", err)
+				fmt.Fprintf(log, "Could not reach %s (%v). Retrying...\n", name, err)
 			}
 		}
 	}
 }
 
 func serveEnd(ctx context.Context) error {
-	if errors.Is(context.Cause(ctx), ErrDisconnected) {
-		return ErrDisconnected
+	if cause := context.Cause(ctx); errors.Is(cause, ErrDisconnected) {
+		return cause
 	}
 	return nil
 }

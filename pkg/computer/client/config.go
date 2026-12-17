@@ -1,10 +1,3 @@
-// Package client is the helloseal-bridge binary that runs on a person's computer.
-// It pairs with HelloSeal through a device-code flow (Pair), then long-polls
-// for calls and answers them (Serve), running commands and reading, writing
-// and listing files only inside the folders the person allowed.
-//
-// It imports only the standard library and pkg/computer/bridge, so the
-// helloseal-bridge binary builds with CGO_ENABLED=0 for every platform.
 package client
 
 import (
@@ -32,6 +25,9 @@ const (
 	configFile = "computer.json"
 	keyFile    = "key"
 )
+
+// DisconnectedText is ErrDisconnected as HelloSeal's bridge words it.
+const DisconnectedText = "This computer was disconnected. Run helloseal-bridge connect."
 
 // ErrNotConnected is returned when this computer has no saved connection.
 var ErrNotConnected = errors.New("this computer is not connected; run helloseal-bridge connect")
@@ -117,6 +113,10 @@ func (s Store) KeyOrCreate() (ed25519.PrivateKey, error) {
 	}
 	return key, nil
 }
+
+// ConfigPath is computer.json, which exists while this computer is
+// connected.
+func (s Store) ConfigPath() string { return filepath.Join(s.Dir, configFile) }
 
 // Delete removes the saved connection and key.
 func (s Store) Delete() error {

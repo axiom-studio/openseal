@@ -18,9 +18,14 @@ import (
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
 )
 
-// ErrDisconnected means HelloSeal no longer knows this computer: it was
+// errDisconnected is ErrDisconnected in HelloSeal's words: it was
 // disconnected in Settings, or its key no longer matches.
-var ErrDisconnected = errors.New("This computer was disconnected. Run helloseal-bridge connect.")
+var errDisconnected error = disconnectedError{}
+
+type disconnectedError struct{}
+
+func (disconnectedError) Error() string        { return DisconnectedText }
+func (disconnectedError) Is(target error) bool { return target == ErrDisconnected }
 
 const (
 	maxCallBytes     = 8 << 20
@@ -28,7 +33,8 @@ const (
 	resultAttempts   = 3
 )
 
-// API talks to the bridge routes of one HelloSeal server.
+// API talks to the bridge routes of one HelloSeal server; it is the bridge's
+// Transport to HelloSeal.
 type API struct {
 	// Base is <server>/rest/v1/helloseal/bridge.
 	Base       string
@@ -42,6 +48,8 @@ type API struct {
 	// of its last answer; 0 while within clockTolerance.
 	offsetMs atomic.Int64
 }
+
+var _ Transport = (*API)(nil)
 
 // clockTolerance is the clock difference ServerOffset ignores: a Date
 // header is only accurate to the second.
@@ -85,7 +93,8 @@ func (a *API) DevicePoll(ctx context.Context, deviceCode string) (bridge.DeviceP
 }
 
 // Next waits up to wait for a call. It returns nil when none came, and
-// ErrDisconnected when HelloSeal no longer knows this computer.
+// an error that is ErrDisconnected when HelloSeal no longer knows this
+// computer.
 func (a *API) Next(ctx context.Context, wait int) (*bridge.Call, error) {
 	var call bridge.Call
 	if err := a.do(ctx, http.MethodGet, bridge.PathNext, "wait="+strconv.Itoa(wait), nil, true, &call); err != nil {
@@ -229,7 +238,7 @@ func (a *API) answer(response *http.Response, signed bool) error {
 	case response.StatusCode == http.StatusNoContent:
 		return errNoContent
 	case signed && (response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusNotFound):
-		return ErrDisconnected
+		return errDisconnected
 	case response.StatusCode < 200 || response.StatusCode > 299:
 		text, _ := io.ReadAll(io.LimitReader(response.Body, 4<<10))
 		return &StatusError{Status: response.StatusCode, Body: errorMessage(text)}

@@ -12,8 +12,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
-// Uploader sends the bytes of one file of a present call to HelloSeal. The
-// API is the real one.
+// Uploader sends the bytes of one file of a present call to the host.
 type Uploader interface {
 	Upload(ctx context.Context, callID string, index int, path string, size int64, mediaType string) error
 }
@@ -25,7 +24,7 @@ func Present(ctx context.Context, call bridge.Call, upload Uploader) bridge.Resu
 	if call.DeadlineUnixMs > 0 {
 		deadline := call.Deadline()
 		if !time.Now().Before(deadline) {
-			return failed(call.ID, callError(bridge.ErrorTimeout, "The call arrived after HelloSeal stopped waiting for it."))
+			return failed(call.ID, callError(bridge.ErrorTimeout, "The call arrived after the host stopped waiting for it."))
 		}
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithDeadline(ctx, deadline)
@@ -94,7 +93,7 @@ func megabytes(size int64) string {
 // errFileChanged means a file changed size while it was being sent.
 var errFileChanged = errors.New("it changed while it was being sent; try again")
 
-// uploadError says in plain words why a file did not reach HelloSeal.
+// uploadError says in plain words why a file did not reach the host.
 func uploadError(path string, err error) *bridge.CallError {
 	var callErr *bridge.CallError
 	var status *StatusError
@@ -102,11 +101,11 @@ func uploadError(path string, err error) *bridge.CallError {
 	case errors.As(err, &callErr):
 		return callErr
 	case errors.Is(err, context.DeadlineExceeded):
-		return callError(bridge.ErrorTimeout, "Sending "+path+" took longer than HelloSeal waits; try a smaller file or a faster connection.")
+		return callError(bridge.ErrorTimeout, "Sending "+path+" took longer than the host waits; try a smaller file or a faster connection.")
 	case missing(err):
 		return asCallError(workspace.NotFound(path))
 	case errors.As(err, &status) && status.Body != "":
-		return callError(bridge.ErrorFailed, "Could not send "+path+" to HelloSeal: "+status.Body)
+		return callError(bridge.ErrorFailed, "Could not send "+path+" to the host: "+status.Body)
 	}
-	return callError(bridge.ErrorFailed, fmt.Sprintf("Could not send %s to HelloSeal: %v", path, err))
+	return callError(bridge.ErrorFailed, fmt.Sprintf("Could not send %s to the host: %v", path, err))
 }

@@ -13,7 +13,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
-// deadlineMargin leaves time to answer before HelloSeal stops waiting.
+// deadlineMargin leaves time to answer before the host stops waiting.
 const deadlineMargin = 5 * time.Second
 
 func runCommand(ctx context.Context, allowed folders, args map[string]interface{}) (workspace.CommandResult, error) {
