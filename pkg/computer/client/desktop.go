@@ -302,6 +302,18 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 			return nil, err
 		}
 		return s.after(ctx, in.Screenshot), nil
+	case workspace.OpAct:
+		var in workspace.ActInput
+		if err := decodeArgs(call, &in); err != nil {
+			return nil, err
+		}
+		steps, err := s.act(ctx, in)
+		if err != nil {
+			return nil, err
+		}
+		result := s.after(ctx, in.Screenshot)
+		result.Steps = steps
+		return result, nil
 	case workspace.OpClick, workspace.OpMove, workspace.OpDrag, workspace.OpScroll:
 		var in workspace.PointerInput
 		if err := decodeArgs(call, &in); err != nil {

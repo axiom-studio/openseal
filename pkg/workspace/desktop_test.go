@@ -116,3 +116,24 @@ func TestInputActionsOfferTheScreenshotAfterThem(t *testing.T) {
 		}
 	}
 }
+
+func TestActTellsTheModelWhenToUseIt(t *testing.T) {
+	operations := DesktopOperations(ComputerTarget("computer", map[string]interface{}{"type": "string"}))
+	act := operations[len(operations)-1]
+	if act.Op != OpAct || act.Reads {
+		t.Fatalf("last operation = %s", act.Op)
+	}
+	for _, phrase := range []string{"in one go", "in order", "same turn run at the same time", "consequential", "stop at the first that fails"} {
+		if !strings.Contains(act.Description, phrase) {
+			t.Errorf("act description lacks %q: %s", phrase, act.Description)
+		}
+	}
+	steps := act.InputSchema["properties"].(map[string]interface{})["steps"].(map[string]interface{})
+	if steps["maxItems"] != MaximumActSteps {
+		t.Errorf("steps maxItems = %v", steps["maxItems"])
+	}
+	op := steps["items"].(map[string]interface{})["properties"].(map[string]interface{})["op"].(map[string]interface{})
+	if len(op["enum"].([]interface{})) != len(ActStepOps) {
+		t.Errorf("op enum = %v", op["enum"])
+	}
+}

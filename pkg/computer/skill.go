@@ -47,6 +47,8 @@ const (
 	Scroll     = workspace.OpScroll
 	Type       = workspace.OpType
 	Key        = workspace.OpKey
+	// Act runs several input steps in order in one call.
+	Act = workspace.OpAct
 
 	// Present hands files from the computer into the chat. It is no machine
 	// operation (a chat's files are already in the chat); the bridge runs it
@@ -101,6 +103,11 @@ const (
 	// first one may wait for the person to allow screen sharing or remote
 	// control.
 	DesktopOpTimeout = 60 * time.Second
+	// ActOpTimeout is how long the bridge has for act: the first step may
+	// wait for permission as DesktopOpTimeout allows, and each of its
+	// workspace.MaximumActSteps steps may type a long text or wait for the
+	// person to let a consequential step go ahead.
+	ActOpTimeout = DesktopOpTimeout + workspace.MaximumActSteps*12*time.Second
 	// ListComputersTimeout bounds list_computers, which the host answers.
 	ListComputersTimeout = 30 * time.Second
 	// DeadlineSlack is added to an op's own timeout to get the deadline the
@@ -115,6 +122,8 @@ func OpTimeout(op string) time.Duration {
 		return workspace.ChatCommandSeconds * time.Second
 	case Present:
 		return PresentOpTimeout
+	case Act:
+		return ActOpTimeout
 	}
 	if workspace.DesktopOp(op) {
 		return DesktopOpTimeout

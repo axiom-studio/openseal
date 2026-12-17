@@ -1,6 +1,9 @@
 package workspace
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // The desktop operations see and drive a person's own computer: its screen,
 // pointer and keyboard. Only a computer offers them (the openseal.computer
@@ -25,10 +28,18 @@ const (
 	OpScroll     = "scroll"
 	OpType       = "type"
 	OpKey        = "key"
+	// OpAct runs several input steps in order in one call.
+	OpAct = "act"
+	// OpWait is a step of act only: a pause between steps.
+	OpWait = "wait"
 )
 
 // DesktopOps are the desktop operations in the order tools list them.
-var DesktopOps = []string{OpScreenshot, OpReadScreen, OpClick, OpMove, OpDrag, OpScroll, OpType, OpKey}
+var DesktopOps = []string{OpScreenshot, OpReadScreen, OpClick, OpMove, OpDrag, OpScroll, OpType, OpKey, OpAct}
+
+// ActStepOps are the ops an act step may have, in the order its schema
+// lists them.
+var ActStepOps = []string{OpClick, OpMove, OpDrag, OpScroll, OpType, OpKey, OpWait}
 
 // DesktopOpReads reports whether a desktop op only looks at the screen. The
 // others move the pointer or type, and change the computer.
@@ -73,6 +84,9 @@ const (
 	// MaximumTypeText bounds type's text; MaximumKeyRepeat key's repeat.
 	MaximumTypeText  = 5000
 	MaximumKeyRepeat = 50
+	// MaximumActSteps bounds act's steps, and MaximumWaitMs a wait step.
+	MaximumActSteps = 10
+	MaximumWaitMs   = 5000
 )
 
 // Screenshot formats.
@@ -170,6 +184,46 @@ type KeyInput struct {
 	Screenshot    *bool  `json:"screenshot,omitempty"`
 }
 
+// ActStep is one step of act: Op and the arguments of the action of that
+// op (Ms for a wait).
+type ActStep struct {
+	Op            string   `json:"op"`
+	X             int      `json:"x"`
+	Y             int      `json:"y"`
+	ToX           int      `json:"toX"`
+	ToY           int      `json:"toY"`
+	Button        string   `json:"button,omitempty"`
+	Clicks        int      `json:"clicks,omitempty"`
+	Modifiers     []string `json:"modifiers,omitempty"`
+	Direction     string   `json:"direction,omitempty"`
+	Amount        int      `json:"amount,omitempty"`
+	Text          string   `json:"text,omitempty"`
+	Keys          string   `json:"keys,omitempty"`
+	Repeat        int      `json:"repeat,omitempty"`
+	Consequential bool     `json:"consequential,omitempty"`
+	Ms            int      `json:"ms,omitempty"`
+}
+
+// Pointer is the step as click, move, drag or scroll take it.
+func (s ActStep) Pointer() PointerInput {
+	return PointerInput{X: s.X, Y: s.Y, ToX: s.ToX, ToY: s.ToY, Button: s.Button, Clicks: s.Clicks, Modifiers: s.Modifiers,
+		Direction: s.Direction, Amount: s.Amount, Consequential: s.Consequential}
+}
+
+// Typing is the step as type takes it.
+func (s ActStep) Typing() TypeInput { return TypeInput{Text: s.Text} }
+
+// Press is the step as key takes it.
+func (s ActStep) Press() KeyInput {
+	return KeyInput{Keys: s.Keys, Repeat: s.Repeat, Consequential: s.Consequential}
+}
+
+// ActInput is act's input.
+type ActInput struct {
+	Steps      []ActStep `json:"steps"`
+	Screenshot *bool     `json:"screenshot,omitempty"`
+}
+
 // WantsScreenshot is whether an input action's caller wants the screenshot
 // after it: unless it said false.
 func WantsScreenshot(screenshot *bool) bool { return screenshot == nil || *screenshot }
@@ -240,6 +294,9 @@ type ReadScreenResult struct {
 // asked for none), or why it could not be taken.
 type DesktopActionResult struct {
 	Success bool `json:"success"`
+	// Steps is how many steps act did: all of them, since it fails at the
+	// first that fails.
+	Steps int `json:"steps,omitempty"`
 	*ScreenshotResult
 	ScreenshotError string `json:"screenshotError,omitempty"`
 }
@@ -314,6 +371,12 @@ func desktopDescription(op string) string {
 		return "Press a key or a combination on the person's computer, such as enter, escape, ctrl+c, cmd+space or ctrl+shift+t. " +
 			"Join keys with +. Modifiers: ctrl, shift, alt, cmd (Command on macOS, the Windows or Super key elsewhere). Keys: a single letter, digit or symbol, or " +
 			strings.Join(NamedKeys, ", ") + "."
+	case OpAct:
+		return fmt.Sprintf("Do several steps on the person's screen in one go, in order: use it for steps you are sure of, such as click a field, type, press enter. "+
+			"It is much faster than a call per step. Calls in the same turn run at the same time, so steps that must happen in order go in one act. "+
+			"Each step has an op (click, move, drag, scroll, type, key or wait) and that action's arguments: x and y in the last screenshot's pixels, text, keys and so on; wait pauses ms milliseconds, at most %d. "+
+			"Mark a step that sends, submits, deletes or pays consequential, as with click and key. At most %d steps; they stop at the first that fails, and the error says which.",
+			MaximumWaitMs, MaximumActSteps)
 	}
 	return ""
 }
@@ -397,12 +460,41 @@ func desktopInput(op string) map[string]interface{} {
 		properties["repeat"] = map[string]interface{}{"type": "integer", "minimum": 1, "maximum": MaximumKeyRepeat, "default": 1,
 			"description": "How many times to press it, such as 3 for down three times."}
 		properties["consequential"] = consequentialProperty()
+	case OpAct:
+		required = []interface{}{"steps"}
+		properties["steps"] = map[string]interface{}{"type": "array", "minItems": 1, "maxItems": MaximumActSteps, "items": actStepSchema(integer, enum, coordinate)}
 	}
 	schema := map[string]interface{}{"type": "object", "additionalProperties": false, "properties": properties}
 	if required != nil {
 		schema["required"] = required
 	}
 	return schema
+}
+
+// actStepSchema is one act step: an op and the arguments of its action,
+// each optional here and checked by the computer.
+func actStepSchema(integer func(int, int, string) map[string]interface{}, enum func(...string) map[string]interface{},
+	coordinate func(string) map[string]interface{}) map[string]interface{} {
+	button := enum(ButtonLeft, ButtonRight, ButtonMiddle)
+	button["default"] = ButtonLeft
+	properties := map[string]interface{}{
+		"op":            enum(ActStepOps...),
+		"x":             coordinate("Horizontal position (start of a drag)"),
+		"y":             coordinate("Vertical position (start of a drag)"),
+		"toX":           coordinate("A drag's horizontal end"),
+		"toY":           coordinate("A drag's vertical end"),
+		"button":        button,
+		"clicks":        integer(1, MaximumClicks, "click: 2 for a double click."),
+		"modifiers":     map[string]interface{}{"type": "array", "uniqueItems": true, "maxItems": len(Modifiers), "items": enum(Modifiers...), "description": "click: keys held during the click."},
+		"direction":     enum(ScrollUp, ScrollDown, ScrollLeft, ScrollRight),
+		"amount":        integer(1, MaximumScrollAmount, "scroll: wheel notches."),
+		"text":          map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumTypeText, "description": "type: the text."},
+		"keys":          map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 64, "description": "key: a key or combination such as enter or ctrl+c."},
+		"repeat":        integer(1, MaximumKeyRepeat, "key: how many times."),
+		"consequential": consequentialProperty(),
+		"ms":            integer(1, MaximumWaitMs, "wait: how long, in milliseconds."),
+	}
+	return map[string]interface{}{"type": "object", "additionalProperties": false, "required": []interface{}{"op"}, "properties": properties}
 }
 
 func desktopOutputSchema(op string) map[string]interface{} {
@@ -437,6 +529,9 @@ func desktopOutputSchema(op string) map[string]interface{} {
 	properties := map[string]interface{}{"success": boolean, "screenshotError": str}
 	for name, property := range desktopOutputSchema(OpScreenshot)["properties"].(map[string]interface{}) {
 		properties[name] = property
+	}
+	if op == OpAct {
+		properties["steps"] = integer
 	}
 	return object([]interface{}{"success"}, properties)
 }

@@ -137,7 +137,13 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 		Drag:          {"x": 10, "y": 10, "toX": 400, "toY": 300},
 		Scroll:        {"x": 640, "y": 400, "direction": "down", "amount": 5},
 		Type:          {"text": "Hello, world"},
-		Key:           {"keys": "ctrl+shift+t", "repeat": 2},
+		Key:           {"keys": "ctrl+shift+t", "repeat": 2, "screenshot": false},
+		Act: {"steps": []interface{}{
+			map[string]interface{}{"op": "click", "x": 640, "y": 400},
+			map[string]interface{}{"op": "type", "text": "hello"},
+			map[string]interface{}{"op": "wait", "ms": 200},
+			map[string]interface{}{"op": "key", "keys": "enter", "consequential": true},
+		}},
 	}
 	for action, input := range valid {
 		if err := catalog.ValidateDefinitionInput(t.Context(), d.ID, d.Version, source, action, input); err != nil {
@@ -159,6 +165,7 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 		Scroll:        {"x": 1, "y": 1},
 		Type:          {"text": ""},
 		Key:           {"keys": "ctrl+ c"},
+		Act:           {"steps": []interface{}{map[string]interface{}{"op": "launch"}}},
 	}
 	tooMany := make([]interface{}, 11)
 	for i := range tooMany {
@@ -200,6 +207,7 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 			Width: 1280, Height: 800, Scale: 1.5, Displays: []workspace.Display{{Index: 0, Width: 1920, Height: 1200, Primary: true}}, Note: "x and y are this screenshot's pixels."}},
 		Key:  workspace.DesktopActionResult{Success: true},
 		Type: workspace.DesktopActionResult{Success: true, ScreenshotError: "The screen did not answer in time."},
+		Act:  workspace.DesktopActionResult{Success: true, Steps: 3},
 	}
 	binding := &skill.Binding{ID: "computer"}
 	for action, output := range outputs {
@@ -261,5 +269,32 @@ func TestBridgeRunsEveryActionButListComputers(t *testing.T) {
 func TestComputerBindingsHoldAConnection(t *testing.T) {
 	if !skill.BindingHoldsConnection(&skill.Binding{SkillID: SkillID}) {
 		t.Fatalf("a %s binding must count as a connection, so Team members and connection-free activations leave it out", SkillID)
+	}
+}
+
+// act holds at most MaximumActSteps steps, and the bridge gets long enough
+// for each to type a long text or wait for the person's Cancel.
+func TestActIsBoundedAndHasTimeForEveryStep(t *testing.T) {
+	steps := make([]interface{}, workspace.MaximumActSteps+1)
+	for i := range steps {
+		steps[i] = map[string]interface{}{"op": "key", "keys": "tab"}
+	}
+	d := SkillDefinition()
+	catalog := skill.NewCatalog()
+	if err := catalog.Register(t.Context(), d); err != nil {
+		t.Fatal(err)
+	}
+	source := skill.DefinitionSourceIdentity(d)
+	if err := catalog.ValidateDefinitionInput(t.Context(), d.ID, d.Version, source, Act, map[string]interface{}{"steps": steps}); err == nil {
+		t.Errorf("act accepted %d steps", len(steps))
+	}
+	if err := catalog.ValidateDefinitionInput(t.Context(), d.ID, d.Version, source, Act, map[string]interface{}{"steps": steps[:2]}); err != nil {
+		t.Errorf("act refused two steps: %v", err)
+	}
+	if OpTimeout(Act) < DesktopOpTimeout+workspace.MaximumActSteps*10*time.Second {
+		t.Errorf("act timeout %v is too short for its steps", OpTimeout(Act))
+	}
+	if Reads(Act) || !BridgeOp(Act) {
+		t.Error("act drives the screen: the bridge runs it, under the approval setting")
 	}
 }
