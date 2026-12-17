@@ -312,3 +312,35 @@ func TestWithoutAConfirmerConsequentialStepsRun(t *testing.T) {
 	}
 	fake.took(t, "key enter true", "key enter false")
 }
+
+func TestScaleToKeepsAPictureOfTheRightSize(t *testing.T) {
+	picture := image.NewRGBA(image.Rect(0, 0, 1280, 800))
+	if scaleTo(picture, 1280, 800) != image.Image(picture) {
+		t.Error("a picture already 1280×800 must not be scaled again")
+	}
+	if got := scaleTo(image.NewRGBA(image.Rect(0, 0, 3840, 2400)), 1280, 800).Bounds().Size(); got != image.Pt(1280, 800) {
+		t.Errorf("scaled size = %v", got)
+	}
+}
+
+func TestBoxShrinkAveragesBlocks(t *testing.T) {
+	// A 4×2 picture of white and black columns halves to mid grey.
+	picture := image.NewRGBA(image.Rect(0, 0, 4, 2))
+	for y := range 2 {
+		for x := range 4 {
+			v := uint8(0)
+			if x%2 == 0 {
+				v = 200
+			}
+			i := picture.PixOffset(x, y)
+			copy(picture.Pix[i:i+4], []uint8{v, v, v, 255})
+		}
+	}
+	small := boxShrink(picture, 2)
+	if small.Bounds().Size() != image.Pt(2, 1) {
+		t.Fatalf("size = %v", small.Bounds().Size())
+	}
+	if got := small.RGBAAt(1, 0); got.R != 100 || got.A != 255 {
+		t.Errorf("pixel = %+v, want grey 100", got)
+	}
+}

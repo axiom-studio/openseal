@@ -358,9 +358,7 @@ func (s *screenControl) screenshot(ctx context.Context, in workspace.ScreenshotI
 		return workspace.ScreenshotResult{}, err
 	}
 	width, height := fit(area.Size(), maxWidth, maxHeight)
-	scaled := image.NewRGBA(image.Rect(0, 0, width, height))
-	xdraw.CatmullRom.Scale(scaled, scaled.Bounds(), picture, picture.Bounds(), xdraw.Src, nil)
-	data, mediaType, err := encodeScreenshot(scaled, in.Format)
+	data, mediaType, err := encodeScreenshot(scaleTo(picture, width, height), in.Format)
 	if err != nil {
 		return workspace.ScreenshotResult{}, err
 	}
@@ -379,6 +377,57 @@ func (s *screenControl) screenshot(ctx context.Context, in workspace.ScreenshotI
 		result.Displays[i] = workspace.Display{Index: i, Width: display.Bounds.Dx(), Height: display.Bounds.Dy(), Primary: display.Primary}
 	}
 	return result, nil
+}
+
+// scaleTo is picture at width × height. A picture already that size is
+// used as it is. A large one is first averaged down by a whole factor,
+// which is cheap and keeps small text legible, and the rest is
+// interpolated: a high-quality filter over a full-resolution capture
+// costs more than the capture itself.
+func scaleTo(picture image.Image, width, height int) image.Image {
+	size := picture.Bounds().Size()
+	if size.X == width && size.Y == height {
+		return picture
+	}
+	if rgba, ok := picture.(*image.RGBA); ok {
+		if factor := min(size.X/width, size.Y/height); factor >= 2 {
+			picture = boxShrink(rgba, factor)
+		}
+	}
+	scaled := image.NewRGBA(image.Rect(0, 0, width, height))
+	xdraw.ApproxBiLinear.Scale(scaled, scaled.Bounds(), picture, picture.Bounds(), xdraw.Src, nil)
+	return scaled
+}
+
+// boxShrink averages each factor × factor block of picture into one
+// pixel; a part block at the right or bottom edge is dropped.
+func boxShrink(picture *image.RGBA, factor int) *image.RGBA {
+	bounds := picture.Bounds()
+	out := image.NewRGBA(image.Rect(0, 0, bounds.Dx()/factor, bounds.Dy()/factor))
+	width := out.Rect.Dx()
+	area := uint32(factor * factor)
+	sums := make([]uint32, width*4)
+	for y := 0; y < out.Rect.Dy(); y++ {
+		clear(sums)
+		for dy := 0; dy < factor; dy++ {
+			row := picture.Pix[picture.PixOffset(bounds.Min.X, bounds.Min.Y+y*factor+dy):]
+			for x := 0; x < width; x++ {
+				block := row[x*factor*4 : (x+1)*factor*4]
+				sum := sums[x*4 : x*4+4 : x*4+4]
+				for i := 0; i < len(block); i += 4 {
+					sum[0] += uint32(block[i])
+					sum[1] += uint32(block[i+1])
+					sum[2] += uint32(block[i+2])
+					sum[3] += uint32(block[i+3])
+				}
+			}
+		}
+		pix := out.Pix[y*out.Stride : y*out.Stride+width*4]
+		for i, sum := range sums {
+			pix[i] = uint8(sum / area)
+		}
+	}
+	return out
 }
 
 // region is the screen area a region of this screenshot shows.
