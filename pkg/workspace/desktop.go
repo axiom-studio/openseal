@@ -148,6 +148,8 @@ type PointerInput struct {
 	Modifiers []string `json:"modifiers,omitempty"`
 	Direction string   `json:"direction,omitempty"`
 	Amount    int      `json:"amount,omitempty"`
+	// Consequential is click's only: see consequentialProperty.
+	Consequential bool `json:"consequential,omitempty"`
 }
 
 // TypeInput is type's input.
@@ -157,8 +159,9 @@ type TypeInput struct {
 
 // KeyInput is key's input: a key or combination such as ctrl+c.
 type KeyInput struct {
-	Keys   string `json:"keys"`
-	Repeat int    `json:"repeat,omitempty"`
+	Keys          string `json:"keys"`
+	Repeat        int    `json:"repeat,omitempty"`
+	Consequential bool   `json:"consequential,omitempty"`
 }
 
 // Display is one of the computer's screens.
@@ -248,6 +251,16 @@ func DesktopOperations(target MachineTarget) []MachineOperation {
 	return operations
 }
 
+// consequentialProperty is click's and key's consequential: the model marks
+// the step that sends, submits, deletes or pays, and the computer gives the
+// person a moment to stop it. Type has none: typing alone submits nothing;
+// the enter or click that follows does.
+func consequentialProperty() map[string]interface{} {
+	return map[string]interface{}{"type": "boolean", "default": false,
+		"description": "Set true when this step sends a message or email, submits a form, deletes something, or pays or buys; " +
+			"the person then gets a few seconds to cancel it before it happens. Leave it out for every other step."}
+}
+
 const pointSentence = "x and y are pixels of the last screenshot (0,0 is its top-left), so take a screenshot first and use its coordinates, or the centre of an element from read_screen. "
 
 func desktopDescription(op string) string {
@@ -330,6 +343,7 @@ func desktopInput(op string) map[string]interface{} {
 		properties["clicks"] = map[string]interface{}{"type": "integer", "minimum": 1, "maximum": MaximumClicks, "default": 1}
 		properties["modifiers"] = map[string]interface{}{"type": "array", "uniqueItems": true, "maxItems": len(Modifiers), "items": enum(Modifiers...),
 			"description": "Keys held during the click."}
+		properties["consequential"] = consequentialProperty()
 	case OpMove:
 		required = []interface{}{"x", "y"}
 		properties["x"], properties["y"] = coordinate("Horizontal position"), coordinate("Vertical position")
@@ -352,6 +366,7 @@ func desktopInput(op string) map[string]interface{} {
 			"description": "A key or combination joined with +, such as enter, ctrl+c or cmd+shift+4."}
 		properties["repeat"] = map[string]interface{}{"type": "integer", "minimum": 1, "maximum": MaximumKeyRepeat, "default": 1,
 			"description": "How many times to press it, such as 3 for down three times."}
+		properties["consequential"] = consequentialProperty()
 	}
 	schema := map[string]interface{}{"type": "object", "additionalProperties": false, "properties": properties}
 	if required != nil {

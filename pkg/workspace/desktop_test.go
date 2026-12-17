@@ -71,3 +71,27 @@ func TestDesktopOperationsDescribeCoordinatesForTheModel(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyClickAndKeyCanBeMarkedConsequential(t *testing.T) {
+	for _, operation := range DesktopOperations(ComputerTarget("computer", map[string]interface{}{"type": "string"})) {
+		properties := operation.InputSchema["properties"].(map[string]interface{})
+		property, ok := properties["consequential"].(map[string]interface{})
+		want := operation.Op == OpClick || operation.Op == OpKey
+		if ok != want {
+			t.Errorf("%s: consequential offered = %v, want %v", operation.Op, ok, want)
+			continue
+		}
+		if !ok {
+			continue
+		}
+		description, _ := property["description"].(string)
+		if property["type"] != "boolean" || !strings.Contains(description, "sends a message") || !strings.Contains(description, "cancel") {
+			t.Errorf("%s: consequential must be a boolean that says when to set it and what the person gets: %v", operation.Op, property)
+		}
+		for _, name := range operation.InputSchema["required"].([]interface{}) {
+			if name == "consequential" {
+				t.Errorf("%s: consequential must be optional", operation.Op)
+			}
+		}
+	}
+}
