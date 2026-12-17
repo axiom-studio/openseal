@@ -270,14 +270,11 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
-	"github.com/kbinani/screenshot"
-
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
 )
 
-// Desktop drives macOS: kbinani/screenshot captures (ScreenCaptureKit
-// when built for macOS 14.4 or later, CoreGraphics before), CGEvent posts
-// input and the AX API reads the tree. Screen coordinates are points, with
+// Desktop drives macOS: ScreenCaptureKit captures (screen.go), CGEvent
+// posts input and the AX API reads the tree. Screen coordinates are points, with
 // the main display's top-left at 0,0.
 type Desktop struct {
 	mu sync.Mutex
@@ -300,33 +297,9 @@ var (
 	errAccessibility   = errors.New("macOS has not allowed the bridge to use the pointer and keyboard or read windows: turn it on in System Settings → Privacy & Security → Accessibility, and try again")
 )
 
-func (d *Desktop) Displays(context.Context) ([]desktop.Display, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	count := screenshot.NumActiveDisplays()
-	if count == 0 {
-		return nil, errors.New("macOS reports no display")
-	}
-	displays := make([]desktop.Display, 0, count)
-	for i := 0; i < count; i++ {
-		// The main display comes first in macOS's list.
-		displays = append(displays, desktop.Display{Bounds: screenshot.GetDisplayBounds(i), Primary: i == 0})
-	}
-	return displays, nil
-}
-
-func (d *Desktop) Capture(_ context.Context, area image.Rectangle, _ image.Point) (image.Image, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if C.screen_access(1) == 0 {
-		return nil, errScreenRecording
-	}
-	picture, err := screenshot.CaptureRect(area)
-	if err != nil {
-		return nil, fmt.Errorf("capture the screen: %w", err)
-	}
-	return picture, nil
-}
+// screenAllowed reports Screen Recording permission, asking for it the
+// first time it is missing.
+func screenAllowed() bool { return C.screen_access(1) != 0 }
 
 func requireInput() error {
 	if C.input_access(1) == 0 {
