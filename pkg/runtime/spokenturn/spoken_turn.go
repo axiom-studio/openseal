@@ -57,8 +57,8 @@ const (
 type Config struct {
 	// Routing is what the Run's model steps ask of Automatic: the speed
 	// preset, and the voice's steps as they are (easy tool calls with a
-	// short spoken answer, at no reasoning effort, on the provider's
-	// priority tier), so Automatic neither assesses each step nor times
+	// short spoken answer, at no reasoning effort, on the fastest
+	// provider tier), so Automatic neither assesses each step nor times
 	// models by a long answer, and the caller hears the voice without
 	// waiting for it to think: real thought belongs to the subagents. nil keeps the Agent's own priority. An Agent on a
 	// fixed model is unaffected.
@@ -92,11 +92,13 @@ const spokenAnswerTokens = 80
 // work off.
 const spokenEffort = "none"
 
-// spokenServiceTier is the provider tier of the voice's steps: priority,
-// whose first token comes sooner and steadier. A voice step is short and
-// mostly cached, so the higher price is small, and the caller hears every
-// millisecond before it.
-const spokenServiceTier = "priority"
+// spokenServiceTier is the provider tier of the voice's steps: ultrafast,
+// which the Axiom gateway serves as the fastest tier the chosen model has
+// (OpenAI's Ultrafast, else Priority, else the default tier), so the first
+// token comes sooner and steadier whichever model Automatic picks. A voice
+// step is short and mostly cached, so the higher price is small, and the
+// caller hears every millisecond before it.
+const spokenServiceTier = "ultrafast"
 
 // Module is the spoken-turn module.
 type Module struct{ config Config }

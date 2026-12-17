@@ -38,7 +38,7 @@ func TestModuleAddsSpokenReplyRules(t *testing.T) {
 		t.Fatalf("speak first = %#v, want the default policy", binding.SpokenUpdates)
 	}
 	if binding.Routing == nil || binding.Routing.Priority != "speed" || binding.Routing.Step == nil ||
-		*binding.Routing.Step != (models.ModelStepRoutingStep{Kind: "tools", Difficulty: "easy", AnswerTokens: 80, Effort: "none", ServiceTier: "priority"}) {
+		*binding.Routing.Step != (models.ModelStepRoutingStep{Kind: "tools", Difficulty: "easy", AnswerTokens: 80, Effort: "none", ServiceTier: "ultrafast"}) {
 		t.Fatalf("routing = %#v, want the speed preset for short, easy tool steps at no reasoning effort on the priority tier", binding.Routing)
 	}
 	sections := binding.Prompt.Sections
