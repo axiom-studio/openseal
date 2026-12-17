@@ -105,9 +105,9 @@ const (
 	DesktopOpTimeout = 60 * time.Second
 	// ActOpTimeout is how long the bridge has for act: the first step may
 	// wait for permission as DesktopOpTimeout allows, and each of its
-	// workspace.MaximumActSteps steps may type a long text or wait for the
-	// person to let a consequential step go ahead.
-	ActOpTimeout = DesktopOpTimeout + workspace.MaximumActSteps*12*time.Second
+	// workspace.MaximumActSteps steps may wait_for its longest, type a long
+	// text or wait for the person to let a consequential step go ahead.
+	ActOpTimeout = DesktopOpTimeout + workspace.MaximumActSteps*(workspace.MaximumWaitForMs*time.Millisecond+3*time.Second)
 	// ListComputersTimeout bounds list_computers, which the host answers.
 	ListComputersTimeout = 30 * time.Second
 	// DeadlineSlack is added to an op's own timeout to get the deadline the

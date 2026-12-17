@@ -32,6 +32,9 @@ const (
 	OpAct = "act"
 	// OpWait is a step of act only: a pause between steps.
 	OpWait = "wait"
+	// OpWaitFor is a step of act only: wait until an element appears on
+	// screen, or goes, or until the screen changes and settles.
+	OpWaitFor = "wait_for"
 )
 
 // DesktopOps are the desktop operations in the order tools list them.
@@ -39,7 +42,7 @@ var DesktopOps = []string{OpScreenshot, OpReadScreen, OpClick, OpMove, OpDrag, O
 
 // ActStepOps are the ops an act step may have, in the order its schema
 // lists them.
-var ActStepOps = []string{OpClick, OpMove, OpDrag, OpScroll, OpType, OpKey, OpWait}
+var ActStepOps = []string{OpClick, OpMove, OpDrag, OpScroll, OpType, OpKey, OpWait, OpWaitFor}
 
 // DesktopOpReads reports whether a desktop op only looks at the screen. The
 // others move the pointer or type, and change the computer.
@@ -87,6 +90,10 @@ const (
 	// MaximumActSteps bounds act's steps, and MaximumWaitMs a wait step.
 	MaximumActSteps = 10
 	MaximumWaitMs   = 5000
+	// DefaultWaitForMs and MaximumWaitForMs bound a wait_for step's
+	// timeoutMs.
+	DefaultWaitForMs = 5000
+	MaximumWaitForMs = 15000
 )
 
 // Screenshot formats.
@@ -202,6 +209,10 @@ type ActStep struct {
 	Repeat        int      `json:"repeat,omitempty"`
 	Consequential bool     `json:"consequential,omitempty"`
 	Ms            int      `json:"ms,omitempty"`
+	// Role, Gone and TimeoutMs are wait_for's, with Text.
+	Role      string `json:"role,omitempty"`
+	Gone      bool   `json:"gone,omitempty"`
+	TimeoutMs int    `json:"timeoutMs,omitempty"`
 }
 
 // Pointer is the step as click, move, drag or scroll take it.
@@ -297,6 +308,10 @@ type DesktopActionResult struct {
 	// Steps is how many steps act did: all of them, since it fails at the
 	// first that fails.
 	Steps int `json:"steps,omitempty"`
+	// Error is why act stopped early: the step that failed and how many
+	// were done. Success is then false, and the screenshot shows where it
+	// stopped.
+	Error string `json:"error,omitempty"`
 	*ScreenshotResult
 	ScreenshotError string `json:"screenshotError,omitempty"`
 }
@@ -374,9 +389,13 @@ func desktopDescription(op string) string {
 	case OpAct:
 		return fmt.Sprintf("Do several steps on the person's screen in one go, in order: use it for steps you are sure of, such as click a field, type, press enter. "+
 			"It is much faster than a call per step. Calls in the same turn run at the same time, so steps that must happen in order go in one act. "+
-			"Each step has an op (click, move, drag, scroll, type, key or wait) and that action's arguments: x and y in the last screenshot's pixels, text, keys and so on; wait pauses ms milliseconds, at most %d. "+
-			"Mark a step that sends, submits, deletes or pays consequential, as with click and key. At most %d steps; they stop at the first that fails, and the error says which.",
-			MaximumWaitMs, MaximumActSteps)
+			"Each step has an op (click, move, drag, scroll, type, key, wait or wait_for) and that action's arguments: x and y in the last screenshot's pixels, text, keys and so on; wait pauses ms milliseconds, at most %d. "+
+			"wait_for waits until an element whose name or value contains text (and whose role contains role, when given) is on screen, or is gone with gone true, reading the accessibility tree, for at most timeoutMs (default %d, at most %d); "+
+			"without text or role it waits for the screen to change and settle. Use wait_for between steps whose result you can predict, "+
+			"such as open an app, wait_for its window, a keyboard shortcut, type, return, wait_for the page title. "+
+			"Mark a step that sends, submits, deletes or pays consequential, as with click and key. At most %d steps; they stop at the first that fails, "+
+			"and success false with error says which, with the screenshot where they stopped.",
+			MaximumWaitMs, DefaultWaitForMs, MaximumWaitForMs, MaximumActSteps)
 	}
 	return ""
 }
@@ -488,7 +507,10 @@ func actStepSchema(integer func(int, int, string) map[string]interface{}, enum f
 		"modifiers":     map[string]interface{}{"type": "array", "uniqueItems": true, "maxItems": len(Modifiers), "items": enum(Modifiers...), "description": "click: keys held during the click."},
 		"direction":     enum(ScrollUp, ScrollDown, ScrollLeft, ScrollRight),
 		"amount":        integer(1, MaximumScrollAmount, "scroll: wheel notches."),
-		"text":          map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumTypeText, "description": "type: the text."},
+		"text":          map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumTypeText, "description": "type: the text. wait_for: text the element's name or value contains, any case."},
+		"role":          map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 64, "description": "wait_for: text the element's role contains, such as button, window or link."},
+		"gone":          map[string]interface{}{"type": "boolean", "default": false, "description": "wait_for: wait until no such element is on screen."},
+		"timeoutMs":     integer(1, MaximumWaitForMs, fmt.Sprintf("wait_for: how long to wait at most, in milliseconds; %d when left out.", DefaultWaitForMs)),
 		"keys":          map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 64, "description": "key: a key or combination such as enter or ctrl+c."},
 		"repeat":        integer(1, MaximumKeyRepeat, "key: how many times."),
 		"consequential": consequentialProperty(),
@@ -532,6 +554,7 @@ func desktopOutputSchema(op string) map[string]interface{} {
 	}
 	if op == OpAct {
 		properties["steps"] = integer
+		properties["error"] = str
 	}
 	return object([]interface{}{"success"}, properties)
 }

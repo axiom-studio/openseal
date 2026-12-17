@@ -143,6 +143,8 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 			map[string]interface{}{"op": "type", "text": "hello"},
 			map[string]interface{}{"op": "wait", "ms": 200},
 			map[string]interface{}{"op": "key", "keys": "enter", "consequential": true},
+			map[string]interface{}{"op": "wait_for", "text": "Sent", "role": "label", "timeoutMs": 8000},
+			map[string]interface{}{"op": "wait_for", "text": "Sending", "gone": true},
 		}},
 	}
 	for action, input := range valid {
@@ -207,7 +209,7 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 			Width: 1280, Height: 800, Scale: 1.5, Displays: []workspace.Display{{Index: 0, Width: 1920, Height: 1200, Primary: true}}, Note: "x and y are this screenshot's pixels."}},
 		Key:  workspace.DesktopActionResult{Success: true},
 		Type: workspace.DesktopActionResult{Success: true, ScreenshotError: "The screen did not answer in time."},
-		Act:  workspace.DesktopActionResult{Success: true, Steps: 3},
+		Act:  workspace.DesktopActionResult{Success: false, Steps: 3, Error: "Step 4 of 5 (wait_for): Waited 5 s for 'Sent' and it didn't appear. Steps 1–3 were done."},
 	}
 	binding := &skill.Binding{ID: "computer"}
 	for action, output := range outputs {
@@ -291,7 +293,7 @@ func TestActIsBoundedAndHasTimeForEveryStep(t *testing.T) {
 	if err := catalog.ValidateDefinitionInput(t.Context(), d.ID, d.Version, source, Act, map[string]interface{}{"steps": steps[:2]}); err != nil {
 		t.Errorf("act refused two steps: %v", err)
 	}
-	if OpTimeout(Act) < DesktopOpTimeout+workspace.MaximumActSteps*10*time.Second {
+	if OpTimeout(Act) < DesktopOpTimeout+workspace.MaximumActSteps*workspace.MaximumWaitForMs*time.Millisecond {
 		t.Errorf("act timeout %v is too short for its steps", OpTimeout(Act))
 	}
 	if Reads(Act) || !BridgeOp(Act) {

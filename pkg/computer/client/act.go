@@ -17,33 +17,40 @@ import (
 const stepPause = 80 * time.Millisecond
 
 // act runs act's steps in order and returns how many it did. Every step is
-// checked against the last screenshot first, so a mistyped step fails
-// before anything happens; a step that fails while running stops the rest.
+// checked against the last screenshot first, so a mistyped step fails the
+// call before anything happens. A step that fails while running stops the
+// rest: stopped says which and why, and the call still answers, with the
+// screen where it stopped. A cancelled step, or the call running out of
+// time, fails the call instead.
 // Consequential steps ask the Confirmer as click and key do.
-func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (int, error) {
+func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done int, stopped *bridge.CallError, err error) {
 	total := len(in.Steps)
 	if total == 0 {
-		return 0, callError(bridge.ErrorFailed, fmt.Sprintf("steps is required: 1 to %d steps.", workspace.MaximumActSteps))
+		return 0, nil, callError(bridge.ErrorFailed, fmt.Sprintf("steps is required: 1 to %d steps.", workspace.MaximumActSteps))
 	}
 	if total > workspace.MaximumActSteps {
-		return 0, callError(bridge.ErrorTooLarge, fmt.Sprintf("act takes at most %d steps; this call has %d. Split them over several calls.", workspace.MaximumActSteps, total))
+		return 0, nil, callError(bridge.ErrorTooLarge, fmt.Sprintf("act takes at most %d steps; this call has %d. Split them over several calls.", workspace.MaximumActSteps, total))
 	}
 	for i, step := range in.Steps {
 		if err := s.checkStep(ctx, step); err != nil {
-			return 0, stepError(i, total, step.Op, err, 0)
+			return 0, nil, stepError(i, total, step.Op, err, 0)
 		}
 	}
 	for i, step := range in.Steps {
 		if i > 0 {
 			if err := settle(ctx, stepPause); err != nil {
-				return i, stepError(i, total, step.Op, err, i)
+				return i, nil, stepError(i, total, step.Op, err, i)
 			}
 		}
 		if err := s.step(ctx, step); err != nil {
-			return i, stepError(i, total, step.Op, err, i)
+			failure := stepError(i, total, step.Op, err, i)
+			if ctx.Err() != nil || failure.Code == bridge.ErrorCancelled {
+				return i, nil, failure
+			}
+			return i, failure, nil
 		}
 	}
-	return total, nil
+	return total, nil, nil
 }
 
 // step runs one step.
@@ -51,6 +58,8 @@ func (s *screenControl) step(ctx context.Context, step workspace.ActStep) error 
 	switch step.Op {
 	case workspace.OpWait:
 		return settle(ctx, time.Duration(step.Ms)*time.Millisecond)
+	case workspace.OpWaitFor:
+		return s.waitFor(ctx, step)
 	case workspace.OpType:
 		return s.typeText(ctx, step.Typing())
 	case workspace.OpKey:
@@ -107,6 +116,14 @@ func (s *screenControl) checkStep(ctx context.Context, step workspace.ActStep) e
 	case workspace.OpWait:
 		if step.Ms < 1 || step.Ms > workspace.MaximumWaitMs {
 			return callError(bridge.ErrorFailed, fmt.Sprintf("ms must be 1–%d.", workspace.MaximumWaitMs))
+		}
+		return nil
+	case workspace.OpWaitFor:
+		if step.TimeoutMs < 0 || step.TimeoutMs > workspace.MaximumWaitForMs {
+			return callError(bridge.ErrorFailed, fmt.Sprintf("timeoutMs must be 1–%d.", workspace.MaximumWaitForMs))
+		}
+		if len(step.Text) > workspace.ScreenTextBytes || len(step.Role) > 64 {
+			return callError(bridge.ErrorFailed, fmt.Sprintf("wait_for's text may be at most %d bytes and its role 64.", workspace.ScreenTextBytes))
 		}
 		return nil
 	}
