@@ -1,5 +1,5 @@
 // Package computer defines openseal.computer, the bundled skill whose actions
-// run on a person's own computer through the helloseal bridge
+// run on a person's own computer through the bridge
 // (pkg/computer/bridge). The host binds it per run, only for an Agent run
 // whose acting person owns a computer, and queues each call for that
 // computer's bridge.

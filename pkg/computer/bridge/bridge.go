@@ -1,5 +1,5 @@
-// Package bridge is the wire protocol between HelloSeal and the helloseal-bridge
-// bridge running on a person's computer. The server and the client share it,
+// Package bridge is the wire protocol between a host and the bridge running
+// on a person's computer. The server and the client share it,
 // so it imports nothing beyond the standard library and stays CGO-free.
 //
 // The bridge pairs with a device-code flow (DeviceStartRequest, then
@@ -44,7 +44,7 @@ const (
 	// LongPollSeconds is how long GET /next waits for a call.
 	LongPollSeconds = 25
 	// HeartbeatSeconds is how often a bridge whose call slots are all busy
-	// sends GET /next?wait=0&claim=false, so HelloSeal still sees it online.
+	// sends GET /next?wait=0&claim=false, so the host still sees it online.
 	// The server updates last_seen_at and answers 204 without claiming.
 	HeartbeatSeconds = 20
 )
@@ -68,7 +68,7 @@ const (
 // from the computer into the chat. Its Args are {"paths": [...]}; the bridge
 // checks each path, sends each file's bytes with its own signed request to
 // UploadPath, and only then posts the Result, a PresentResult. The bytes
-// never travel in the Result, which HelloSeal keeps as the call's record.
+// never travel in the Result, which the host keeps as the call's record.
 const OpPresent = "present"
 
 // Limits of a present call.
@@ -76,17 +76,17 @@ const (
 	// MaxPresentFiles is how many files one present call hands over.
 	MaxPresentFiles = 10
 	// MaxPresentBytes bounds one file: enough for a long PDF, a deck or a
-	// photo, and small enough to cross HelloSeal's proxies in one request.
+	// photo, and small enough to cross the host's proxies in one request.
 	MaxPresentBytes = 50 << 20
 	// MaxUploadAge is how old an upload's signature may be when it arrives.
 	// A large file on a slow link takes minutes, longer than MaxClockSkew,
-	// and a replay gains nothing: HelloSeal takes an upload only for its own
+	// and a replay gains nothing: the host takes an upload only for its own
 	// call while that call waits, and the same bytes again change nothing.
 	MaxUploadAge = 15 * time.Minute
 )
 
 // HeaderContentSHA256 carries an upload's hex sha256. The signature covers
-// it in place of the body, so HelloSeal checks who sent the file before
+// it in place of the body, so the host checks who sent the file before
 // reading it, and the store refuses bytes that do not match it.
 const HeaderContentSHA256 = "X-Openseal-Content-Sha256"
 
@@ -104,7 +104,7 @@ type PresentResult struct {
 }
 
 // PresentedFile is one file a present call sent. Path is where it is on the
-// computer, after symlinks; HelloSeal names the chat file after the path the
+// computer, after symlinks; the host names the chat file after the path the
 // model asked for.
 type PresentedFile struct {
 	Path      string `json:"path"`
@@ -119,7 +119,7 @@ type DeviceStartRequest struct {
 	Version string `json:"version"`
 	// PublicKey is the computer's ed25519 public key, standard base64.
 	PublicKey string `json:"publicKey"`
-	// Cwd is where helloseal-bridge connect ran; the confirm dialog offers it as
+	// Cwd is where the bridge was paired from; the confirm dialog offers it as
 	// the first folder.
 	Cwd string `json:"cwd"`
 }

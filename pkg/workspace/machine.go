@@ -2,7 +2,7 @@ package workspace
 
 // A machine is somewhere an Agent works with files and runs commands: a
 // chat's secure VM (its chat's files and sandbox) or a person's own computer
-// (the openseal.computer skill, through the helloseal bridge). Both offer the
+// (the openseal.computer skill, through the bridge). Both offer the
 // same machine operations, defined once here: the same names, inputs,
 // results and errors. Only the target differs, as parameters of
 // MachineOperations: the wording, the path style (chat paths relative to the
