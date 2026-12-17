@@ -15,18 +15,16 @@ import (
 // The bridge runs in the background as a per-person service, so it survives
 // closing the terminal, logging out and back in, and restarts: a systemd
 // --user unit on Linux, a LaunchAgent on macOS, a logon task on Windows.
-// Each needs no root or admin. The service runs exactly `helloseal-bridge
-// start`.
+// Each needs no root or admin. The service runs exactly `<Exe> start`
+// (`<Exe> start --log <file>` on Windows); its name, binary and wording come
+// from the caller in ServiceOptions.
 //
 // The three managers below are plain Go that shells out through Runner, so
 // every platform's files and commands are tested on any machine;
 // service_<os>.go picks the one this platform uses.
 
-// ServiceName names the service on every platform.
-const ServiceName = "helloseal-bridge"
-
 // ExitNotConnected is how `start` ends when this computer has no connection
-// (never paired, or HelloSeal disconnected it). A service never restarts
+// (never paired, or the host disconnected it). A service never restarts
 // on it: nothing changes until the person connects again.
 const ExitNotConnected = 3
 
@@ -71,10 +69,29 @@ type ErrNoServiceManager struct{ Message string }
 func (e *ErrNoServiceManager) Error() string { return e.Message }
 
 // ErrServiceNotInstalled is Restart without an installed service.
-var ErrServiceNotInstalled = errors.New("the background service is not installed; run helloseal-bridge service install")
+var ErrServiceNotInstalled = errors.New("the background service is not installed")
 
 // ServiceOptions are the paths and identity a service is made from.
 type ServiceOptions struct {
+	// Name names the service and its files on every platform: the systemd
+	// unit <Name>.service, the log <Name>.log and the Windows launcher
+	// <Name>.vbs. It is also the command a person runs, in messages.
+	Name string
+	// Title is the service as a person reads it, and the Windows task's
+	// name.
+	Title string
+	// Description is one line saying what the service does, in the systemd
+	// unit and the Windows task.
+	Description string
+	// Label is the LaunchAgent's label on macOS, reverse DNS.
+	Label string
+	// DataFolder is the folder under %LOCALAPPDATA% that holds the Windows
+	// launcher and log.
+	DataFolder string
+	// KeepAliveFile is the saved connection: on macOS launchd keeps the
+	// service alive while it exists, and the bridge deletes it when the
+	// host disconnects the computer.
+	KeepAliveFile string
 	// Exe is the bridge binary the service runs, absolute.
 	Exe string
 	// Home is the person's home folder.
@@ -91,21 +108,14 @@ type ServiceOptions struct {
 	Run  Runner
 }
 
-// DefaultServiceOptions are this process's binary and this person's
-// folders, with the real Runner.
+// DefaultServiceOptions are this person's folders and account, with the
+// real Runner. The caller sets the service's identity and Exe.
 func DefaultServiceOptions() (ServiceOptions, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return ServiceOptions{}, fmt.Errorf("find the helloseal-bridge binary: %w", err)
-	}
-	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = resolved
-	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ServiceOptions{}, fmt.Errorf("find the home folder: %w", err)
 	}
-	options := ServiceOptions{Exe: exe, Home: home, ConfigHome: os.Getenv("XDG_CONFIG_HOME"), LocalAppData: os.Getenv("LOCALAPPDATA"), UID: os.Getuid(), Run: ExecRunner}
+	options := ServiceOptions{Home: home, ConfigHome: os.Getenv("XDG_CONFIG_HOME"), LocalAppData: os.Getenv("LOCALAPPDATA"), UID: os.Getuid(), Run: ExecRunner}
 	if options.ConfigHome == "" {
 		options.ConfigHome = filepath.Join(home, ".config")
 	}
@@ -116,6 +126,15 @@ func DefaultServiceOptions() (ServiceOptions, error) {
 		return ServiceOptions{}, errors.New("LOCALAPPDATA is not set")
 	}
 	return options, nil
+}
+
+// checkIdentity refuses to install a service without the name and binary
+// every platform needs.
+func (o ServiceOptions) checkIdentity() error {
+	if strings.TrimSpace(o.Name) == "" || strings.TrimSpace(o.Exe) == "" {
+		return errors.New("the background service needs a name and a binary to run")
+	}
+	return nil
 }
 
 // writeServiceFile writes a service definition, making its folder.

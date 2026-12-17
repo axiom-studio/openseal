@@ -39,6 +39,16 @@ func (f *fakeRunner) took(t *testing.T, want ...string) {
 
 var errExit = errors.New("exit status 3")
 
+const testDescription = "HelloSeal bridge: lets your HelloSeal agents use this computer"
+
+// named gives options the identity helloseal-bridge installs its service
+// with.
+func named(options ServiceOptions) ServiceOptions {
+	options.Name, options.Title, options.Description = "helloseal-bridge", "HelloSeal Bridge", testDescription
+	options.Label, options.DataFolder = "ai.helloseal.bridge", "HelloSeal"
+	return options
+}
+
 func wellFormed(t *testing.T, document string) {
 	t.Helper()
 	decoder := xml.NewDecoder(strings.NewReader(document))
@@ -53,8 +63,9 @@ func wellFormed(t *testing.T, document string) {
 }
 
 func TestSystemdUnitRestartsTheBridgeUnlessItIsNotConnected(t *testing.T) {
-	unit := systemdUnit("/home/sam/my tools/100%/helloseal-bridge")
+	unit := systemdUnit(testDescription, "/home/sam/my tools/100%/helloseal-bridge")
 	for _, line := range []string{
+		"Description=" + testDescription,
 		`ExecStart="/home/sam/my tools/100%%/helloseal-bridge" start`,
 		"Restart=always", "RestartSec=5", "RestartPreventExitStatus=3", "WantedBy=default.target",
 	} {
@@ -72,14 +83,14 @@ func TestSystemdServiceInstallsEnablesAndRemovesTheUnit(t *testing.T) {
 		return "", nil
 	}}
 	home := t.TempDir()
-	s := systemdService{ServiceOptions{Exe: "/usr/local/bin/helloseal-bridge", Home: home, ConfigHome: filepath.Join(home, ".config"), Run: runner.run}}
+	s := systemdService{named(ServiceOptions{Exe: "/usr/local/bin/helloseal-bridge", Home: home, ConfigHome: filepath.Join(home, ".config"), Run: runner.run})}
 	if err := s.Install(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	runner.took(t, "systemctl --user show-environment", "systemctl --user is-active helloseal-bridge.service",
 		"systemctl --user daemon-reload", "systemctl --user enable --now helloseal-bridge.service")
 	data, err := os.ReadFile(filepath.Join(home, ".config", "systemd", "user", "helloseal-bridge.service"))
-	if err != nil || string(data) != systemdUnit("/usr/local/bin/helloseal-bridge") {
+	if err != nil || string(data) != systemdUnit(testDescription, "/usr/local/bin/helloseal-bridge") {
 		t.Fatalf("unit = %q, %v", data, err)
 	}
 
@@ -122,7 +133,7 @@ func TestSystemdServiceWithoutAUserSessionSaysWhatToDo(t *testing.T) {
 		return "Failed to connect to bus: No medium found", errExit
 	}}
 	home := t.TempDir()
-	s := systemdService{ServiceOptions{Exe: "/usr/local/bin/helloseal-bridge", Home: home, ConfigHome: filepath.Join(home, ".config"), Run: runner.run}}
+	s := systemdService{named(ServiceOptions{Exe: "/usr/local/bin/helloseal-bridge", Home: home, ConfigHome: filepath.Join(home, ".config"), Run: runner.run})}
 	err := s.Install(t.Context())
 	var none *ErrNoServiceManager
 	if !errors.As(err, &none) || !strings.Contains(none.Message, "Run helloseal-bridge start yourself") || !strings.Contains(none.Message, "loginctl enable-linger") {
@@ -135,7 +146,7 @@ func TestSystemdServiceWithoutAUserSessionSaysWhatToDo(t *testing.T) {
 }
 
 func TestLaunchdPlistKeepsTheBridgeAliveWhileConnected(t *testing.T) {
-	plist := launchdPlist("/Users/sam/bin/helloseal-bridge", "/Users/sam/Library/Application Support/helloseal/computer.json", "/Users/sam/Library/Logs/helloseal-bridge.log")
+	plist := launchdPlist("ai.helloseal.bridge", "/Users/sam/bin/helloseal-bridge", "/Users/sam/Library/Application Support/helloseal/computer.json", "/Users/sam/Library/Logs/helloseal-bridge.log")
 	wellFormed(t, plist)
 	for _, fragment := range []string{
 		"<key>Label</key>\n\t<string>ai.helloseal.bridge</string>",
@@ -148,7 +159,7 @@ func TestLaunchdPlistKeepsTheBridgeAliveWhileConnected(t *testing.T) {
 			t.Errorf("plist lacks %q", fragment)
 		}
 	}
-	if escaped := launchdPlist("/Users/a&b/<bridge>", "/c", "/l"); !strings.Contains(escaped, "<string>/Users/a&amp;b/&lt;bridge&gt;</string>") {
+	if escaped := launchdPlist("ai.helloseal.bridge", "/Users/a&b/<bridge>", "/c", "/l"); !strings.Contains(escaped, "<string>/Users/a&amp;b/&lt;bridge&gt;</string>") {
 		t.Fatalf("path not escaped:\n%s", escaped)
 	}
 }
@@ -156,13 +167,13 @@ func TestLaunchdPlistKeepsTheBridgeAliveWhileConnected(t *testing.T) {
 func TestLaunchdServiceBootstrapsInTheGUIDomain(t *testing.T) {
 	runner := &fakeRunner{}
 	home := t.TempDir()
-	s := launchdService{ServiceOptions: ServiceOptions{Exe: "/usr/local/bin/helloseal-bridge", Home: home, UID: 501, Run: runner.run}, ConfigFile: "/cfg/computer.json"}
+	s := launchdService{named(ServiceOptions{Exe: "/usr/local/bin/helloseal-bridge", Home: home, UID: 501, KeepAliveFile: "/cfg/computer.json", Run: runner.run})}
 	if err := s.Install(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	plist := filepath.Join(home, "Library", "LaunchAgents", "ai.helloseal.bridge.plist")
 	runner.took(t, "launchctl bootout gui/501/ai.helloseal.bridge", "launchctl enable gui/501/ai.helloseal.bridge", "launchctl bootstrap gui/501 "+plist)
-	if data, err := os.ReadFile(plist); err != nil || string(data) != launchdPlist(s.Exe, "/cfg/computer.json", filepath.Join(home, "Library", "Logs", "helloseal-bridge.log")) {
+	if data, err := os.ReadFile(plist); err != nil || string(data) != launchdPlist("ai.helloseal.bridge", s.Exe, "/cfg/computer.json", filepath.Join(home, "Library", "Logs", "helloseal-bridge.log")) {
 		t.Fatalf("plist = %q, %v", data, err)
 	}
 	if s.Logs() != filepath.Join(home, "Library", "Logs", "helloseal-bridge.log") {
@@ -201,7 +212,7 @@ func decodeUTF16(t *testing.T, data []byte) string {
 }
 
 func TestSchtasksTaskRunsTheHiddenLauncherAtLogon(t *testing.T) {
-	task := schtasksXML(`STUDIO\sam`, `C:\Users\sam\AppData\Local\HelloSeal\helloseal-bridge.vbs`)
+	task := schtasksXML(testDescription, `STUDIO\sam`, `C:\Users\sam\AppData\Local\HelloSeal\helloseal-bridge.vbs`)
 	wellFormed(t, task)
 	for _, fragment := range []string{
 		"<LogonTrigger>\n      <Enabled>true</Enabled>\n      <UserId>STUDIO\\sam</UserId>",
@@ -214,7 +225,7 @@ func TestSchtasksTaskRunsTheHiddenLauncherAtLogon(t *testing.T) {
 			t.Errorf("task lacks %q", fragment)
 		}
 	}
-	launcher := schtasksLauncher(`C:\Program Files\HelloSeal\helloseal-bridge.exe`, `C:\Users\sam\AppData\Local\HelloSeal\helloseal-bridge.log`)
+	launcher := schtasksLauncher("helloseal-bridge", "HelloSeal Bridge", `C:\Program Files\HelloSeal\helloseal-bridge.exe`, `C:\Users\sam\AppData\Local\HelloSeal\helloseal-bridge.log`)
 	for _, fragment := range []string{
 		// Window style 0 hides it; True waits, so the task runs as long as the bridge.
 		`code = shell.Run("""" & "C:\Program Files\HelloSeal\helloseal-bridge.exe" & """ start --log """ & "C:\Users\sam\AppData\Local\HelloSeal\helloseal-bridge.log" & """", 0, True)`,
@@ -243,13 +254,13 @@ func TestSchtasksServiceRegistersAndRunsTheTask(t *testing.T) {
 		}
 		return "", nil
 	}}
-	s := schtasksService{ServiceOptions{Exe: `C:\HelloSeal\helloseal-bridge.exe`, LocalAppData: appData, User: `STUDIO\sam`, Run: runner.run}}
+	s := schtasksService{named(ServiceOptions{Exe: `C:\HelloSeal\helloseal-bridge.exe`, LocalAppData: appData, User: `STUDIO\sam`, Run: runner.run})}
 	if err := s.Install(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	xmlPath := filepath.Join(appData, "HelloSeal", "helloseal-bridge-task.xml")
 	runner.took(t, "schtasks /Create /TN HelloSeal Bridge /XML "+xmlPath+" /F", "schtasks /End /TN HelloSeal Bridge", "schtasks /Run /TN HelloSeal Bridge")
-	if definition != strings.ReplaceAll(schtasksXML(`STUDIO\sam`, s.launcherPath()), "\n", "\r\n") {
+	if definition != strings.ReplaceAll(schtasksXML(testDescription, `STUDIO\sam`, s.launcherPath()), "\n", "\r\n") {
 		t.Fatalf("task definition = %q", definition)
 	}
 	if exists(xmlPath) {

@@ -18,22 +18,20 @@ import (
 // restart on failure only covers a task that fails to launch.
 type schtasksService struct{ ServiceOptions }
 
-const schtasksName = "HelloSeal Bridge"
+func (s schtasksService) dir() string { return filepath.Join(s.LocalAppData, s.DataFolder) }
 
-func (s schtasksService) dir() string { return filepath.Join(s.LocalAppData, "HelloSeal") }
+func (s schtasksService) launcherPath() string { return filepath.Join(s.dir(), s.Name+".vbs") }
 
-func (s schtasksService) launcherPath() string { return filepath.Join(s.dir(), ServiceName+".vbs") }
-
-func (s schtasksService) logPath() string { return filepath.Join(s.dir(), ServiceName+".log") }
+func (s schtasksService) logPath() string { return filepath.Join(s.dir(), s.Name+".log") }
 
 // vbsQuote is a VBScript string literal: quotes doubled inside quotes.
 func vbsQuote(value string) string { return `"` + strings.ReplaceAll(value, `"`, `""`) + `"` }
 
-// schtasksLauncher runs `helloseal-bridge start --log <log>` hidden and
-// waits, until it ends cleanly or because the computer is not connected.
-func schtasksLauncher(exe, logPath string) string {
+// schtasksLauncher runs `<exe> start --log <log>` hidden and waits, until it
+// ends cleanly or because the computer is not connected.
+func schtasksLauncher(name, title, exe, logPath string) string {
 	command := vbsQuote(`"`) + " & " + vbsQuote(exe) + " & " + vbsQuote(`" start --log "`) + " & " + vbsQuote(logPath) + " & " + vbsQuote(`"`)
-	return `' Runs the HelloSeal bridge with no window for the "` + schtasksName + `" logon task.
+	return `' Runs ` + name + ` with no window for the "` + title + `" logon task.
 Set shell = CreateObject("WScript.Shell")
 Do
   code = shell.Run(` + command + `, 0, True)
@@ -46,12 +44,12 @@ WScript.Quit code
 
 // schtasksXML is the task: at this person's logon, as them with their own
 // rights, never stopped for time, battery or idleness.
-func schtasksXML(user, launcher string) string {
+func schtasksXML(description, user, launcher string) string {
 	who := xmlText(user)
 	return `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Keeps the HelloSeal bridge running so your HelloSeal agents can use this computer.</Description>
+    <Description>` + xmlText(description) + `</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
@@ -114,38 +112,44 @@ func (s schtasksService) schtasks(ctx context.Context, args ...string) (string, 
 }
 
 func (s schtasksService) Install(ctx context.Context) error {
+	if err := s.checkIdentity(); err != nil {
+		return err
+	}
+	if s.Title == "" || s.DataFolder == "" {
+		return errors.New("a logon task needs a title and a folder for its launcher")
+	}
 	if strings.TrimSpace(s.User) == "" {
 		return errors.New("could not tell which Windows account to run the bridge as")
 	}
-	if err := writeServiceFile(s.launcherPath(), []byte(strings.ReplaceAll(schtasksLauncher(s.Exe, s.logPath()), "\n", "\r\n"))); err != nil {
+	if err := writeServiceFile(s.launcherPath(), []byte(strings.ReplaceAll(schtasksLauncher(s.Name, s.Title, s.Exe, s.logPath()), "\n", "\r\n"))); err != nil {
 		return err
 	}
-	definition := filepath.Join(s.dir(), ServiceName+"-task.xml")
-	if err := writeServiceFile(definition, utf16File(schtasksXML(s.User, s.launcherPath()))); err != nil {
+	definition := filepath.Join(s.dir(), s.Name+"-task.xml")
+	if err := writeServiceFile(definition, utf16File(schtasksXML(s.Description, s.User, s.launcherPath()))); err != nil {
 		return err
 	}
 	defer os.Remove(definition)
-	if out, err := s.schtasks(ctx, "/Create", "/TN", schtasksName, "/XML", definition, "/F"); err != nil {
+	if out, err := s.schtasks(ctx, "/Create", "/TN", s.Title, "/XML", definition, "/F"); err != nil {
 		return runFailed("schtasks /Create", out, err)
 	}
 	// A reinstall stops the running bridge so the new binary and connection
 	// take effect.
-	_, _ = s.schtasks(ctx, "/End", "/TN", schtasksName)
-	if out, err := s.schtasks(ctx, "/Run", "/TN", schtasksName); err != nil {
+	_, _ = s.schtasks(ctx, "/End", "/TN", s.Title)
+	if out, err := s.schtasks(ctx, "/Run", "/TN", s.Title); err != nil {
 		return runFailed("schtasks /Run", out, err)
 	}
 	return nil
 }
 
 func (s schtasksService) installed(ctx context.Context) (string, bool) {
-	out, err := s.schtasks(ctx, "/Query", "/TN", schtasksName, "/FO", "LIST")
+	out, err := s.schtasks(ctx, "/Query", "/TN", s.Title, "/FO", "LIST")
 	return out, err == nil
 }
 
 func (s schtasksService) Uninstall(ctx context.Context) error {
 	if _, ok := s.installed(ctx); ok {
-		_, _ = s.schtasks(ctx, "/End", "/TN", schtasksName)
-		if out, err := s.schtasks(ctx, "/Delete", "/TN", schtasksName, "/F"); err != nil {
+		_, _ = s.schtasks(ctx, "/End", "/TN", s.Title)
+		if out, err := s.schtasks(ctx, "/Delete", "/TN", s.Title, "/F"); err != nil {
 			return runFailed("schtasks /Delete", out, err)
 		}
 	}
@@ -174,8 +178,8 @@ func (s schtasksService) Restart(ctx context.Context) error {
 	if _, ok := s.installed(ctx); !ok {
 		return ErrServiceNotInstalled
 	}
-	_, _ = s.schtasks(ctx, "/End", "/TN", schtasksName)
-	if out, err := s.schtasks(ctx, "/Run", "/TN", schtasksName); err != nil {
+	_, _ = s.schtasks(ctx, "/End", "/TN", s.Title)
+	if out, err := s.schtasks(ctx, "/Run", "/TN", s.Title); err != nil {
 		return runFailed("schtasks /Run", out, err)
 	}
 	return nil

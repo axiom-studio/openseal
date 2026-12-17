@@ -12,18 +12,18 @@ import (
 // systemdService is the bridge as a systemd --user unit (Linux).
 type systemdService struct{ ServiceOptions }
 
-const systemdUnitName = ServiceName + ".service"
+func (s systemdService) unitName() string { return s.Name + ".service" }
 
 func (s systemdService) unitPath() string {
-	return filepath.Join(s.ConfigHome, "systemd", "user", systemdUnitName)
+	return filepath.Join(s.ConfigHome, "systemd", "user", s.unitName())
 }
 
 // systemdUnit restarts the bridge 5s after any exit but ExitNotConnected,
 // and starts it with the person's user manager (at login, or at boot with
 // lingering on).
-func systemdUnit(exe string) string {
+func systemdUnit(description, exe string) string {
 	return `[Unit]
-Description=HelloSeal bridge: lets your HelloSeal agents use this computer
+Description=` + description + `
 Wants=network-online.target
 After=network-online.target
 
@@ -55,22 +55,25 @@ func (s systemdService) reachable(ctx context.Context) bool {
 	return err == nil
 }
 
-func noSystemdUser() error {
-	return &ErrNoServiceManager{Message: "This computer has no systemd user session, so helloseal-bridge can't keep itself running in the background. " +
-		"Run helloseal-bridge start yourself (in tmux or screen it keeps running after you close the terminal). " +
+func noSystemdUser(name string) error {
+	return &ErrNoServiceManager{Message: "This computer has no systemd user session, so " + name + " can't keep itself running in the background. " +
+		"Run " + name + " start yourself (in tmux or screen it keeps running after you close the terminal). " +
 		"On a computer with systemd, loginctl enable-linger lets it run while you're logged out."}
 }
 
 func (s systemdService) Install(ctx context.Context) error {
-	if !s.reachable(ctx) {
-		return noSystemdUser()
-	}
-	out, _ := s.systemctl(ctx, "is-active", systemdUnitName)
-	wasActive := strings.TrimSpace(out) == "active"
-	if err := writeServiceFile(s.unitPath(), []byte(systemdUnit(s.Exe))); err != nil {
+	if err := s.checkIdentity(); err != nil {
 		return err
 	}
-	for _, args := range [][]string{{"daemon-reload"}, {"enable", "--now", systemdUnitName}} {
+	if !s.reachable(ctx) {
+		return noSystemdUser(s.Name)
+	}
+	out, _ := s.systemctl(ctx, "is-active", s.unitName())
+	wasActive := strings.TrimSpace(out) == "active"
+	if err := writeServiceFile(s.unitPath(), []byte(systemdUnit(s.Description, s.Exe))); err != nil {
+		return err
+	}
+	for _, args := range [][]string{{"daemon-reload"}, {"enable", "--now", s.unitName()}} {
 		if out, err := s.systemctl(ctx, args...); err != nil {
 			return runFailed("systemctl --user "+strings.Join(args, " "), out, err)
 		}
@@ -87,8 +90,8 @@ func (s systemdService) Uninstall(ctx context.Context) error {
 		return nil
 	}
 	if s.reachable(ctx) {
-		if out, err := s.systemctl(ctx, "disable", "--now", systemdUnitName); err != nil {
-			return runFailed("systemctl --user disable --now "+systemdUnitName, out, err)
+		if out, err := s.systemctl(ctx, "disable", "--now", s.unitName()); err != nil {
+			return runFailed("systemctl --user disable --now "+s.unitName(), out, err)
 		}
 	}
 	if err := os.Remove(s.unitPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -108,7 +111,7 @@ func (s systemdService) Status(ctx context.Context) (ServiceStatus, error) {
 		return ServiceStatus{Installed: true, Detail: "no systemd user session"}, nil
 	}
 	// is-active exits non-zero for anything but active; its word is the answer.
-	out, _ := s.systemctl(ctx, "is-active", systemdUnitName)
+	out, _ := s.systemctl(ctx, "is-active", s.unitName())
 	state := strings.TrimSpace(out)
 	return ServiceStatus{Installed: true, Running: state == "active", Detail: state}, nil
 }
@@ -117,13 +120,13 @@ func (s systemdService) Restart(ctx context.Context) error {
 	if !exists(s.unitPath()) {
 		return ErrServiceNotInstalled
 	}
-	if out, err := s.systemctl(ctx, "restart", systemdUnitName); err != nil {
-		return runFailed("systemctl --user restart "+systemdUnitName, out, err)
+	if out, err := s.systemctl(ctx, "restart", s.unitName()); err != nil {
+		return runFailed("systemctl --user restart "+s.unitName(), out, err)
 	}
 	return nil
 }
 
-func (s systemdService) Logs() string { return "journalctl --user -u " + systemdUnitName + " -f" }
+func (s systemdService) Logs() string { return "journalctl --user -u " + s.unitName() + " -f" }
 
 func (s systemdService) Notes() []string {
 	return []string{"It starts when you log in. To keep it running while you're logged out, run: loginctl enable-linger"}

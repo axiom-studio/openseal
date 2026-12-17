@@ -3,6 +3,6 @@
 package client
 
 // NewService is the bridge's background service on Windows: a logon task.
-func NewService(options ServiceOptions, _ Store) ServiceManager {
+func NewService(options ServiceOptions) ServiceManager {
 	return schtasksService{options}
 }

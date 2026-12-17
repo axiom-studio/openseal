@@ -10,26 +10,19 @@ import (
 )
 
 // launchdService is the bridge as a LaunchAgent (macOS).
-type launchdService struct {
-	ServiceOptions
-	// ConfigFile is the saved connection; launchd keeps the bridge alive
-	// while it exists.
-	ConfigFile string
-}
-
-const launchdLabel = "ai.helloseal.bridge"
+type launchdService struct{ ServiceOptions }
 
 func (s launchdService) plistPath() string {
-	return filepath.Join(s.Home, "Library", "LaunchAgents", launchdLabel+".plist")
+	return filepath.Join(s.Home, "Library", "LaunchAgents", s.Label+".plist")
 }
 
 func (s launchdService) logPath() string {
-	return filepath.Join(s.Home, "Library", "Logs", ServiceName+".log")
+	return filepath.Join(s.Home, "Library", "Logs", s.Name+".log")
 }
 
 func (s launchdService) domain() string { return "gui/" + strconv.Itoa(s.UID) }
 
-func (s launchdService) target() string { return s.domain() + "/" + launchdLabel }
+func (s launchdService) target() string { return s.domain() + "/" + s.Label }
 
 // xmlText escapes text for an XML element. Quotes stay as they are: they
 // need no escaping there, and a task's arguments read better with them.
@@ -38,15 +31,15 @@ func xmlText(value string) string {
 }
 
 // launchdPlist starts the bridge at login (RunAtLoad) and keeps it alive
-// while the connection is saved: the bridge deletes it when HelloSeal
+// while the connection is saved: the bridge deletes it when the host
 // disconnects the computer, and launchd then lets it rest.
-func launchdPlist(exe, configFile, logPath string) string {
+func launchdPlist(label, exe, configFile, logPath string) string {
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>` + launchdLabel + `</string>
+	<string>` + xmlText(label) + `</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>` + xmlText(exe) + `</string>
@@ -74,10 +67,16 @@ func launchdPlist(exe, configFile, logPath string) string {
 }
 
 func (s launchdService) Install(ctx context.Context) error {
+	if err := s.checkIdentity(); err != nil {
+		return err
+	}
+	if s.Label == "" || s.KeepAliveFile == "" {
+		return errors.New("a LaunchAgent needs a label and a file to keep it alive")
+	}
 	if err := os.MkdirAll(filepath.Dir(s.logPath()), 0o755); err != nil {
 		return err
 	}
-	if err := writeServiceFile(s.plistPath(), []byte(launchdPlist(s.Exe, s.ConfigFile, s.logPath()))); err != nil {
+	if err := writeServiceFile(s.plistPath(), []byte(launchdPlist(s.Label, s.Exe, s.KeepAliveFile, s.logPath()))); err != nil {
 		return err
 	}
 	// A loaded agent must be booted out first: bootstrap refuses a loaded

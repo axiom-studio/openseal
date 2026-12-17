@@ -143,7 +143,21 @@ func newService(store client.Store) (client.ServiceManager, error) {
 	if err != nil {
 		return nil, err
 	}
-	return client.NewService(options, store), nil
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("find the helloseal-bridge binary: %w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	options.Name = "helloseal-bridge"
+	options.Title = "HelloSeal Bridge"
+	options.Description = "HelloSeal bridge: lets your HelloSeal agents use this computer"
+	options.Label = "ai.helloseal.bridge"
+	options.DataFolder = "HelloSeal"
+	options.KeepAliveFile = store.ConfigPath()
+	options.Exe = exe
+	return client.NewService(options), nil
 }
 
 func serviceCmd(args []string) int {
@@ -183,7 +197,9 @@ func serviceCmd(args []string) int {
 	case "status":
 		fmt.Println(serviceLine(ctx, service))
 	case "restart":
-		if err := service.Restart(ctx); err != nil {
+		if err := service.Restart(ctx); errors.Is(err, client.ErrServiceNotInstalled) {
+			return fail(fmt.Errorf("%w; run helloseal-bridge service install", err))
+		} else if err != nil {
 			return fail(err)
 		}
 		fmt.Println("Restarted the background service.")

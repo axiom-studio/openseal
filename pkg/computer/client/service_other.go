@@ -6,12 +6,12 @@ import "context"
 
 // NewService on a system without a supported service manager refuses every
 // action with what to do instead.
-func NewService(ServiceOptions, Store) ServiceManager { return unsupportedService{} }
+func NewService(options ServiceOptions) ServiceManager { return unsupportedService{name: options.Name} }
 
-type unsupportedService struct{}
+type unsupportedService struct{ name string }
 
-func (unsupportedService) err() error {
-	return &ErrNoServiceManager{Message: "helloseal-bridge can't install a background service on this system. Run helloseal-bridge start yourself."}
+func (u unsupportedService) err() error {
+	return &ErrNoServiceManager{Message: u.name + " can't install a background service on this system. Run " + u.name + " start yourself."}
 }
 func (u unsupportedService) Install(context.Context) error { return u.err() }
 func (unsupportedService) Uninstall(context.Context) error { return nil }
