@@ -27,7 +27,7 @@ type fakeDesktop struct {
 
 func (f *fakeDesktop) Displays(context.Context) ([]desktop.Display, error) { return f.displays, nil }
 
-func (f *fakeDesktop) Capture(_ context.Context, area image.Rectangle) (image.Image, error) {
+func (f *fakeDesktop) Capture(_ context.Context, area image.Rectangle, _ image.Point) (image.Image, error) {
 	f.captured = append(f.captured, area)
 	return image.NewRGBA(image.Rectangle{Max: area.Size()}), nil
 }

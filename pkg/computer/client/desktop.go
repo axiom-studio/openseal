@@ -29,9 +29,11 @@ import (
 type Screen interface {
 	// Displays are the screens, the primary one first.
 	Displays(ctx context.Context) ([]desktop.Display, error)
-	// Capture takes a picture of area, in screen coordinates. The picture
-	// may have more pixels than area has points.
-	Capture(ctx context.Context, area image.Rectangle) (image.Image, error)
+	// Capture takes a picture of area, in screen coordinates, for a
+	// screenshot of size pixels. A backend that can capture scaled returns
+	// it at size; others return it as large as the screen shows it, and
+	// the bridge scales it.
+	Capture(ctx context.Context, area image.Rectangle, size image.Point) (image.Image, error)
 }
 
 // Input drives the computer's pointer and keyboard.
@@ -353,11 +355,11 @@ func (s *screenControl) screenshot(ctx context.Context, in workspace.ScreenshotI
 	}
 	maxWidth := bounded(in.MaxWidth, workspace.DefaultScreenshotWidth, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
 	maxHeight := bounded(in.MaxHeight, workspace.DefaultScreenshotHeight, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
-	picture, err := s.desktop.Screen.Capture(ctx, area)
+	width, height := fit(area.Size(), maxWidth, maxHeight)
+	picture, err := s.desktop.Screen.Capture(ctx, area, image.Pt(width, height))
 	if err != nil {
 		return workspace.ScreenshotResult{}, err
 	}
-	width, height := fit(area.Size(), maxWidth, maxHeight)
 	data, mediaType, err := encodeScreenshot(scaleTo(picture, width, height), in.Format)
 	if err != nil {
 		return workspace.ScreenshotResult{}, err

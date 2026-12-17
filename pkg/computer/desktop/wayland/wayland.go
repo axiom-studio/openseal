@@ -181,7 +181,7 @@ type subImager interface {
 	SubImage(image.Rectangle) image.Image
 }
 
-func (w *Desktop) Capture(ctx context.Context, area image.Rectangle) (image.Image, error) {
+func (w *Desktop) Capture(ctx context.Context, area image.Rectangle, _ image.Point) (image.Image, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	picture, err := w.screenshot(ctx)

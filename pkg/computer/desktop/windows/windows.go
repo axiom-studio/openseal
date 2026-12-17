@@ -72,7 +72,7 @@ func (d *Desktop) Displays(context.Context) ([]desktop.Display, error) {
 	return displays, nil
 }
 
-func (d *Desktop) Capture(_ context.Context, area image.Rectangle) (image.Image, error) {
+func (d *Desktop) Capture(_ context.Context, area image.Rectangle, _ image.Point) (image.Image, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	picture, err := screenshot.CaptureRect(area)

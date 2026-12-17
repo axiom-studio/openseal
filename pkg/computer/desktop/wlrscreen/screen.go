@@ -341,7 +341,7 @@ type pending struct {
 // Capture takes a picture of area, in the coordinates Displays gives: it
 // copies a frame of each monitor area touches, all at once, and puts the
 // monitors' pixels where the layout has them.
-func (s *Screen) Capture(ctx context.Context, area image.Rectangle) (image.Image, error) {
+func (s *Screen) Capture(ctx context.Context, area image.Rectangle, _ image.Point) (image.Image, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var picture *image.RGBA

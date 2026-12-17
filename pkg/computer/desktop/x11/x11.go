@@ -94,7 +94,7 @@ func (x *Desktop) Displays(context.Context) ([]desktop.Display, error) {
 	return displays, nil
 }
 
-func (x *Desktop) Capture(_ context.Context, area image.Rectangle) (image.Image, error) {
+func (x *Desktop) Capture(_ context.Context, area image.Rectangle, _ image.Point) (image.Image, error) {
 	x.mu.Lock()
 	origin := x.screens()[0].Min
 	x.mu.Unlock()
