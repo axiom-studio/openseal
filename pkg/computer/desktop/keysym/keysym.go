@@ -1,5 +1,6 @@
-// Package keysym maps keys and characters to X keysyms, the way both X11
-// (XTest) and Wayland (the RemoteDesktop portal) press keys.
+// Package keysym maps keys and characters to X keysyms, the way X11
+// (XTest), Wayland's RemoteDesktop portal and the virtual keyboard's XKB
+// keymap name keys.
 package keysym
 
 import (

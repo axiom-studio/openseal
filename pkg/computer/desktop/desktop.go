@@ -9,9 +9,12 @@
 //   - windows: GDI capture, SendInput, UI Automation through PowerShell.
 //   - x11: XShm capture and XTest input over the X protocol.
 //   - wayland: the xdg-desktop-portal Screenshot and RemoteDesktop portals.
+//   - wlrinput: input only, through the virtual pointer and keyboard of
+//     wlroots-family compositors whose portal has no RemoteDesktop.
 //
-// x11 and wayland read the tree with atspi and press keys by keysym. The
-// binary picks and opens a backend and hands it to the bridge.
+// x11 and wayland read the tree with atspi; x11, wayland and wlrinput
+// press keys by keysym. The binary picks and opens the backends and hands
+// them to the bridge.
 package desktop
 
 import (
