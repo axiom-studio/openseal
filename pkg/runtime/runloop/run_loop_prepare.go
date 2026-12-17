@@ -151,8 +151,8 @@ func (p *CatalogModelStepPreparer) PrepareModelStep(ctx context.Context, in agen
 		return models.ModelStepRequest{}, err
 	}
 	req.Entries = entries
-	if runCalledLatencySensitive(history, in.Run.ID, binding.ModelActions) {
-		req.Routing = latencySensitiveRouting(req.Routing)
+	if tier := models.RunServiceTier(in.Run); tier != "" && runCalledLatencySensitive(history, in.Run.ID, binding.ModelActions) {
+		req.Routing = latencySensitiveRouting(req.Routing, tier)
 	}
 	req.PromptSessionID = in.Path.RootSessionID()
 	if len(req.Tools) > 0 {
@@ -161,15 +161,12 @@ func (p *CatalogModelStepPreparer) PrepareModelStep(ctx context.Context, in agen
 	return req, nil
 }
 
-// latencySensitiveServiceTier is the provider tier every step of a Run asks
-// for once it has made a latency-sensitive call (capability.Action.
-// LatencySensitive): the fastest one, whose higher price is small on such
-// short steps.
-const latencySensitiveServiceTier = "ultrafast"
-
 // runCalledLatencySensitive reports whether any assistant entry of run on
-// the path called a latency-sensitive action. The tier stays for the rest
-// of the Run: each tier has its own prompt cache, so flipping back for a
+// the path called a latency-sensitive action (capability.Action.
+// LatencySensitive). From then on every step of the Run asks for the
+// service tier the host set on the Run (models.RunServiceTier); a Run
+// without one stays on the provider's default tier. The tier stays for the
+// rest of the Run: each tier has its own prompt cache, so flipping back for a
 // step in between would miss it twice. Earlier Runs on the path don't
 // count, or a chat would stay on the fast tier for good.
 func runCalledLatencySensitive(path *models.AgentSessionPath, runID string, actions []capability.ModelAction) bool {
@@ -199,11 +196,11 @@ func runCalledLatencySensitive(path *models.AgentSessionPath, runID string, acti
 	return false
 }
 
-// latencySensitiveRouting is routing with the fastest service tier, the way
+// latencySensitiveRouting is routing on the host's service tier, the way
 // the spoken-turn module marks a call's voice. A Run without routing of its
 // own gets the voice's: the speed preset and short tool steps, which is
 // what each step of such a sequence is.
-func latencySensitiveRouting(routing *models.ModelStepRouting) *models.ModelStepRouting {
+func latencySensitiveRouting(routing *models.ModelStepRouting, tier string) *models.ModelStepRouting {
 	fast := routing.Clone()
 	if fast == nil {
 		fast = &models.ModelStepRouting{Priority: "speed"}
@@ -211,7 +208,7 @@ func latencySensitiveRouting(routing *models.ModelStepRouting) *models.ModelStep
 	if fast.Step == nil {
 		fast.Step = &models.ModelStepRoutingStep{Kind: "tools", Difficulty: "easy"}
 	}
-	fast.Step.ServiceTier = latencySensitiveServiceTier
+	fast.Step.ServiceTier = tier
 	return fast
 }
 

@@ -57,12 +57,13 @@ const (
 type Config struct {
 	// Routing is what the Run's model steps ask of Automatic: the speed
 	// preset, and the voice's steps as they are (easy tool calls with a
-	// short spoken answer, at no reasoning effort, on the fastest
-	// provider tier), so Automatic neither assesses each step nor times
-	// models by a long answer, and the caller hears the voice without
-	// waiting for it to think: real thought belongs to the subagents. nil keeps the Agent's own priority. An Agent on a
-	// fixed model keeps its model and effort but still gets the service
-	// tier, which the host sends on every call.
+	// short spoken answer, at no reasoning effort), so Automatic neither
+	// assesses each step nor times models by a long answer, and the caller
+	// hears the voice without waiting for it to think: real thought belongs
+	// to the subagents. nil keeps the Agent's own priority. The steps are on
+	// the provider's default tier unless the host asked for one on the turn
+	// or its call (Attach); an Agent on a fixed model keeps its model and
+	// effort but still gets that tier.
 	Routing *models.ModelStepRouting
 	// ControlToolsOnly leaves the spoken Run (the voice) its control tools
 	// only (agentrun.ControlAuthority.ControlToolsOnly): it answers from
@@ -78,7 +79,7 @@ type Config struct {
 func DefaultConfig() Config {
 	return Config{
 		Routing: &models.ModelStepRouting{Priority: "speed", Step: &models.ModelStepRoutingStep{
-			Kind: "tools", Difficulty: "easy", AnswerTokens: spokenAnswerTokens, Effort: spokenEffort, ServiceTier: spokenServiceTier,
+			Kind: "tools", Difficulty: "easy", AnswerTokens: spokenAnswerTokens, Effort: spokenEffort,
 		}},
 		ControlToolsOnly: true, SpokenUpdates: agentrun.DefaultSpokenUpdates(),
 	}
@@ -92,14 +93,6 @@ const spokenAnswerTokens = 80
 // pass comes before the first spoken word and the voice only talks and hands
 // work off.
 const spokenEffort = "none"
-
-// spokenServiceTier is the provider tier of the voice's steps: ultrafast,
-// which the Axiom gateway serves as the fastest tier the chosen model has
-// (OpenAI's Ultrafast, else Priority, else the default tier), so the first
-// token comes sooner and steadier whichever model Automatic picks. A voice
-// step is short and mostly cached, so the higher price is small, and the
-// caller hears every millisecond before it.
-const spokenServiceTier = "ultrafast"
 
 // Module is the spoken-turn module.
 type Module struct{ config Config }
@@ -131,7 +124,20 @@ func (m Module) Attach(trigger *models.ChannelMessage, call *models.CallSession,
 	binding.SpokenUpdates = &spokenUpdates
 	if m.config.Routing != nil {
 		binding.Routing = m.config.Routing.Clone()
+		if binding.Routing.Step != nil {
+			binding.Routing.Step.ServiceTier = spokenServiceTier(trigger, call)
+		}
 	}
+}
+
+// spokenServiceTier is the provider tier the host asked for on the turn, or
+// on its call when the turn has none. "" keeps the provider's default tier:
+// a faster, pricier tier is the host's choice per client, never the voice's.
+func spokenServiceTier(trigger *models.ChannelMessage, call *models.CallSession) string {
+	if trigger.ServiceTier != "" || call == nil {
+		return trigger.ServiceTier
+	}
+	return call.ServiceTier
 }
 
 // withdrawTaskStart takes the conversation task start right from the voice:

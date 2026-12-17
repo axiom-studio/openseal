@@ -370,10 +370,11 @@ func TestLoopGovernedToolNamesValidAndUnique(t *testing.T) {
 }
 
 // Once a Run makes a latency-sensitive call, every later step of that Run
-// asks for the fastest tier, keeping the Run's own routing; steps before it
-// and steps of a later Run keep the routing as it is.
-func TestPrepareFastTierAfterLatencySensitiveCall(t *testing.T) {
+// asks for the service tier the host set on the Run, keeping the Run's own
+// routing; steps before it and steps of a later Run keep the routing as it is.
+func TestPrepareHostTierAfterLatencySensitiveCall(t *testing.T) {
 	f := newPrepareFixture(t, fullPrepareAuthority())
+	f.run.Context = map[string]interface{}{models.ServiceTierContextKey: "ultrafast"}
 	click := capability.ModelAction{
 		Name: "computers.click", Description: "Click", SkillID: "skill-computers", Version: "1", Action: "click",
 		Risk: capability.RiskLevelWrite, SideEffect: capability.SideEffectWrite, LatencySensitive: true,
@@ -393,14 +394,14 @@ func TestPrepareFastTierAfterLatencySensitiveCall(t *testing.T) {
 	f.render.Assistant("run-1", "step-2", "call-2").Assistant.ToolCalls[0].Name = names["computers.click"]
 	f.render.Tool("run-1", "step-2", "call-2", models.ToolEntryCompleted)
 	req := f.prepare("step-3")
-	if req.Routing == nil || req.Routing.Priority != "speed" || req.Routing.Step == nil || req.Routing.Step.ServiceTier != latencySensitiveServiceTier {
-		t.Fatalf("routing after a click = %+v, want the speed preset on the fastest tier", req.Routing)
+	if req.Routing == nil || req.Routing.Priority != "speed" || req.Routing.Step == nil || req.Routing.Step.ServiceTier != "ultrafast" {
+		t.Fatalf("routing after a click = %+v, want the speed preset on the host's tier", req.Routing)
 	}
 
 	f.binding.Routing = &models.ModelStepRouting{Priority: "quality", Step: &models.ModelStepRoutingStep{Kind: "tools", Difficulty: "hard"}}
 	req = f.prepare("step-3")
-	if req.Routing.Priority != "quality" || req.Routing.Step.Difficulty != "hard" || req.Routing.Step.ServiceTier != latencySensitiveServiceTier {
-		t.Fatalf("routing = %+v %+v, want the Run's own routing on the fastest tier", req.Routing, req.Routing.Step)
+	if req.Routing.Priority != "quality" || req.Routing.Step.Difficulty != "hard" || req.Routing.Step.ServiceTier != "ultrafast" {
+		t.Fatalf("routing = %+v %+v, want the Run's own routing on the host's tier", req.Routing, req.Routing.Step)
 	}
 	if f.binding.Routing.Step.ServiceTier != "" {
 		t.Fatal("preparing a step changed the binding's routing")
@@ -409,13 +410,33 @@ func TestPrepareFastTierAfterLatencySensitiveCall(t *testing.T) {
 
 	f.render.Assistant("run-1", "step-3", "call-3").Assistant.ToolCalls[0].Name = names["gmail.read"]
 	f.render.Tool("run-1", "step-3", "call-3", models.ToolEntryCompleted)
-	if req := f.prepare("step-4"); req.Routing == nil || req.Routing.Step == nil || req.Routing.Step.ServiceTier != latencySensitiveServiceTier {
-		t.Fatalf("routing after an ordinary call later in the Run = %+v, want the fastest tier still", req.Routing)
+	if req := f.prepare("step-4"); req.Routing == nil || req.Routing.Step == nil || req.Routing.Step.ServiceTier != "ultrafast" {
+		t.Fatalf("routing after an ordinary call later in the Run = %+v, want the host's tier still", req.Routing)
 	}
 
 	f.run = &models.AgentRun{ID: "run-2", Scope: loopSessionScope, AssignedAgentID: "agent-1"}
 	f.render.User("run-2", "and the minutes?")
 	if req := f.prepare("step-5"); req.Routing != nil {
 		t.Fatalf("routing in a later Run = %+v, want none", req.Routing)
+	}
+}
+
+// A Run the host set no tier on stays on the provider's default tier after a
+// latency-sensitive call: the faster tier is the host's choice, not the
+// action's.
+func TestPrepareDefaultTierWithoutHostTier(t *testing.T) {
+	f := newPrepareFixture(t, fullPrepareAuthority())
+	click := capability.ModelAction{
+		Name: "computers.click", Description: "Click", SkillID: "skill-computers", Version: "1", Action: "click",
+		Risk: capability.RiskLevelWrite, SideEffect: capability.SideEffectWrite, LatencySensitive: true,
+		InputSchema: map[string]interface{}{"type": "object", "properties": map[string]interface{}{}},
+	}
+	f.binding.ModelActions = append(f.binding.ModelActions, click)
+	names := modelstep.LoopGovernedToolNames(f.binding.ModelActions)
+
+	f.render.Assistant("run-1", "step-1", "call-1").Assistant.ToolCalls[0].Name = names["computers.click"]
+	f.render.Tool("run-1", "step-1", "call-1", models.ToolEntryCompleted)
+	if req := f.prepare("step-2"); req.Routing != nil {
+		t.Fatalf("routing after a click without a host tier = %+v, want none", req.Routing)
 	}
 }

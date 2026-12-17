@@ -38,8 +38,8 @@ func TestModuleAddsSpokenReplyRules(t *testing.T) {
 		t.Fatalf("speak first = %#v, want the default policy", binding.SpokenUpdates)
 	}
 	if binding.Routing == nil || binding.Routing.Priority != "speed" || binding.Routing.Step == nil ||
-		*binding.Routing.Step != (models.ModelStepRoutingStep{Kind: "tools", Difficulty: "easy", AnswerTokens: 80, Effort: "none", ServiceTier: "ultrafast"}) {
-		t.Fatalf("routing = %#v, want the speed preset for short, easy tool steps at no reasoning effort on the priority tier", binding.Routing)
+		*binding.Routing.Step != (models.ModelStepRoutingStep{Kind: "tools", Difficulty: "easy", AnswerTokens: 80, Effort: "none"}) {
+		t.Fatalf("routing = %#v, want the speed preset for short, easy tool steps at no reasoning effort on the default tier", binding.Routing)
 	}
 	sections := binding.Prompt.Sections
 	if len(sections) != 3 || sections[0].ID != "conversation_channel" || sections[1].ID != "answer_files" ||
@@ -66,6 +66,30 @@ func TestModuleAddsSpokenReplyRules(t *testing.T) {
 	}
 	if strings.Contains(text, "runOutput") {
 		t.Errorf("spoken_rules kept the old form wording: %q", text)
+	}
+}
+
+// The voice's steps ask for the tier the host set on the turn, else on its
+// call; without either they stay on the provider's default tier.
+func TestModuleUsesHostServiceTier(t *testing.T) {
+	cases := []struct {
+		name    string
+		trigger string
+		call    *models.CallSession
+		want    string
+	}{
+		{name: "none", want: ""},
+		{name: "turn", trigger: "ultrafast", want: "ultrafast"},
+		{name: "call", call: &models.CallSession{ServiceTier: "priority"}, want: "priority"},
+		{name: "turn over call", trigger: "ultrafast", call: &models.CallSession{ServiceTier: "priority"}, want: "ultrafast"},
+		{name: "call without tier", call: &models.CallSession{}, want: ""},
+	}
+	for _, tc := range cases {
+		binding := chatBinding()
+		New(DefaultConfig()).Attach(&models.ChannelMessage{ID: "m", ResponseMode: ResponseMode, ServiceTier: tc.trigger}, tc.call, binding)
+		if binding.Routing == nil || binding.Routing.Step == nil || binding.Routing.Step.ServiceTier != tc.want {
+			t.Fatalf("%s: routing = %#v, want service tier %q", tc.name, binding.Routing, tc.want)
+		}
 	}
 }
 
