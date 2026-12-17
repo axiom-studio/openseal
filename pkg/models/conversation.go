@@ -766,8 +766,8 @@ func (m *ChannelMessage) Validate() error {
 			return fmt.Errorf("%w: a press names an artifact the message references", ErrInvalidConversation)
 		}
 	}
-	if strings.TrimSpace(m.Content) == "" && (m.BuilderParameters == nil || m.BuilderParameters.empty()) {
-		return fmt.Errorf("%w: content is required unless the message sets builder parameters", ErrInvalidConversation)
+	if strings.TrimSpace(m.Content) == "" && (m.BuilderParameters == nil || m.BuilderParameters.empty()) && !m.sendsFilesOnly() {
+		return fmt.Errorf("%w: content is required unless the message sets builder parameters or a person sends files", ErrInvalidConversation)
 	}
 	if !validConversationContributionKey(m.ContributionKey) {
 		return fmt.Errorf("%w: contribution key must be normalized lowercase metadata", ErrInvalidConversation)
@@ -967,4 +967,12 @@ func validConversationMessageIntent(intent ConversationMessageIntent) bool {
 	default:
 		return false
 	}
+}
+
+// sendsFilesOnly reports whether this is a person's message that carries
+// files and no text: the files are the message, so no text is required.
+func (m *ChannelMessage) sendsFilesOnly() bool {
+	return m.Sender.Type == ConversationParticipantUser && slices.ContainsFunc(m.References, func(reference ConversationReference) bool {
+		return reference.Kind == ConversationReferenceArtifact
+	})
 }

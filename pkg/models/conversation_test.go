@@ -88,3 +88,29 @@ func TestConversationFactsRejectInventedOrUntruthfulState(t *testing.T) {
 		t.Fatalf("message error = %v", err)
 	}
 }
+
+func TestChannelMessageFilesOnly(t *testing.T) {
+	at := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	file := ConversationReference{Kind: ConversationReferenceArtifact, ID: "attachment-1", Version: 1}
+	message := func(sender ConversationParticipantType, references ...ConversationReference) *ChannelMessage {
+		return &ChannelMessage{
+			ID: "m_1", Scope: Scope{Kind: "organization", ID: "files"}, ConversationID: "c_1", Sequence: 1,
+			Sender: ConversationParticipant{Type: sender, ID: "u_7"}, Intent: MessageIntentUpdate,
+			Audience: ConversationAudience{Kind: ConversationAudienceChannel}, References: references, CreatedAt: at,
+		}
+	}
+	if err := message(ConversationParticipantUser, file).Validate(); err != nil {
+		t.Fatalf("a person's files-only message refused: %v", err)
+	}
+	if err := message(ConversationParticipantUser).Validate(); !errors.Is(err, ErrInvalidConversation) {
+		t.Fatalf("empty message without files = %v, want invalid", err)
+	}
+	if err := message(ConversationParticipantAgent, file).Validate(); !errors.Is(err, ErrInvalidConversation) {
+		t.Fatalf("agent files-only message = %v, want invalid", err)
+	}
+	anchored := file
+	anchored.Anchor = &ArtifactAnchor{}
+	if err := message(ConversationParticipantUser, anchored).Validate(); !errors.Is(err, ErrInvalidConversation) {
+		t.Fatalf("comment without text = %v, want invalid", err)
+	}
+}
