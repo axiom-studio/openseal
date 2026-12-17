@@ -11,6 +11,8 @@
 //   - wayland: the xdg-desktop-portal Screenshot and RemoteDesktop portals.
 //   - wlrinput: input only, through the virtual pointer and keyboard of
 //     wlroots-family compositors whose portal has no RemoteDesktop.
+//   - wlrscreen: screenshots only, through wlr-screencopy on wlroots-family
+//     compositors, much faster than the portal's.
 //
 // x11 and wayland read the tree with atspi; x11, wayland and wlrinput
 // press keys by keysym. The binary picks and opens the backends and hands

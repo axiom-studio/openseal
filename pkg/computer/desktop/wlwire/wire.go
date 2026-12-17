@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 // Conn is a Wayland client connection: requests out, events in, objects
@@ -46,6 +47,10 @@ func Dial() (*Conn, error) {
 }
 
 func (c *Conn) Close() error { return c.sock.Close() }
+
+// SetDeadline bounds the reads and writes that follow; one that runs past
+// it fails as Lost, since a message may be cut off.
+func (c *Conn) SetDeadline(t time.Time) error { return c.sock.SetDeadline(t) }
 
 // Lost is a failure of the connection itself, after which it is of no
 // more use: a read or write failed, or the compositor sent a protocol
