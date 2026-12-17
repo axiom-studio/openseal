@@ -344,3 +344,57 @@ func TestBoxShrinkAveragesBlocks(t *testing.T) {
 		t.Errorf("pixel = %+v, want grey 100", got)
 	}
 }
+
+func TestInputActionsReturnTheScreenAfterThem(t *testing.T) {
+	s, fake := newFakeScreen()
+	desktopCall(t, s, workspace.OpScreenshot, map[string]any{"maxWidth": 640, "maxHeight": 400})
+	for op, args := range map[string]map[string]any{
+		workspace.OpClick:  {"x": 10, "y": 10},
+		workspace.OpMove:   {"x": 10, "y": 10},
+		workspace.OpDrag:   {"x": 10, "y": 10, "toX": 20, "toY": 20},
+		workspace.OpScroll: {"x": 10, "y": 10, "direction": "down"},
+		workspace.OpType:   {"text": "hi"},
+		workspace.OpKey:    {"keys": "enter"},
+	} {
+		before := len(fake.captured)
+		result := desktopCall(t, s, op, args)
+		if !result.OK {
+			t.Fatalf("%s: %+v", op, result.Error)
+		}
+		var out workspace.DesktopActionResult
+		if err := json.Unmarshal(result.Result, &out); err != nil {
+			t.Fatal(err)
+		}
+		// The picture is of the same display at the size the last
+		// screenshot asked for, so coordinates keep their meaning.
+		if !out.Success || out.ScreenshotResult == nil || out.ModelMedia.MediaType != "image/jpeg" || out.Width != 640 || out.Display != 0 {
+			t.Fatalf("%s result = %s", op, result.Result)
+		}
+		if len(fake.captured) != before+1 || fake.captured[before] != image.Rect(0, 0, 2560, 1600) {
+			t.Fatalf("%s captured %v", op, fake.captured[before:])
+		}
+	}
+}
+
+func TestInputActionCanSkipItsScreenshot(t *testing.T) {
+	s, fake := newFakeScreen()
+	result := desktopCall(t, s, workspace.OpKey, map[string]any{"keys": "tab", "screenshot": false})
+	if !result.OK {
+		t.Fatalf("key: %+v", result.Error)
+	}
+	if string(result.Result) != `{"success":true}` || len(fake.captured) != 0 {
+		t.Fatalf("result = %s, captured %v; want no picture", result.Result, fake.captured)
+	}
+}
+
+func TestScreenshotAfterARegionShowsTheWholeDisplay(t *testing.T) {
+	s, fake := newFakeScreen()
+	desktopCall(t, s, workspace.OpScreenshot, map[string]any{"display": 1})
+	desktopCall(t, s, workspace.OpScreenshot, map[string]any{"region": map[string]any{"x": 0, "y": 0, "width": 100, "height": 100}})
+	result := desktopCall(t, s, workspace.OpClick, map[string]any{"x": 50, "y": 50})
+	var out workspace.DesktopActionResult
+	_ = json.Unmarshal(result.Result, &out)
+	if out.ScreenshotResult == nil || out.Display != 1 || fake.captured[len(fake.captured)-1] != image.Rect(2560, 0, 4480, 1080) {
+		t.Fatalf("after a region click: %s, captured %v", result.Result, fake.captured)
+	}
+}

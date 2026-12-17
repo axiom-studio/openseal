@@ -20,7 +20,7 @@ import (
 // text and schemas come from pkg/workspace, so a change there is one too.
 const (
 	SkillID      = "openseal.computer"
-	SkillVersion = "1.3.2"
+	SkillVersion = "1.4.0"
 
 	// ListComputers is the only computer-only action; the host answers it.
 	ListComputers = "list_computers"
@@ -55,6 +55,10 @@ const (
 
 	// ComputerArgument names the computer in every action's input.
 	ComputerArgument = "computer"
+
+	// ScreenGroup is the supersession group of every action whose result
+	// carries a picture of the screen.
+	ScreenGroup = "screen"
 )
 
 // Actions are every action of openseal.computer.
@@ -228,12 +232,16 @@ func SkillDefinition() *skill.Definition {
 		// The same change again is a next step, as on the secure VM: a
 		// second click on the same spot is no duplicate.
 		action.Repeatable = operation.Repeatable
-		if operation.Op == Screenshot {
-			// Only the newest screenshot of a display stays an image in the
-			// model's view; older ones become a one-line note. Coordinates
-			// are in the newest one anyway, and each picture is most of a
-			// step's input.
-			action.Supersedes = &skill.ResultSupersession{KeyFields: []string{"display"}}
+		// Only the newest picture of a display stays an image in the
+		// model's view, whether a screenshot or an input action took it;
+		// older ones become a one-line note. Coordinates are in the newest
+		// one anyway, and each picture is most of a step's input. An input
+		// action's result keeps what it did; only its picture goes.
+		switch {
+		case operation.Op == Screenshot:
+			action.Supersedes = &skill.ResultSupersession{KeyFields: []string{"display"}, Group: ScreenGroup}
+		case workspace.DesktopOp(operation.Op) && !operation.Reads:
+			action.Supersedes = &skill.ResultSupersession{KeyFields: []string{"display"}, Group: ScreenGroup, ImagesOnly: true}
 		}
 		actions[operation.Op] = action
 	}

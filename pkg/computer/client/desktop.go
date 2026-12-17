@@ -107,6 +107,10 @@ type screenControl struct {
 	opened  bool
 	desktop Desktop
 	view    *view
+	// shotSize is the maxWidth and maxHeight the last whole-display
+	// screenshot asked for (0 for the default); the screenshot after an
+	// input action is taken at the same size.
+	shotSize image.Point
 }
 
 func newScreenControl(open func() (Desktop, error), confirm Confirmer) *screenControl {
@@ -285,29 +289,76 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 		if err := decodeArgs(call, &in); err != nil {
 			return nil, err
 		}
-		return s.typeText(ctx, in)
+		if err := s.typeText(ctx, in); err != nil {
+			return nil, err
+		}
+		return s.after(ctx, in.Screenshot), nil
 	case workspace.OpKey:
 		var in workspace.KeyInput
 		if err := decodeArgs(call, &in); err != nil {
 			return nil, err
 		}
-		return s.key(ctx, in)
+		if err := s.key(ctx, in); err != nil {
+			return nil, err
+		}
+		return s.after(ctx, in.Screenshot), nil
+	case workspace.OpClick, workspace.OpMove, workspace.OpDrag, workspace.OpScroll:
+		var in workspace.PointerInput
+		if err := decodeArgs(call, &in); err != nil {
+			return nil, err
+		}
+		if err := s.pointer(ctx, call.Op, in); err != nil {
+			return nil, err
+		}
+		return s.after(ctx, in.Screenshot), nil
 	}
-	var in workspace.PointerInput
-	if err := decodeArgs(call, &in); err != nil {
-		return nil, err
-	}
-	switch call.Op {
+	return nil, callError(bridge.ErrorFailed, fmt.Sprintf("This version of the bridge cannot run %q. Update the bridge on this computer and start it again.", call.Op))
+}
+
+// pointer runs click, move, drag or scroll.
+func (s *screenControl) pointer(ctx context.Context, op string, in workspace.PointerInput) error {
+	switch op {
 	case workspace.OpClick:
 		return s.click(ctx, in)
 	case workspace.OpMove:
 		return s.move(ctx, in)
 	case workspace.OpDrag:
 		return s.drag(ctx, in)
-	case workspace.OpScroll:
-		return s.scroll(ctx, in)
 	}
-	return nil, callError(bridge.ErrorFailed, fmt.Sprintf("This version of the bridge cannot run %q. Update the bridge on this computer and start it again.", call.Op))
+	return s.scroll(ctx, in)
+}
+
+// actionSettle is how long after an input action its screenshot is
+// taken: long enough for an app to draw what the click or key changed,
+// short enough not to slow every step.
+const actionSettle = 120 * time.Millisecond
+
+// after is an input action's result: a screenshot of the display the
+// agent works on, taken once the screen has settled and at the size its
+// last screenshot asked for, unless the call asked for none. The action
+// is done either way, so a failed screenshot is reported, not failed.
+func (s *screenControl) after(ctx context.Context, screenshot *bool) workspace.DesktopActionResult {
+	result := workspace.DesktopActionResult{Success: true}
+	if !workspace.WantsScreenshot(screenshot) || s.desktop.Screen == nil {
+		return result
+	}
+	if err := settle(ctx, actionSettle); err != nil {
+		result.ScreenshotError = screenError(err).Message
+		return result
+	}
+	shown, err := s.current(ctx)
+	if err != nil {
+		result.ScreenshotError = screenError(err).Message
+		return result
+	}
+	display := shown.display
+	shot, err := s.screenshot(ctx, workspace.ScreenshotInput{Display: &display, MaxWidth: s.shotSize.X, MaxHeight: s.shotSize.Y})
+	if err != nil {
+		result.ScreenshotError = screenError(err).Message
+		return result
+	}
+	result.ScreenshotResult = &shot
+	return result
 }
 
 // bounded is a size argument: fallback when absent, within minimum and
@@ -352,6 +403,9 @@ func (s *screenControl) screenshot(ctx context.Context, in workspace.ScreenshotI
 			return workspace.ScreenshotResult{}, callError(bridge.ErrorFailed, fmt.Sprintf("This computer has %d display(s), numbered 0–%d.", len(displays), len(displays)-1))
 		}
 		area = displays[index].Bounds
+	}
+	if in.Region == nil {
+		s.shotSize = image.Pt(in.MaxWidth, in.MaxHeight)
 	}
 	maxWidth := bounded(in.MaxWidth, workspace.DefaultScreenshotWidth, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
 	maxHeight := bounded(in.MaxHeight, workspace.DefaultScreenshotHeight, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
@@ -528,8 +582,6 @@ func clip(text string) string {
 	return text[:cut] + "…"
 }
 
-var done = workspace.DesktopActionResult{Success: true}
-
 // settle gives the app under the pointer a moment to react, as a person's
 // hand would: menus open on hover, and a drag needs motion between press
 // and release.
@@ -581,20 +633,20 @@ func (s *screenControl) hold(ctx context.Context, keys []desktop.Key) (func(), e
 	return release, nil
 }
 
-func (s *screenControl) click(ctx context.Context, in workspace.PointerInput) (workspace.DesktopActionResult, error) {
+func (s *screenControl) click(ctx context.Context, in workspace.PointerInput) error {
 	at, err := s.point(ctx, in.X, in.Y)
 	if err != nil {
-		return workspace.DesktopActionResult{}, err
+		return err
 	}
 	which, err := button(in.Button)
 	if err != nil {
-		return workspace.DesktopActionResult{}, err
+		return err
 	}
 	modifiers := make([]desktop.Key, 0, len(in.Modifiers))
 	for _, name := range in.Modifiers {
 		key, ok := keyNamed(name)
 		if !ok || !key.Modifier() {
-			return workspace.DesktopActionResult{}, callError(bridge.ErrorFailed, fmt.Sprintf("%q is not a modifier; use %s.", name, strings.Join(workspace.Modifiers, ", ")))
+			return callError(bridge.ErrorFailed, fmt.Sprintf("%q is not a modifier; use %s.", name, strings.Join(workspace.Modifiers, ", ")))
 		}
 		modifiers = append(modifiers, key)
 	}
@@ -602,29 +654,29 @@ func (s *screenControl) click(ctx context.Context, in workspace.PointerInput) (w
 	if in.Consequential {
 		step := Pending{Op: workspace.OpClick, Summary: clickSummary(in, clicks), At: &at}
 		if err := s.confirmed(ctx, step); err != nil {
-			return workspace.DesktopActionResult{}, err
+			return err
 		}
 	}
 	if err := s.desktop.Input.MoveTo(ctx, at); err != nil {
-		return workspace.DesktopActionResult{}, err
+		return err
 	}
 	if err := settle(ctx, 20*time.Millisecond); err != nil {
-		return workspace.DesktopActionResult{}, err
+		return err
 	}
 	release, err := s.hold(ctx, modifiers)
 	if err != nil {
-		return workspace.DesktopActionResult{}, err
+		return err
 	}
 	defer release()
 	for click := 1; click <= clicks; click++ {
 		if err := s.desktop.Input.Button(ctx, which, true, click); err != nil {
-			return workspace.DesktopActionResult{}, err
+			return err
 		}
 		if err := s.desktop.Input.Button(context.WithoutCancel(ctx), which, false, click); err != nil {
-			return workspace.DesktopActionResult{}, err
+			return err
 		}
 	}
-	return done, nil
+	return nil
 }
 
 // clickSummary is a click in plain words, such as "Double-clicking at 412,
@@ -641,34 +693,34 @@ func clickSummary(in workspace.PointerInput, clicks int) string {
 	return summary
 }
 
-func (s *screenControl) move(ctx context.Context, in workspace.PointerInput) (workspace.DesktopActionResult, error) {
+func (s *screenControl) move(ctx context.Context, in workspace.PointerInput) error {
 	at, err := s.point(ctx, in.X, in.Y)
 	if err != nil {
-		return workspace.DesktopActionResult{}, err
+		return err
 	}
 	if err := s.desktop.Input.MoveTo(ctx, at); err != nil {
-		return workspace.DesktopActionResult{}, err
+		return err
 	}
-	return done, nil
+	return nil
 }
 
 // dragSteps is how many moves a drag makes between press and release.
 const dragSteps = 12
 
-func (s *screenControl) drag(ctx context.Context, in workspace.PointerInput) (result workspace.DesktopActionResult, err error) {
+func (s *screenControl) drag(ctx context.Context, in workspace.PointerInput) (err error) {
 	from, err := s.point(ctx, in.X, in.Y)
 	if err != nil {
-		return workspace.DesktopActionResult{}, err
+		return err
 	}
 	to, err := s.point(ctx, in.ToX, in.ToY)
 	if err != nil {
-		return workspace.DesktopActionResult{}, err
+		return err
 	}
 	if err := s.desktop.Input.MoveTo(ctx, from); err != nil {
-		return workspace.DesktopActionResult{}, err
+		return err
 	}
 	if err := s.desktop.Input.Button(ctx, desktop.ButtonLeft, true, 1); err != nil {
-		return workspace.DesktopActionResult{}, err
+		return err
 	}
 	defer func() {
 		if releaseErr := s.desktop.Input.Button(context.WithoutCancel(ctx), desktop.ButtonLeft, false, 1); err == nil {
@@ -677,20 +729,20 @@ func (s *screenControl) drag(ctx context.Context, in workspace.PointerInput) (re
 	}()
 	for step := 1; step <= dragSteps; step++ {
 		if err := settle(ctx, 15*time.Millisecond); err != nil {
-			return workspace.DesktopActionResult{}, err
+			return err
 		}
 		at := image.Pt(from.X+(to.X-from.X)*step/dragSteps, from.Y+(to.Y-from.Y)*step/dragSteps)
 		if err := s.desktop.Input.MoveTo(ctx, at); err != nil {
-			return workspace.DesktopActionResult{}, err
+			return err
 		}
 	}
-	return done, nil
+	return nil
 }
 
-func (s *screenControl) scroll(ctx context.Context, in workspace.PointerInput) (workspace.DesktopActionResult, error) {
+func (s *screenControl) scroll(ctx context.Context, in workspace.PointerInput) error {
 	at, err := s.point(ctx, in.X, in.Y)
 	if err != nil {
-		return workspace.DesktopActionResult{}, err
+		return err
 	}
 	amount := bounded(in.Amount, workspace.DefaultScrollAmount, 1, workspace.MaximumScrollAmount)
 	var dx, dy int
@@ -704,34 +756,34 @@ func (s *screenControl) scroll(ctx context.Context, in workspace.PointerInput) (
 	case workspace.ScrollRight:
 		dx = amount
 	default:
-		return workspace.DesktopActionResult{}, callError(bridge.ErrorFailed, "direction must be up, down, left or right.")
+		return callError(bridge.ErrorFailed, "direction must be up, down, left or right.")
 	}
 	if err := s.desktop.Input.MoveTo(ctx, at); err != nil {
-		return workspace.DesktopActionResult{}, err
+		return err
 	}
 	if err := s.desktop.Input.Scroll(ctx, dx, dy); err != nil {
-		return workspace.DesktopActionResult{}, err
+		return err
 	}
-	return done, nil
+	return nil
 }
 
-func (s *screenControl) typeText(ctx context.Context, in workspace.TypeInput) (workspace.DesktopActionResult, error) {
+func (s *screenControl) typeText(ctx context.Context, in workspace.TypeInput) error {
 	if in.Text == "" {
-		return workspace.DesktopActionResult{}, callError(bridge.ErrorFailed, "text is required.")
+		return callError(bridge.ErrorFailed, "text is required.")
 	}
 	if count := utf8.RuneCountInString(in.Text); count > workspace.MaximumTypeText {
-		return workspace.DesktopActionResult{}, callError(bridge.ErrorTooLarge, fmt.Sprintf("The text is %d characters; type at most %d at a time.", count, workspace.MaximumTypeText))
+		return callError(bridge.ErrorTooLarge, fmt.Sprintf("The text is %d characters; type at most %d at a time.", count, workspace.MaximumTypeText))
 	}
 	if err := s.desktop.Input.Type(ctx, in.Text); err != nil {
-		return workspace.DesktopActionResult{}, err
+		return err
 	}
-	return done, nil
+	return nil
 }
 
-func (s *screenControl) key(ctx context.Context, in workspace.KeyInput) (workspace.DesktopActionResult, error) {
+func (s *screenControl) key(ctx context.Context, in workspace.KeyInput) error {
 	keys, err := parseKeys(in.Keys)
 	if err != nil {
-		return workspace.DesktopActionResult{}, err
+		return err
 	}
 	repeat := bounded(in.Repeat, 1, 1, workspace.MaximumKeyRepeat)
 	if in.Consequential {
@@ -740,17 +792,17 @@ func (s *screenControl) key(ctx context.Context, in workspace.KeyInput) (workspa
 			summary += fmt.Sprintf(" %d times", repeat)
 		}
 		if err := s.confirmed(ctx, Pending{Op: workspace.OpKey, Summary: summary}); err != nil {
-			return workspace.DesktopActionResult{}, err
+			return err
 		}
 	}
 	for range repeat {
 		release, err := s.hold(ctx, keys)
 		if err != nil {
-			return workspace.DesktopActionResult{}, err
+			return err
 		}
 		release()
 	}
-	return done, nil
+	return nil
 }
 
 // keyAliases are other names people and models give keys.

@@ -10,7 +10,9 @@ import "strings"
 // Coordinates are always in the pixels of the last screenshot: screenshot
 // states its size and scale, and click, move, drag and scroll take x and y
 // in that picture. read_screen reports where elements are in the same
-// pixels, so the model can act on the tree without a new picture.
+// pixels, so the model can act on the tree without a new picture. Every
+// input action answers with a new screenshot of the screen after it, so
+// the model sees what it did without a step of its own.
 
 // Desktop operation names, carried bare by the openseal.computer actions and
 // the bridge's calls.
@@ -137,7 +139,8 @@ type ReadScreenInput struct {
 }
 
 // PointerInput is the input of click, move, drag and scroll: a point in the
-// last screenshot's pixels and what to do there.
+// last screenshot's pixels and what to do there. Screenshot false, here
+// and in TypeInput and KeyInput, leaves out the screenshot after it.
 type PointerInput struct {
 	X         int      `json:"x"`
 	Y         int      `json:"y"`
@@ -149,12 +152,14 @@ type PointerInput struct {
 	Direction string   `json:"direction,omitempty"`
 	Amount    int      `json:"amount,omitempty"`
 	// Consequential is click's only: see consequentialProperty.
-	Consequential bool `json:"consequential,omitempty"`
+	Consequential bool  `json:"consequential,omitempty"`
+	Screenshot    *bool `json:"screenshot,omitempty"`
 }
 
 // TypeInput is type's input.
 type TypeInput struct {
-	Text string `json:"text"`
+	Text       string `json:"text"`
+	Screenshot *bool  `json:"screenshot,omitempty"`
 }
 
 // KeyInput is key's input: a key or combination such as ctrl+c.
@@ -162,7 +167,12 @@ type KeyInput struct {
 	Keys          string `json:"keys"`
 	Repeat        int    `json:"repeat,omitempty"`
 	Consequential bool   `json:"consequential,omitempty"`
+	Screenshot    *bool  `json:"screenshot,omitempty"`
 }
+
+// WantsScreenshot is whether an input action's caller wants the screenshot
+// after it: unless it said false.
+func WantsScreenshot(screenshot *bool) bool { return screenshot == nil || *screenshot }
 
 // Display is one of the computer's screens.
 type Display struct {
@@ -225,9 +235,13 @@ type ReadScreenResult struct {
 	Scale     float64      `json:"scale"`
 }
 
-// DesktopActionResult answers click, move, drag, scroll, type and key.
+// DesktopActionResult answers click, move, drag, scroll, type and key: the
+// screenshot after it (ScreenshotResult's fields, absent when the call
+// asked for none), or why it could not be taken.
 type DesktopActionResult struct {
 	Success bool `json:"success"`
+	*ScreenshotResult
+	ScreenshotError string `json:"screenshotError,omitempty"`
 }
 
 // DesktopOperations are the desktop operations a computer offers, in
@@ -243,7 +257,7 @@ func DesktopOperations(target MachineTarget) []MachineOperation {
 		}
 		operations = append(operations, MachineOperation{
 			Op: op, Reads: DesktopOpReads(op), Repeatable: !DesktopOpReads(op),
-			Description:  ComputerPreamble + desktopDescription(op),
+			Description:  ComputerPreamble + desktopDescription(op) + description(!DesktopOpReads(op), afterSentence),
 			InputSchema:  input,
 			OutputSchema: desktopOutputSchema(op),
 		})
@@ -262,6 +276,18 @@ func consequentialProperty() map[string]interface{} {
 }
 
 const pointSentence = "x and y are pixels of the last screenshot (0,0 is its top-left), so take a screenshot first and use its coordinates, or the centre of an element from read_screen. "
+
+// afterSentence ends every input action's description.
+const afterSentence = " Returns a new screenshot of the screen after it, like screenshot's, whose pixels later coordinates are in; " +
+	"set screenshot false only when you do several steps in a row and need no picture in between."
+
+// description is text when add is set.
+func description(add bool, text string) string {
+	if add {
+		return text
+	}
+	return ""
+}
 
 func desktopDescription(op string) string {
 	switch op {
@@ -312,6 +338,10 @@ func desktopInput(op string) map[string]interface{} {
 	}
 	var required []interface{}
 	properties := map[string]interface{}{}
+	if !DesktopOpReads(op) {
+		properties["screenshot"] = map[string]interface{}{"type": "boolean", "default": true,
+			"description": "Return a screenshot after it. Leave it out; false skips the picture."}
+	}
 	switch op {
 	case OpScreenshot:
 		properties["display"] = integer(0, MaximumDisplays-1, "Which display to capture, by index from displays; 0, the main display, when left out. Not with region.")
@@ -403,5 +433,10 @@ func desktopOutputSchema(op string) map[string]interface{} {
 			})},
 		})
 	}
-	return object([]interface{}{"success"}, map[string]interface{}{"success": boolean})
+	// An input action's result: success, and the screenshot after it.
+	properties := map[string]interface{}{"success": boolean, "screenshotError": str}
+	for name, property := range desktopOutputSchema(OpScreenshot)["properties"].(map[string]interface{}) {
+		properties[name] = property
+	}
+	return object([]interface{}{"success"}, properties)
 }

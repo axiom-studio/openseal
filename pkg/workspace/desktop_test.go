@@ -95,3 +95,24 @@ func TestOnlyClickAndKeyCanBeMarkedConsequential(t *testing.T) {
 		}
 	}
 }
+
+func TestInputActionsOfferTheScreenshotAfterThem(t *testing.T) {
+	for _, operation := range DesktopOperations(ComputerTarget("computer", map[string]interface{}{"type": "string"})) {
+		properties := operation.InputSchema["properties"].(map[string]interface{})
+		_, offered := properties["screenshot"]
+		output := operation.OutputSchema["properties"].(map[string]interface{})
+		_, returned := output["modelMedia"]
+		if operation.Reads {
+			if offered {
+				t.Errorf("%s only reads; it has no screenshot after it", operation.Op)
+			}
+			continue
+		}
+		if !offered || !returned || !strings.Contains(operation.Description, "screenshot of the screen after it") {
+			t.Errorf("%s: screenshot offered %v, returned %v, described %q", operation.Op, offered, returned, operation.Description)
+		}
+		if _, ok := output["display"]; !ok {
+			t.Errorf("%s: output lacks display, the key its picture is superseded by", operation.Op)
+		}
+	}
+}

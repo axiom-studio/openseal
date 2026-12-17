@@ -30,7 +30,7 @@ func TestSkillDefinitionRegistersWithPolicies(t *testing.T) {
 	if err := catalog.Register(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
-	if d.ID != "openseal.computer" || d.Version != "1.3.2" || d.Name != "Computers" || d.Icon != "computer" || d.Category != "integrations" ||
+	if d.ID != "openseal.computer" || d.Version != "1.4.0" || d.Name != "Computers" || d.Icon != "computer" || d.Category != "integrations" ||
 		d.Transport.Kind != "tool" || d.Transport.Endpoint != SkillID || d.BindingTools != nil || len(d.Actions) != len(Actions()) || len(Actions()) != 18 {
 		t.Fatalf("definition = %#v", d)
 	}
@@ -196,8 +196,10 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 			Displays: []workspace.Display{{Index: 0, Width: 1920, Height: 1200, Primary: true}}, Note: "x and y are this screenshot's pixels."},
 		ReadScreen: workspace.ReadScreenResult{App: "Safari", Window: "Start", Width: 1280, Height: 800, Scale: 1.5,
 			Nodes: []workspace.ScreenNode{{Depth: 0, Role: "window", Name: "Start"}, {Depth: 1, Role: "button", Name: "Back", X: &x, Y: &y, Width: 20, Height: 20, Focused: true}}},
-		Click: workspace.DesktopActionResult{Success: true},
-		Key:   workspace.DesktopActionResult{Success: true},
+		Click: workspace.DesktopActionResult{Success: true, ScreenshotResult: &workspace.ScreenshotResult{ModelMedia: workspace.ModelMedia{MediaType: "image/jpeg", ContentBase64: "aGk="},
+			Width: 1280, Height: 800, Scale: 1.5, Displays: []workspace.Display{{Index: 0, Width: 1920, Height: 1200, Primary: true}}, Note: "x and y are this screenshot's pixels."}},
+		Key:  workspace.DesktopActionResult{Success: true},
+		Type: workspace.DesktopActionResult{Success: true, ScreenshotError: "The screen did not answer in time."},
 	}
 	binding := &skill.Binding{ID: "computer"}
 	for action, output := range outputs {
@@ -209,11 +211,14 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 }
 
 // A screenshot reaches the model as an image (modelMedia), and only the
-// newest of a display stays one: the older ones become a one-line note.
+// newest picture of a display stays one, whether a screenshot or an input
+// action took it: older screenshots become a one-line note, and older
+// input results keep what they did without their picture.
 func TestScreenshotIsModelMediaSupersededByDisplay(t *testing.T) {
 	action := SkillDefinition().Actions[Screenshot]
-	if action.Supersedes == nil || len(action.Supersedes.KeyFields) != 1 || action.Supersedes.KeyFields[0] != "display" {
-		t.Fatalf("screenshot supersedes = %+v, want keyed by display", action.Supersedes)
+	if action.Supersedes == nil || len(action.Supersedes.KeyFields) != 1 || action.Supersedes.KeyFields[0] != "display" ||
+		action.Supersedes.Group != ScreenGroup || action.Supersedes.ImagesOnly {
+		t.Fatalf("screenshot supersedes = %+v, want keyed by display in the screen group", action.Supersedes)
 	}
 	output := asMap(t, workspace.ScreenshotResult{ModelMedia: workspace.ModelMedia{MediaType: "image/png", ContentBase64: "aGk="}, Width: 1, Height: 1, Scale: 1})
 	media, _ := output["modelMedia"].(map[string]interface{})
@@ -221,7 +226,14 @@ func TestScreenshotIsModelMediaSupersededByDisplay(t *testing.T) {
 		t.Fatalf("screenshot output = %v, want the picture under modelMedia", output)
 	}
 	for _, name := range Actions() {
-		if name != Screenshot && SkillDefinition().Actions[name].Supersedes != nil {
+		supersedes := SkillDefinition().Actions[name].Supersedes
+		switch {
+		case name == Screenshot:
+		case workspace.DesktopOp(name) && !Reads(name):
+			if supersedes == nil || supersedes.Group != ScreenGroup || !supersedes.ImagesOnly || supersedes.KeyFields[0] != "display" {
+				t.Errorf("%s supersedes = %+v, want only its picture, in the screen group", name, supersedes)
+			}
+		case supersedes != nil:
 			t.Errorf("%s supersedes its earlier results", name)
 		}
 	}
