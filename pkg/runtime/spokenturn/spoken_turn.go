@@ -61,7 +61,8 @@ type Config struct {
 	// provider tier), so Automatic neither assesses each step nor times
 	// models by a long answer, and the caller hears the voice without
 	// waiting for it to think: real thought belongs to the subagents. nil keeps the Agent's own priority. An Agent on a
-	// fixed model is unaffected.
+	// fixed model keeps its model and effort but still gets the service
+	// tier, which the host sends on every call.
 	Routing *models.ModelStepRouting
 	// ControlToolsOnly leaves the spoken Run (the voice) its control tools
 	// only (agentrun.ControlAuthority.ControlToolsOnly): it answers from
