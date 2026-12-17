@@ -1,0 +1,83 @@
+// Package desktop holds the types the bridge's screen control shares with
+// the platform backends below it: displays, buttons, keys and the
+// accessibility tree. It holds no backend and imports only the standard
+// library; the bridge (pkg/computer/client) declares the interfaces it
+// needs, and each backend package implements them for one platform:
+//
+//   - darwin (cgo): ScreenCaptureKit or CoreGraphics capture, CGEvent input,
+//     the AX API.
+//   - windows: GDI capture, SendInput, UI Automation through PowerShell.
+//   - x11: XShm capture and XTest input over the X protocol.
+//   - wayland: the xdg-desktop-portal Screenshot and RemoteDesktop portals.
+//
+// x11 and wayland read the tree with atspi and press keys by keysym. The
+// binary picks and opens a backend and hands it to the bridge.
+package desktop
+
+import (
+	"errors"
+	"image"
+)
+
+// ErrUnsupported means this computer, or this build of the bridge, cannot
+// see or drive the screen.
+var ErrUnsupported = errors.New("seeing and using the screen is not supported on this computer")
+
+// Display is one screen. Bounds are in the coordinates input uses: points
+// on macOS, pixels elsewhere.
+type Display struct {
+	Bounds  image.Rectangle
+	Primary bool
+}
+
+// Button is a pointer button.
+type Button int
+
+const (
+	ButtonLeft Button = iota
+	ButtonRight
+	ButtonMiddle
+)
+
+// Key is a key to press: a named key (the modifiers ctrl, shift, alt and
+// cmd, or one of enter, tab, escape, backspace, delete, space, insert, up,
+// down, left, right, home, end, pageup, pagedown, f1–f12, capslock,
+// printscreen), or a character when Name is empty.
+type Key struct {
+	Name string
+	Rune rune
+}
+
+// Modifier reports whether k is a modifier key.
+func (k Key) Modifier() bool {
+	return k.Name == "ctrl" || k.Name == "shift" || k.Name == "alt" || k.Name == "cmd"
+}
+
+// Label is the key as a person names it.
+func (k Key) Label() string {
+	if k.Name != "" {
+		return k.Name
+	}
+	return string(k.Rune)
+}
+
+// Node is one element of the accessibility tree. Bounds are in screen
+// coordinates, empty when the platform does not say where it is.
+type Node struct {
+	Depth    int
+	Role     string
+	Name     string
+	Value    string
+	Bounds   image.Rectangle
+	Focused  bool
+	Disabled bool
+}
+
+// Tree is the accessibility tree of the focused window or of every window,
+// at most the nodes asked for, in tree order.
+type Tree struct {
+	App       string
+	Window    string
+	Nodes     []Node
+	Truncated bool
+}
