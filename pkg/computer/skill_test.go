@@ -226,6 +226,14 @@ func TestScreenshotIsModelMediaSupersededByDisplay(t *testing.T) {
 	}
 }
 
+func TestDesktopActionsAreLatencySensitive(t *testing.T) {
+	for name, action := range SkillDefinition().Actions {
+		if action.LatencySensitive != workspace.DesktopOp(name) {
+			t.Errorf("%s latencySensitive = %v", name, action.LatencySensitive)
+		}
+	}
+}
+
 func TestBridgeRunsEveryActionButListComputers(t *testing.T) {
 	for _, action := range Actions() {
 		if BridgeOp(action) == (action == ListComputers) {

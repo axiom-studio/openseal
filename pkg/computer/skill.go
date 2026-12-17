@@ -224,6 +224,9 @@ func SkillDefinition() *skill.Definition {
 		// The same change again is a next step, as on the secure VM: a
 		// second click on the same spot is no duplicate.
 		action.Repeatable = operation.Repeatable
+		// Driving the screen is a quick sequence the person watches: each
+		// step after one asks for the fastest tier.
+		action.LatencySensitive = workspace.DesktopOp(operation.Op)
 		if operation.Op == Screenshot {
 			// Only the newest screenshot of a display stays an image in the
 			// model's view; older ones become a one-line note. Coordinates
