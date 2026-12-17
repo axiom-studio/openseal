@@ -61,7 +61,7 @@ func (f *fakeDesktop) Tree(context.Context, bool, int) (desktop.Tree, error) { r
 
 func newFakeScreen() (*screenControl, *fakeDesktop) {
 	fake := &fakeDesktop{displays: []desktop.Display{{Bounds: image.Rect(0, 0, 2560, 1600), Primary: true}, {Bounds: image.Rect(2560, 0, 4480, 1080)}}}
-	return newScreenControl(func() (Desktop, error) { return Desktop{Screen: fake, Input: fake, Reader: fake}, nil }), fake
+	return newScreenControl(func() (Desktop, error) { return Desktop{Screen: fake, Input: fake, Reader: fake}, nil }, nil), fake
 }
 
 func desktopCall(t *testing.T, s *screenControl, op string, args any) bridge.Result {
@@ -205,18 +205,110 @@ func TestReadScreenPlacesElementsInTheLastScreenshot(t *testing.T) {
 }
 
 func TestDesktopFailuresReadAsSentences(t *testing.T) {
-	none := newScreenControl(nil)
+	none := newScreenControl(nil, nil)
 	result := none.execute(t.Context(), bridge.Call{ID: "c", Op: workspace.OpScreenshot})
 	if result.OK || result.Error.Message != "Seeing and using the screen is not supported on this computer." {
 		t.Fatalf("no desktop = %+v", result.Error)
 	}
-	failing := newScreenControl(func() (Desktop, error) { return Desktop{}, errors.New("the bridge sees no graphical session") })
+	failing := newScreenControl(func() (Desktop, error) { return Desktop{}, errors.New("the bridge sees no graphical session") }, nil)
 	if result := failing.execute(t.Context(), bridge.Call{ID: "c", Op: workspace.OpClick}); result.Error.Message != "The bridge sees no graphical session." {
 		t.Fatalf("open failure = %+v", result.Error)
 	}
 	fake := &fakeDesktop{displays: []desktop.Display{{Bounds: image.Rect(0, 0, 100, 100), Primary: true}}}
-	readOnly := newScreenControl(func() (Desktop, error) { return Desktop{Screen: fake}, nil })
+	readOnly := newScreenControl(func() (Desktop, error) { return Desktop{Screen: fake}, nil }, nil)
 	if result := readOnly.execute(t.Context(), bridge.Call{ID: "c", Op: workspace.OpType, Args: json.RawMessage(`{"text":"x"}`)}); result.OK || !strings.Contains(result.Error.Message, "not supported") {
 		t.Fatalf("no input = %+v", result.Error)
 	}
+}
+
+// fakeConfirmer records the steps it was asked about and answers each with
+// answer.
+type fakeConfirmer struct {
+	asked  []Pending
+	answer error
+}
+
+func (f *fakeConfirmer) Confirm(_ context.Context, step Pending) error {
+	f.asked = append(f.asked, step)
+	return f.answer
+}
+
+func newConfirmedScreen(answer error) (*screenControl, *fakeDesktop, *fakeConfirmer) {
+	screen, fake := newFakeScreen()
+	confirm := &fakeConfirmer{answer: answer}
+	screen.confirm = confirm
+	return screen, fake, confirm
+}
+
+func TestConsequentialStepsAskTheConfirmerFirst(t *testing.T) {
+	screen, fake, confirm := newConfirmedScreen(nil)
+	if result := desktopCall(t, screen, workspace.OpClick, map[string]any{"x": 412, "y": 230, "clicks": 2, "consequential": true}); !result.OK {
+		t.Fatalf("click: %+v", result.Error)
+	}
+	if result := desktopCall(t, screen, workspace.OpKey, map[string]any{"keys": "return", "consequential": true}); !result.OK {
+		t.Fatalf("key: %+v", result.Error)
+	}
+	if len(confirm.asked) != 2 {
+		t.Fatalf("asked %d times, want 2", len(confirm.asked))
+	}
+	click, key := confirm.asked[0], confirm.asked[1]
+	if click.Op != workspace.OpClick || click.Summary != "Double-clicking at 412, 230" || click.At == nil {
+		t.Errorf("click step = %+v", click)
+	}
+	if key.Op != workspace.OpKey || key.Summary != "Pressing return" || key.At != nil {
+		t.Errorf("key step = %+v", key)
+	}
+	if len(fake.events) == 0 {
+		t.Error("confirmed steps must run")
+	}
+}
+
+func TestOrdinaryStepsDoNotAskTheConfirmer(t *testing.T) {
+	screen, _, confirm := newConfirmedScreen(ErrCancelled)
+	for op, args := range map[string]map[string]any{
+		workspace.OpClick: {"x": 10, "y": 10},
+		workspace.OpKey:   {"keys": "tab"},
+		workspace.OpType:  {"text": "hello"},
+	} {
+		if result := desktopCall(t, screen, op, args); !result.OK {
+			t.Errorf("%s: %+v", op, result.Error)
+		}
+	}
+	if len(confirm.asked) != 0 {
+		t.Errorf("asked about %+v", confirm.asked)
+	}
+}
+
+func TestCancelledStepDoesNothingAndTellsTheModel(t *testing.T) {
+	screen, fake, _ := newConfirmedScreen(ErrCancelled)
+	for op, args := range map[string]map[string]any{
+		workspace.OpClick: {"x": 412, "y": 230, "consequential": true},
+		workspace.OpKey:   {"keys": "enter", "consequential": true},
+	} {
+		result := desktopCall(t, screen, op, args)
+		if result.OK || result.Error == nil || result.Error.Code != bridge.ErrorCancelled || !strings.HasPrefix(result.Error.Message, "The person cancelled this step.") {
+			t.Errorf("%s: %+v, want a cancelled result", op, result.Error)
+		}
+	}
+	if len(fake.events) != 0 {
+		t.Errorf("a cancelled step must not touch the computer: %v", fake.events)
+	}
+}
+
+func TestInvalidConsequentialStepFailsBeforeAsking(t *testing.T) {
+	screen, _, confirm := newConfirmedScreen(nil)
+	if result := desktopCall(t, screen, workspace.OpKey, map[string]any{"keys": "nokey", "consequential": true}); result.OK {
+		t.Fatal("an unknown key must fail")
+	}
+	if len(confirm.asked) != 0 {
+		t.Error("the person must not be asked about a step that cannot run")
+	}
+}
+
+func TestWithoutAConfirmerConsequentialStepsRun(t *testing.T) {
+	screen, fake := newFakeScreen()
+	if result := desktopCall(t, screen, workspace.OpKey, map[string]any{"keys": "enter", "consequential": true}); !result.OK {
+		t.Fatalf("key: %+v", result.Error)
+	}
+	fake.took(t, "key enter true", "key enter false")
 }

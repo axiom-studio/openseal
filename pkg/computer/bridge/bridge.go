@@ -37,6 +37,9 @@ const (
 	ErrorTooLarge      = "too_large"
 	ErrorTimeout       = "timeout"
 	ErrorFailed        = "failed"
+	// ErrorCancelled is a step the person stopped on their computer before
+	// it ran.
+	ErrorCancelled = "cancelled"
 )
 
 // Timing of the bridge API.
@@ -184,8 +187,8 @@ type Result struct {
 // operation's failure carries the same text a chat's would (workspace
 // errors).
 type CallError struct {
-	// Code is outside_folder, not_found, read_only, too_large, timeout or
-	// failed.
+	// Code is outside_folder, not_found, read_only, too_large, timeout,
+	// cancelled or failed.
 	Code    string `json:"code"`
 	Message string `json:"message"`
 }

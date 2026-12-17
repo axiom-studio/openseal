@@ -71,6 +71,12 @@ type ServeOptions struct {
 	// operation, and again after it fails; nil when this binary has none,
 	// so those operations fail as not supported.
 	Desktop func() (Desktop, error)
+	// Confirm gives the person a moment to cancel a click or key the model
+	// marked consequential, and owns how long that moment is. Nil (the
+	// headless bridge, with no window to show it in) runs those steps like
+	// any other; either way the computer's approval setting still applies
+	// on the host.
+	Confirm Confirmer
 	// Backoff is the first wait after a failed poll; 1s when zero.
 	Backoff time.Duration
 	// Heartbeat is how often to tell the host this computer is still there
@@ -84,7 +90,7 @@ type ServeOptions struct {
 func Serve(ctx context.Context, host Transport, options ServeOptions) error {
 	execute := options.Execute
 	if execute == nil {
-		screen := newScreenControl(options.Desktop)
+		screen := newScreenControl(options.Desktop, options.Confirm)
 		defer screen.close()
 		execute = func(ctx context.Context, call bridge.Call) bridge.Result {
 			switch {

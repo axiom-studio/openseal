@@ -57,6 +57,30 @@ type ScreenReader interface {
 	Tree(ctx context.Context, screen bool, maxNodes int) (desktop.Tree, error)
 }
 
+// Confirmer gives the person a moment to stop a step the model marked
+// consequential (it sends, submits, deletes or pays), such as a countdown
+// with a Cancel button. How long it waits is the Confirmer's own; the
+// protocol carries only the mark. Confirm returns nil to go ahead,
+// ErrCancelled when the person stopped the step, or another error when it
+// could not ask; ctx ends when the host stops waiting for the call.
+type Confirmer interface {
+	Confirm(ctx context.Context, step Pending) error
+}
+
+// Pending is the step a Confirmer asks about.
+type Pending struct {
+	// Op is workspace.OpClick or workspace.OpKey.
+	Op string
+	// Summary is the step in plain words, such as "Clicking at 412, 230"
+	// or "Pressing enter".
+	Summary string
+	// At is where a click lands, in screen coordinates; nil for a key.
+	At *image.Point
+}
+
+// ErrCancelled is what a Confirmer returns when the person stopped the step.
+var ErrCancelled = errors.New("the person cancelled this step")
+
 // Desktop is one computer's screen control, as a platform backend
 // (pkg/computer/desktop/...) offers it. A nil part makes the operations
 // that need it fail as not supported. Closer, when set, is closed when the
@@ -74,7 +98,8 @@ type Desktop struct {
 // in to the desktop later), and keeps the last screenshot's view, so the x
 // and y of later calls are read in that screenshot's pixels.
 type screenControl struct {
-	open func() (Desktop, error)
+	open    func() (Desktop, error)
+	confirm Confirmer
 
 	mu      sync.Mutex
 	opened  bool
@@ -82,8 +107,17 @@ type screenControl struct {
 	view    *view
 }
 
-func newScreenControl(open func() (Desktop, error)) *screenControl {
-	return &screenControl{open: open}
+func newScreenControl(open func() (Desktop, error), confirm Confirmer) *screenControl {
+	return &screenControl{open: open, confirm: confirm}
+}
+
+// confirmed asks the Confirmer about a consequential step; without one the
+// step runs like any other.
+func (s *screenControl) confirmed(ctx context.Context, step Pending) error {
+	if s.confirm == nil {
+		return nil
+	}
+	return s.confirm.Confirm(ctx, step)
 }
 
 func (s *screenControl) close() {
@@ -201,6 +235,9 @@ func screenError(err error) *bridge.CallError {
 	var callErr *bridge.CallError
 	if errors.As(err, &callErr) {
 		return callErr
+	}
+	if errors.Is(err, ErrCancelled) {
+		return callError(bridge.ErrorCancelled, "The person cancelled this step. Ask them before trying it again.")
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return callError(bridge.ErrorTimeout, "The screen did not answer in time.")
@@ -511,6 +548,12 @@ func (s *screenControl) click(ctx context.Context, in workspace.PointerInput) (w
 		modifiers = append(modifiers, key)
 	}
 	clicks := bounded(in.Clicks, 1, 1, workspace.MaximumClicks)
+	if in.Consequential {
+		step := Pending{Op: workspace.OpClick, Summary: clickSummary(in, clicks), At: &at}
+		if err := s.confirmed(ctx, step); err != nil {
+			return workspace.DesktopActionResult{}, err
+		}
+	}
 	if err := s.desktop.Input.MoveTo(ctx, at); err != nil {
 		return workspace.DesktopActionResult{}, err
 	}
@@ -531,6 +574,20 @@ func (s *screenControl) click(ctx context.Context, in workspace.PointerInput) (w
 		}
 	}
 	return done, nil
+}
+
+// clickSummary is a click in plain words, such as "Double-clicking at 412,
+// 230 with cmd held".
+func clickSummary(in workspace.PointerInput, clicks int) string {
+	verb := [...]string{"Clicking", "Double-clicking", "Triple-clicking"}[clicks-1]
+	if in.Button == workspace.ButtonRight || in.Button == workspace.ButtonMiddle {
+		verb = strings.ToUpper(in.Button[:1]) + in.Button[1:] + "-" + strings.ToLower(verb)
+	}
+	summary := fmt.Sprintf("%s at %d, %d", verb, in.X, in.Y)
+	if len(in.Modifiers) > 0 {
+		summary += " with " + strings.Join(in.Modifiers, "+") + " held"
+	}
+	return summary
 }
 
 func (s *screenControl) move(ctx context.Context, in workspace.PointerInput) (workspace.DesktopActionResult, error) {
@@ -625,7 +682,17 @@ func (s *screenControl) key(ctx context.Context, in workspace.KeyInput) (workspa
 	if err != nil {
 		return workspace.DesktopActionResult{}, err
 	}
-	for range bounded(in.Repeat, 1, 1, workspace.MaximumKeyRepeat) {
+	repeat := bounded(in.Repeat, 1, 1, workspace.MaximumKeyRepeat)
+	if in.Consequential {
+		summary := "Pressing " + strings.TrimSpace(in.Keys)
+		if repeat > 1 {
+			summary += fmt.Sprintf(" %d times", repeat)
+		}
+		if err := s.confirmed(ctx, Pending{Op: workspace.OpKey, Summary: summary}); err != nil {
+			return workspace.DesktopActionResult{}, err
+		}
+	}
+	for range repeat {
 		release, err := s.hold(ctx, keys)
 		if err != nil {
 			return workspace.DesktopActionResult{}, err
