@@ -30,17 +30,17 @@ func TestSkillDefinitionRegistersWithPolicies(t *testing.T) {
 	if err := catalog.Register(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
-	if d.ID != "openseal.computer" || d.Version != "1.2.0" || d.Name != "Computers" || d.Icon != "computer" || d.Category != "integrations" ||
-		d.Transport.Kind != "tool" || d.Transport.Endpoint != SkillID || d.BindingTools != nil || len(d.Actions) != len(Actions()) || len(Actions()) != 10 {
+	if d.ID != "openseal.computer" || d.Version != "1.3.0" || d.Name != "Computers" || d.Icon != "computer" || d.Category != "integrations" ||
+		d.Transport.Kind != "tool" || d.Transport.Endpoint != SkillID || d.BindingTools != nil || len(d.Actions) != len(Actions()) || len(Actions()) != 18 {
 		t.Fatalf("definition = %#v", d)
 	}
-	for _, name := range []string{ListComputers, ListDirectory, ReadFile, SearchFiles, Present} {
+	for _, name := range []string{ListComputers, ListDirectory, ReadFile, SearchFiles, Present, Screenshot, ReadScreen} {
 		action := d.Actions[name]
 		if !Reads(name) || action.SideEffect != skill.SideEffectRead || action.Risk != skill.RiskLevelRead || action.AlwaysReview() {
 			t.Errorf("%s must be a read", name)
 		}
 	}
-	for _, name := range []string{WriteFile, EditFile, DeleteFile, MoveFile, RunCommand} {
+	for _, name := range []string{WriteFile, EditFile, DeleteFile, MoveFile, RunCommand, Click, Move, Drag, Scroll, Type, Key} {
 		action := d.Actions[name]
 		if Reads(name) || action.SideEffect != skill.SideEffectWrite || action.Risk != skill.RiskLevelWrite || action.Idempotency != skill.IdempotencyRequired || action.AlwaysReview() {
 			t.Errorf("%s must be a write requiring idempotency; review comes from the host policy", name)
@@ -58,6 +58,14 @@ func TestSkillDefinitionRegistersWithPolicies(t *testing.T) {
 	for _, name := range workspace.MachineOps {
 		if timeout := d.Actions[name].Timeout.Duration(); name != RunCommand && (timeout != 90*time.Second || timeout <= FileOpTimeout+DeadlineSlack) {
 			t.Errorf("%s timeout = %s", name, timeout)
+		}
+	}
+	for _, name := range workspace.DesktopOps {
+		if timeout := d.Actions[name].Timeout.Duration(); timeout != 120*time.Second || timeout <= DesktopOpTimeout+DeadlineSlack {
+			t.Errorf("%s timeout = %s", name, timeout)
+		}
+		if !workspace.DesktopOpReads(name) && !d.Actions[name].Repeatable {
+			t.Errorf("%s must be repeatable: the same click again is a next step", name)
 		}
 	}
 	for name, action := range d.Actions {
@@ -122,6 +130,14 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 		MoveFile:      {"path": "~/a.md", "destination": "~/b.md"},
 		RunCommand:    {"computer": "Studio Mac", "command": "git status", "workingDirectory": "~/code/app", "timeoutSeconds": 600},
 		Present:       {"computer": "Studio Mac", "paths": []interface{}{"~/Documents/q3.pdf", "/Users/k/deck.pptx"}},
+		Screenshot:    {"computer": "Studio Mac", "region": map[string]interface{}{"x": 10, "y": 20, "width": 300, "height": 200}, "maxWidth": 1024, "maxHeight": 768, "format": "png"},
+		ReadScreen:    {"scope": "window", "maxNodes": 200},
+		Click:         {"x": 640, "y": 400, "button": "right", "clicks": 2, "modifiers": []interface{}{"cmd", "shift"}},
+		Move:          {"x": 0, "y": 0},
+		Drag:          {"x": 10, "y": 10, "toX": 400, "toY": 300},
+		Scroll:        {"x": 640, "y": 400, "direction": "down", "amount": 5},
+		Type:          {"text": "Hello, world"},
+		Key:           {"keys": "ctrl+shift+t", "repeat": 2},
 	}
 	for action, input := range valid {
 		if err := catalog.ValidateDefinitionInput(t.Context(), d.ID, d.Version, source, action, input); err != nil {
@@ -135,6 +151,14 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 		WriteFile:     {"path": "~/a"},
 		MoveFile:      {"path": "~/a"},
 		Present:       {"paths": []interface{}{}},
+		Screenshot:    {"format": "gif"},
+		ReadScreen:    {"maxNodes": 5000},
+		Click:         {"x": 1, "y": 1, "clicks": 4},
+		Move:          {"x": -1, "y": 0},
+		Drag:          {"x": 1, "y": 1},
+		Scroll:        {"x": 1, "y": 1},
+		Type:          {"text": ""},
+		Key:           {"keys": "ctrl+ c"},
 	}
 	tooMany := make([]interface{}, 11)
 	for i := range tooMany {
@@ -152,6 +176,7 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 	}
 
 	seen := time.Unix(1_800_000_000, 0).UTC()
+	x, y := 12, 40
 	outputs := map[string]interface{}{
 		ListComputers: ListComputersOutput{Computers: []ComputerInfo{
 			{Name: "Studio Mac", OS: "darwin", Online: true, LastSeenAt: &seen, Folders: []Folder{{Path: "~/code", Access: "write"}}, IsDefault: true},
@@ -166,6 +191,12 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 		MoveFile:      workspace.ChangeResult{Success: true, ChangedPaths: []string{"/Users/k/a.md", "/Users/k/b.md"}},
 		RunCommand:    workspace.CommandResult{ExitStatus: 1, Stderr: "boom", DurationMs: 12},
 		Present:       map[string]interface{}{"artifactRefs": []interface{}{map[string]interface{}{"id": "file-1", "version": 1, "path": "computers/studio-mac/q3.pdf"}}},
+		Screenshot: workspace.ScreenshotResult{MediaType: "image/jpeg", Data: "aGk=", Width: 1280, Height: 800, Scale: 1.5, Display: 0,
+			Displays: []workspace.Display{{Index: 0, Width: 1920, Height: 1200, Primary: true}}, Note: "x and y are this screenshot's pixels."},
+		ReadScreen: workspace.ReadScreenResult{App: "Safari", Window: "Start", Width: 1280, Height: 800, Scale: 1.5,
+			Nodes: []workspace.ScreenNode{{Depth: 0, Role: "window", Name: "Start"}, {Depth: 1, Role: "button", Name: "Back", X: &x, Y: &y, Width: 20, Height: 20, Focused: true}}},
+		Click: workspace.DesktopActionResult{Success: true},
+		Key:   workspace.DesktopActionResult{Success: true},
 	}
 	binding := &skill.Binding{ID: "computer"}
 	for action, output := range outputs {
@@ -173,6 +204,17 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 		if err := catalog.ValidateOutput(t.Context(), bound, asMap(t, output)); err != nil {
 			t.Errorf("%s: %v", action, err)
 		}
+	}
+}
+
+func TestBridgeRunsEveryActionButListComputers(t *testing.T) {
+	for _, action := range Actions() {
+		if BridgeOp(action) == (action == ListComputers) {
+			t.Errorf("BridgeOp(%s) = %v", action, BridgeOp(action))
+		}
+	}
+	if BridgeOp("format_disk") {
+		t.Fatal("BridgeOp accepts an unknown action")
 	}
 }
 

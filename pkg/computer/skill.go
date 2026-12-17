@@ -20,7 +20,7 @@ import (
 // text and schemas come from pkg/workspace, so a change there is one too.
 const (
 	SkillID      = "openseal.computer"
-	SkillVersion = "1.2.0"
+	SkillVersion = "1.3.0"
 
 	// ListComputers is the only computer-only action; the host answers it.
 	ListComputers = "list_computers"
@@ -36,6 +36,18 @@ const (
 	MoveFile      = workspace.OpMoveFile
 	RunCommand    = workspace.OpRunCommand
 
+	// The desktop operations see and drive the computer's screen
+	// (pkg/workspace desktop.go). The bridge runs them; only a computer
+	// offers them.
+	Screenshot = workspace.OpScreenshot
+	ReadScreen = workspace.OpReadScreen
+	Click      = workspace.OpClick
+	Move       = workspace.OpMove
+	Drag       = workspace.OpDrag
+	Scroll     = workspace.OpScroll
+	Type       = workspace.OpType
+	Key        = workspace.OpKey
+
 	// Present hands files from the computer into the chat. It is no machine
 	// operation (a chat's files are already in the chat); the bridge runs it
 	// as bridge.OpPresent.
@@ -47,15 +59,23 @@ const (
 
 // Actions are every action of openseal.computer.
 func Actions() []string {
-	return append(append([]string{ListComputers}, workspace.MachineOps...), Present)
+	actions := append(append([]string{ListComputers}, workspace.MachineOps...), Present)
+	return append(actions, workspace.DesktopOps...)
 }
 
 // Reads reports whether an action only reads the computer: list_computers,
-// the machine reads, and present, which copies files into the chat but
-// changes nothing on the computer. Every other action changes files or runs
-// a command, and follows the computer's approval setting.
+// the machine reads, present, which copies files into the chat but changes
+// nothing on the computer, and screenshot and read_screen, which only look
+// at its screen. Every other action changes files, runs a command or drives
+// the pointer and keyboard, and follows the computer's approval setting.
 func Reads(action string) bool {
-	return action == ListComputers || action == Present || workspace.MachineOpReads(action)
+	return action == ListComputers || action == Present || workspace.MachineOpReads(action) || workspace.DesktopOpReads(action)
+}
+
+// BridgeOp reports whether the bridge runs action: every action but
+// list_computers, which the host answers.
+func BridgeOp(action string) bool {
+	return action == Present || workspace.MachineOp(action) || workspace.DesktopOp(action)
 }
 
 const (
@@ -73,6 +93,10 @@ const (
 	// PresentOpTimeout is how long the bridge has to send a present call's
 	// files: ten of bridge.MaxPresentBytes at a few megabits a second.
 	PresentOpTimeout = 10 * time.Minute
+	// DesktopOpTimeout is how long the bridge has for a desktop action: the
+	// first one may wait for the person to allow screen sharing or remote
+	// control.
+	DesktopOpTimeout = 60 * time.Second
 	// ListComputersTimeout bounds list_computers, which the host answers.
 	ListComputersTimeout = 30 * time.Second
 	// DeadlineSlack is added to an op's own timeout to get the deadline the
@@ -87,6 +111,9 @@ func OpTimeout(op string) time.Duration {
 		return workspace.ChatCommandSeconds * time.Second
 	case Present:
 		return PresentOpTimeout
+	}
+	if workspace.DesktopOp(op) {
+		return DesktopOpTimeout
 	}
 	return FileOpTimeout
 }
@@ -162,13 +189,13 @@ func folderSchema() map[string]interface{} {
 }
 
 // SkillDefinition is the immutable contract of openseal.computer: the
-// machine operations as workspace.ComputerTarget offers them,
+// machine and desktop operations as workspace.ComputerTarget offers them,
 // list_computers and present.
 func SkillDefinition() *skill.Definition {
 	actions := map[string]skill.Action{
 		ListComputers: {
 			Name:        ListComputers,
-			Description: "List the person's own computers connected to HelloSeal, with whether each is online, the folders it allows (read or write) and which is their default. Use it when the person asks for something on their computer and you need its name or folders.",
+			Description: "List the person's own connected computers, with whether each is online, the folders it allows (read or write) and which is their default. Use it when the person asks for something on their computer and you need its name or folders.",
 			InputSchema: object([]interface{}{}, map[string]interface{}{}),
 			OutputSchema: object([]interface{}{"computers"}, map[string]interface{}{
 				"computers": map[string]interface{}{"type": "array", "items": object([]interface{}{"name", "os", "online", "folders", "isDefault"}, map[string]interface{}{
@@ -183,7 +210,9 @@ func SkillDefinition() *skill.Definition {
 		},
 		Present: presentAction(),
 	}
-	for _, operation := range workspace.MachineOperations(workspace.ComputerTarget(ComputerArgument, computerProperty())) {
+	target := workspace.ComputerTarget(ComputerArgument, computerProperty())
+	operations := append(workspace.MachineOperations(target), workspace.DesktopOperations(target)...)
+	for _, operation := range operations {
 		action := skill.Action{
 			Name: operation.Op, Description: operation.Description, InputSchema: operation.InputSchema, OutputSchema: operation.OutputSchema,
 			SideEffect: skill.SideEffectRead, Risk: skill.RiskLevelRead, Idempotency: skill.IdempotencySupported,
@@ -192,14 +221,15 @@ func SkillDefinition() *skill.Definition {
 		if !operation.Reads {
 			action.SideEffect, action.Risk, action.Idempotency = skill.SideEffectWrite, skill.RiskLevelWrite, skill.IdempotencyRequired
 		}
-		// The same change again is a next step, as on the secure VM.
+		// The same change again is a next step, as on the secure VM: a
+		// second click on the same spot is no duplicate.
 		action.Repeatable = operation.Repeatable
 		actions[operation.Op] = action
 	}
 	return &skill.Definition{
 		ID: SkillID, Version: SkillVersion, Name: "Computers",
-		Description: "Work on your own computer like on the secure VM: list, read, search, write, edit, delete and move files and run commands, in the folders you allow, through the HelloSeal bridge, and show its files in the chat.",
-		Icon:        "computer", Category: "integrations", Tags: []string{"computer", "laptop", "desktop", "terminal", "shell", "files", "local"},
+		Description: "Work on your own computer like on the secure VM: list, read, search, write, edit, delete and move files and run commands, in the folders you allow, through the bridge, show its files in the chat, and see and use its screen with the pointer and keyboard.",
+		Icon:        "computer", Category: "integrations", Tags: []string{"computer", "laptop", "desktop", "terminal", "shell", "files", "local", "screen", "mouse", "keyboard"},
 		Transport: skill.TransportReference{Kind: "tool", Endpoint: SkillID},
 		Actions:   actions,
 	}
