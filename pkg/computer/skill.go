@@ -20,7 +20,7 @@ import (
 // text and schemas come from pkg/workspace, so a change there is one too.
 const (
 	SkillID      = "openseal.computer"
-	SkillVersion = "1.3.0"
+	SkillVersion = "1.3.1"
 
 	// ListComputers is the only computer-only action; the host answers it.
 	ListComputers = "list_computers"
@@ -224,9 +224,6 @@ func SkillDefinition() *skill.Definition {
 		// The same change again is a next step, as on the secure VM: a
 		// second click on the same spot is no duplicate.
 		action.Repeatable = operation.Repeatable
-		// Driving the screen is a quick sequence the person watches: each
-		// step after one asks for the fastest tier.
-		action.LatencySensitive = workspace.DesktopOp(operation.Op)
 		if operation.Op == Screenshot {
 			// Only the newest screenshot of a display stays an image in the
 			// model's view; older ones become a one-line note. Coordinates
@@ -235,6 +232,14 @@ func SkillDefinition() *skill.Definition {
 			action.Supersedes = &skill.ResultSupersession{KeyFields: []string{"display"}}
 		}
 		actions[operation.Op] = action
+	}
+	// Working on the person's computer is a quick sequence they watch: once
+	// a Run calls any of these, its later steps stay on the fastest tier.
+	// Marking only some would flip tiers between steps, and each tier has
+	// its own prompt cache.
+	for name, action := range actions {
+		action.LatencySensitive = true
+		actions[name] = action
 	}
 	return &skill.Definition{
 		ID: SkillID, Version: SkillVersion, Name: "Computers",

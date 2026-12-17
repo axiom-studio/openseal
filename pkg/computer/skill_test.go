@@ -30,7 +30,7 @@ func TestSkillDefinitionRegistersWithPolicies(t *testing.T) {
 	if err := catalog.Register(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
-	if d.ID != "openseal.computer" || d.Version != "1.3.0" || d.Name != "Computers" || d.Icon != "computer" || d.Category != "integrations" ||
+	if d.ID != "openseal.computer" || d.Version != "1.3.1" || d.Name != "Computers" || d.Icon != "computer" || d.Category != "integrations" ||
 		d.Transport.Kind != "tool" || d.Transport.Endpoint != SkillID || d.BindingTools != nil || len(d.Actions) != len(Actions()) || len(Actions()) != 18 {
 		t.Fatalf("definition = %#v", d)
 	}
@@ -226,9 +226,9 @@ func TestScreenshotIsModelMediaSupersededByDisplay(t *testing.T) {
 	}
 }
 
-func TestDesktopActionsAreLatencySensitive(t *testing.T) {
+func TestEveryActionIsLatencySensitive(t *testing.T) {
 	for name, action := range SkillDefinition().Actions {
-		if action.LatencySensitive != workspace.DesktopOp(name) {
+		if !action.LatencySensitive {
 			t.Errorf("%s latencySensitive = %v", name, action.LatencySensitive)
 		}
 	}
