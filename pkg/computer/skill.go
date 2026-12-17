@@ -20,7 +20,7 @@ import (
 // text and schemas come from pkg/workspace, so a change there is one too.
 const (
 	SkillID      = "openseal.computer"
-	SkillVersion = "1.3.1"
+	SkillVersion = "1.3.2"
 
 	// ListComputers is the only computer-only action; the host answers it.
 	ListComputers = "list_computers"
@@ -136,6 +136,9 @@ type ComputerInfo struct {
 	LastSeenAt *time.Time `json:"lastSeenAt,omitempty"`
 	Folders    []Folder   `json:"folders"`
 	IsDefault  bool       `json:"isDefault"`
+	// InUse marks the computer the person is talking from now: the one
+	// whose app sent the message the Run answers.
+	InUse bool `json:"inUse,omitempty"`
 }
 
 func object(required []interface{}, properties map[string]interface{}) map[string]interface{} {
@@ -195,7 +198,7 @@ func SkillDefinition() *skill.Definition {
 	actions := map[string]skill.Action{
 		ListComputers: {
 			Name:        ListComputers,
-			Description: "List the person's own connected computers, with whether each is online, the folders it allows (read or write) and which is their default. Use it when the person asks for something on their computer and you need its name or folders.",
+			Description: "List the person's own connected computers, with whether each is online, the folders it allows (read or write), which is their default and which one they are using now (inUse). Use it when the person asks for something on their computer and you need its name or folders. \"My computer\" means the one in use; never pick an offline one.",
 			InputSchema: object([]interface{}{}, map[string]interface{}{}),
 			OutputSchema: object([]interface{}{"computers"}, map[string]interface{}{
 				"computers": map[string]interface{}{"type": "array", "items": object([]interface{}{"name", "os", "online", "folders", "isDefault"}, map[string]interface{}{
@@ -203,6 +206,7 @@ func SkillDefinition() *skill.Definition {
 					"lastSeenAt": map[string]interface{}{"type": "string", "format": "date-time"},
 					"folders":    map[string]interface{}{"type": "array", "items": folderSchema()},
 					"isDefault":  booleanProperty(),
+					"inUse":      booleanProperty(),
 				})},
 			}),
 			SideEffect: skill.SideEffectRead, Risk: skill.RiskLevelRead, Idempotency: skill.IdempotencySupported,

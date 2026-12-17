@@ -30,7 +30,7 @@ func TestSkillDefinitionRegistersWithPolicies(t *testing.T) {
 	if err := catalog.Register(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
-	if d.ID != "openseal.computer" || d.Version != "1.3.1" || d.Name != "Computers" || d.Icon != "computer" || d.Category != "integrations" ||
+	if d.ID != "openseal.computer" || d.Version != "1.3.2" || d.Name != "Computers" || d.Icon != "computer" || d.Category != "integrations" ||
 		d.Transport.Kind != "tool" || d.Transport.Endpoint != SkillID || d.BindingTools != nil || len(d.Actions) != len(Actions()) || len(Actions()) != 18 {
 		t.Fatalf("definition = %#v", d)
 	}
@@ -181,6 +181,7 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 		ListComputers: ListComputersOutput{Computers: []ComputerInfo{
 			{Name: "Studio Mac", OS: "darwin", Online: true, LastSeenAt: &seen, Folders: []Folder{{Path: "~/code", Access: "write"}}, IsDefault: true},
 			{Name: "Old laptop", OS: "linux", Folders: []Folder{}},
+			{Name: "Desk PC", OS: "linux", Online: true, Folders: []Folder{}, InUse: true},
 		}},
 		ListDirectory: workspace.ListDirectoryResult{Entries: []workspace.Entry{{Path: "/Users/k/src", Type: workspace.EntryDirectory}, {Path: "/Users/k/a.md", Type: workspace.EntryFile, Size: workspace.FileSize(1), MediaType: "text/markdown"}}},
 		ReadFile:      workspace.ReadFileResult{Path: "/Users/k/a.md", MediaType: "text/markdown", Size: 1, Content: "x"},
