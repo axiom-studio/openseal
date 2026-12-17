@@ -181,6 +181,11 @@ type Action struct {
 	// the model only the newest such result verbatim and a one-line stub for
 	// each older one. Only sideEffect none or read may set it.
 	Supersedes *ResultSupersession `json:"supersedes,omitempty"`
+	// LatencySensitive marks an action that is called step after step while
+	// a person watches, such as driving a screen: the model step right after
+	// a call of it asks for the provider's fastest service tier, because the
+	// person waits on every step and each one is short.
+	LatencySensitive bool `json:"latencySensitive,omitempty"`
 	// HostOnly marks an action the host performs as a nested host call
 	// (NestedHostActionRequest with SkillVersion) and that is never offered
 	// to the model. It is governed, approved and grantable in a routine's
@@ -776,6 +781,10 @@ type ModelAction struct {
 	// (Action.Supersedes). The kernel stamps it on the call's tool entry and
 	// stubs superseded results in the model's view; it is not model-facing.
 	Supersedes *ResultSupersession `json:"supersedes,omitempty"`
+	// LatencySensitive is the action's manifest LatencySensitive flag
+	// (Action.LatencySensitive). The kernel reads it to pick the service
+	// tier of the next step; it is not model-facing.
+	LatencySensitive bool `json:"latencySensitive,omitempty"`
 	// BindingTool is set when this action projects one binding-declared tool.
 	// It is kernel routing data: the model fills InputSchema only.
 	BindingTool *ModelActionBindingTool `json:"bindingTool,omitempty"`

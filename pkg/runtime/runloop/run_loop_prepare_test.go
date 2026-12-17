@@ -368,3 +368,40 @@ func TestLoopGovernedToolNamesValidAndUnique(t *testing.T) {
 		t.Fatalf("plain name = %q", names["gmail.send_email"])
 	}
 }
+
+// A step right after a latency-sensitive call asks for the fastest tier,
+// keeping the Run's own routing; any other step keeps the routing as it is.
+func TestPrepareFastTierAfterLatencySensitiveCall(t *testing.T) {
+	f := newPrepareFixture(t, fullPrepareAuthority())
+	click := capability.ModelAction{
+		Name: "computers.click", Description: "Click", SkillID: "skill-computers", Version: "1", Action: "click",
+		Risk: capability.RiskLevelWrite, SideEffect: capability.SideEffectWrite, LatencySensitive: true,
+		InputSchema: map[string]interface{}{"type": "object", "properties": map[string]interface{}{}},
+	}
+	f.binding.ModelActions = append(f.binding.ModelActions, click)
+	names := modelstep.LoopGovernedToolNames(f.binding.ModelActions)
+
+	if req := f.prepare("step-1"); req.Routing != nil {
+		t.Fatalf("first step routing = %+v, want none", req.Routing)
+	}
+	f.render.Assistant("run-1", "step-1", "call-1").Assistant.ToolCalls[0].Name = names["gmail.read"]
+	f.render.Tool("run-1", "step-1", "call-1", models.ToolEntryCompleted)
+	if req := f.prepare("step-2"); req.Routing != nil {
+		t.Fatalf("routing after an ordinary call = %+v, want none", req.Routing)
+	}
+	f.render.Assistant("run-1", "step-2", "call-2").Assistant.ToolCalls[0].Name = names["computers.click"]
+	f.render.Tool("run-1", "step-2", "call-2", models.ToolEntryCompleted)
+	req := f.prepare("step-3")
+	if req.Routing == nil || req.Routing.Priority != "speed" || req.Routing.Step == nil || req.Routing.Step.ServiceTier != latencySensitiveServiceTier {
+		t.Fatalf("routing after a click = %+v, want the speed preset on the fastest tier", req.Routing)
+	}
+
+	f.binding.Routing = &models.ModelStepRouting{Priority: "quality", Step: &models.ModelStepRoutingStep{Kind: "tools", Difficulty: "hard"}}
+	req = f.prepare("step-3")
+	if req.Routing.Priority != "quality" || req.Routing.Step.Difficulty != "hard" || req.Routing.Step.ServiceTier != latencySensitiveServiceTier {
+		t.Fatalf("routing = %+v %+v, want the Run's own routing on the fastest tier", req.Routing, req.Routing.Step)
+	}
+	if f.binding.Routing.Step.ServiceTier != "" {
+		t.Fatal("preparing a step changed the binding's routing")
+	}
+}

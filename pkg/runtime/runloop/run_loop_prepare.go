@@ -151,11 +151,67 @@ func (p *CatalogModelStepPreparer) PrepareModelStep(ctx context.Context, in agen
 		return models.ModelStepRequest{}, err
 	}
 	req.Entries = entries
+	if followsLatencySensitiveCall(history, binding.ModelActions) {
+		req.Routing = latencySensitiveRouting(req.Routing)
+	}
 	req.PromptSessionID = in.Path.RootSessionID()
 	if len(req.Tools) > 0 {
 		req.Tools = modelstep.ApplySurfaces(req.Tools, history, req.Entries)
 	}
 	return req, nil
+}
+
+// latencySensitiveServiceTier is the provider tier a step asks for right
+// after a latency-sensitive call (capability.Action.LatencySensitive): the
+// fastest one, whose higher price is small on such short steps.
+const latencySensitiveServiceTier = "ultrafast"
+
+// followsLatencySensitiveCall reports whether the newest assistant entry on
+// the path called a latency-sensitive action: the step being prepared reads
+// its result and picks the next call while the person watches.
+func followsLatencySensitiveCall(path *models.AgentSessionPath, actions []capability.ModelAction) bool {
+	if path == nil {
+		return false
+	}
+	sensitive := map[string]bool{}
+	names := modelstep.LoopGovernedToolNames(actions)
+	for _, action := range actions {
+		if action.LatencySensitive {
+			sensitive[names[action.Name]] = true
+		}
+	}
+	if len(sensitive) == 0 {
+		return false
+	}
+	for i := len(path.Entries) - 1; i >= 0; i-- {
+		entry := path.Entries[i]
+		if entry == nil || entry.Type != models.SessionEntryAssistant || entry.Assistant == nil {
+			continue
+		}
+		for _, call := range entry.Assistant.ToolCalls {
+			if sensitive[call.Name] {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// latencySensitiveRouting is routing with the fastest service tier, the way
+// the spoken-turn module marks a call's voice. A Run without routing of its
+// own gets the voice's: the speed preset and short tool steps, which is
+// what each step of such a sequence is.
+func latencySensitiveRouting(routing *models.ModelStepRouting) *models.ModelStepRouting {
+	fast := routing.Clone()
+	if fast == nil {
+		fast = &models.ModelStepRouting{Priority: "speed"}
+	}
+	if fast.Step == nil {
+		fast.Step = &models.ModelStepRoutingStep{Kind: "tools", Difficulty: "easy"}
+	}
+	fast.Step.ServiceTier = latencySensitiveServiceTier
+	return fast
 }
 
 // tools is the harness and core part of the SPEC §5.1 list: harness
