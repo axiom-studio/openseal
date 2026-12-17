@@ -151,7 +151,7 @@ func (p *CatalogModelStepPreparer) PrepareModelStep(ctx context.Context, in agen
 		return models.ModelStepRequest{}, err
 	}
 	req.Entries = entries
-	if followsLatencySensitiveCall(history, binding.ModelActions) {
+	if runCalledLatencySensitive(history, in.Run.ID, binding.ModelActions) {
 		req.Routing = latencySensitiveRouting(req.Routing)
 	}
 	req.PromptSessionID = in.Path.RootSessionID()
@@ -161,16 +161,19 @@ func (p *CatalogModelStepPreparer) PrepareModelStep(ctx context.Context, in agen
 	return req, nil
 }
 
-// latencySensitiveServiceTier is the provider tier a step asks for right
-// after a latency-sensitive call (capability.Action.LatencySensitive): the
-// fastest one, whose higher price is small on such short steps.
+// latencySensitiveServiceTier is the provider tier every step of a Run asks
+// for once it has made a latency-sensitive call (capability.Action.
+// LatencySensitive): the fastest one, whose higher price is small on such
+// short steps.
 const latencySensitiveServiceTier = "ultrafast"
 
-// followsLatencySensitiveCall reports whether the newest assistant entry on
-// the path called a latency-sensitive action: the step being prepared reads
-// its result and picks the next call while the person watches.
-func followsLatencySensitiveCall(path *models.AgentSessionPath, actions []capability.ModelAction) bool {
-	if path == nil {
+// runCalledLatencySensitive reports whether any assistant entry of run on
+// the path called a latency-sensitive action. The tier stays for the rest
+// of the Run: each tier has its own prompt cache, so flipping back for a
+// step in between would miss it twice. Earlier Runs on the path don't
+// count, or a chat would stay on the fast tier for good.
+func runCalledLatencySensitive(path *models.AgentSessionPath, runID string, actions []capability.ModelAction) bool {
+	if path == nil || runID == "" {
 		return false
 	}
 	sensitive := map[string]bool{}
@@ -183,9 +186,8 @@ func followsLatencySensitiveCall(path *models.AgentSessionPath, actions []capabi
 	if len(sensitive) == 0 {
 		return false
 	}
-	for i := len(path.Entries) - 1; i >= 0; i-- {
-		entry := path.Entries[i]
-		if entry == nil || entry.Type != models.SessionEntryAssistant || entry.Assistant == nil {
+	for _, entry := range path.Entries {
+		if entry == nil || entry.RunID != runID || entry.Type != models.SessionEntryAssistant || entry.Assistant == nil {
 			continue
 		}
 		for _, call := range entry.Assistant.ToolCalls {
@@ -193,7 +195,6 @@ func followsLatencySensitiveCall(path *models.AgentSessionPath, actions []capabi
 				return true
 			}
 		}
-		return false
 	}
 	return false
 }

@@ -369,8 +369,9 @@ func TestLoopGovernedToolNamesValidAndUnique(t *testing.T) {
 	}
 }
 
-// A step right after a latency-sensitive call asks for the fastest tier,
-// keeping the Run's own routing; any other step keeps the routing as it is.
+// Once a Run makes a latency-sensitive call, every later step of that Run
+// asks for the fastest tier, keeping the Run's own routing; steps before it
+// and steps of a later Run keep the routing as it is.
 func TestPrepareFastTierAfterLatencySensitiveCall(t *testing.T) {
 	f := newPrepareFixture(t, fullPrepareAuthority())
 	click := capability.ModelAction{
@@ -403,5 +404,18 @@ func TestPrepareFastTierAfterLatencySensitiveCall(t *testing.T) {
 	}
 	if f.binding.Routing.Step.ServiceTier != "" {
 		t.Fatal("preparing a step changed the binding's routing")
+	}
+	f.binding.Routing = nil
+
+	f.render.Assistant("run-1", "step-3", "call-3").Assistant.ToolCalls[0].Name = names["gmail.read"]
+	f.render.Tool("run-1", "step-3", "call-3", models.ToolEntryCompleted)
+	if req := f.prepare("step-4"); req.Routing == nil || req.Routing.Step == nil || req.Routing.Step.ServiceTier != latencySensitiveServiceTier {
+		t.Fatalf("routing after an ordinary call later in the Run = %+v, want the fastest tier still", req.Routing)
+	}
+
+	f.run = &models.AgentRun{ID: "run-2", Scope: loopSessionScope, AssignedAgentID: "agent-1"}
+	f.render.User("run-2", "and the minutes?")
+	if req := f.prepare("step-5"); req.Routing != nil {
+		t.Fatalf("routing in a later Run = %+v, want none", req.Routing)
 	}
 }
