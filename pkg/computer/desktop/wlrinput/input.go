@@ -15,6 +15,7 @@ import (
 
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop/keysym"
+	"github.com/axiom-studio/openseal/pkg/computer/desktop/wlwire"
 )
 
 // Displays is the screen the coordinates come from: the screenshot
@@ -74,7 +75,7 @@ type Input struct {
 	screen Displays
 	start  time.Time
 
-	c        *conn
+	c        *wlwire.Conn
 	registry uint32
 	globals  map[uint32]global
 	seat     uint32
@@ -129,7 +130,7 @@ func Open(screen Displays) (*Input, error) {
 // connect opens the connection and the devices, the first time and again
 // after the compositor closed the last one.
 func (in *Input) connect() error {
-	c, err := dial()
+	c, err := wlwire.Dial()
 	if err != nil {
 		return err
 	}
@@ -137,7 +138,7 @@ func (in *Input) connect() error {
 	in.pointers, in.held, in.down = map[uint32]uint32{}, map[desktop.Button]uint32{}, map[uint32]bool{}
 	in.outputs, in.current, in.depressed, in.locked = nil, 0, 0, 0
 	if err := in.setup(); err != nil {
-		_ = c.close()
+		_ = c.Close()
 		in.c = nil
 		return err
 	}
@@ -145,8 +146,8 @@ func (in *Input) connect() error {
 }
 
 func (in *Input) setup() error {
-	in.registry = in.c.newID()
-	if err := in.c.send(1, displayGetRegistry, new(message).uint(in.registry), -1); err != nil {
+	in.registry = in.c.NewID()
+	if err := in.c.Send(1, displayGetRegistry, new(wlwire.Message).Uint(in.registry), -1); err != nil {
 		return err
 	}
 	if err := in.roundtrip(); err != nil {
@@ -191,8 +192,8 @@ func (in *Input) setup() error {
 			}
 		}
 	}
-	in.keyboard = in.c.newID()
-	if err := in.c.send(keyboardManager, keyboardManagerCreate, new(message).uint(in.seat).uint(in.keyboard), -1); err != nil {
+	in.keyboard = in.c.NewID()
+	if err := in.c.Send(keyboardManager, keyboardManagerCreate, new(wlwire.Message).Uint(in.seat).Uint(in.keyboard), -1); err != nil {
 		return err
 	}
 	if err := in.uploadKeymap(); err != nil {
@@ -202,9 +203,9 @@ func (in *Input) setup() error {
 }
 
 func (in *Input) bind(name, version uint32) (uint32, error) {
-	id := in.c.newID()
-	m := new(message).uint(name).string(in.globals[name].iface).uint(version).uint(id)
-	return id, in.c.send(in.registry, registryBind, m, -1)
+	id := in.c.NewID()
+	m := new(wlwire.Message).Uint(name).String(in.globals[name].iface).Uint(version).Uint(id)
+	return id, in.c.Send(in.registry, registryBind, m, -1)
 }
 
 func (in *Input) addOutput(name uint32) error {
@@ -212,8 +213,8 @@ func (in *Input) addOutput(name uint32) error {
 	if err != nil {
 		return err
 	}
-	out := &wlOutput{global: name, id: id, xdg: in.c.newID()}
-	if err := in.c.send(in.xdg, xdgOutputsGet, new(message).uint(out.xdg).uint(id), -1); err != nil {
+	out := &wlOutput{global: name, id: id, xdg: in.c.NewID()}
+	if err := in.c.Send(in.xdg, xdgOutputsGet, new(wlwire.Message).Uint(out.xdg).Uint(id), -1); err != nil {
 		return err
 	}
 	in.outputs, in.changed = append(in.outputs, out), true
@@ -226,7 +227,7 @@ func (in *Input) removeOutput(name uint32) {
 			continue
 		}
 		if pointer, ok := in.pointers[name]; ok {
-			_ = in.c.send(pointer, pointerDestroy, nil, -1)
+			_ = in.c.Send(pointer, pointerDestroy, nil, -1)
 			delete(in.pointers, name)
 			if in.current == pointer {
 				in.current = 0
@@ -253,16 +254,16 @@ func (in *Input) sync() error {
 
 // roundtrip sends wl_display.sync and handles events until its callback.
 func (in *Input) roundtrip() error {
-	callback := in.c.newID()
-	if err := in.c.send(1, displaySync, new(message).uint(callback), -1); err != nil {
+	callback := in.c.NewID()
+	if err := in.c.Send(1, displaySync, new(wlwire.Message).Uint(callback), -1); err != nil {
 		return err
 	}
 	for {
-		e, err := in.c.read()
+		e, err := in.c.Read()
 		if err != nil {
 			return err
 		}
-		if e.object == callback && e.opcode == callbackDone {
+		if e.Object == callback && e.Opcode == callbackDone {
 			return nil
 		}
 		if err := in.handle(e); err != nil {
@@ -271,35 +272,35 @@ func (in *Input) roundtrip() error {
 	}
 }
 
-func (in *Input) handle(e event) error {
-	a := &args{body: e.body}
+func (in *Input) handle(e wlwire.Event) error {
+	a := &wlwire.Args{Body: e.Body}
 	switch {
-	case e.object == 1 && e.opcode == displayError:
-		a.uint()
-		code := a.uint()
-		return lost{fmt.Errorf("the Wayland compositor refused the input (error %d: %s)", code, a.string())}
-	case e.object == in.registry && e.opcode == registryGlobal:
-		name, iface := a.uint(), a.string()
-		in.globals[name] = global{iface: iface, version: a.uint()}
+	case e.Object == 1 && e.Opcode == displayError:
+		a.Uint()
+		code := a.Uint()
+		return wlwire.Lost{Err: fmt.Errorf("the Wayland compositor refused the input (error %d: %s)", code, a.String())}
+	case e.Object == in.registry && e.Opcode == registryGlobal:
+		name, iface := a.Uint(), a.String()
+		in.globals[name] = global{iface: iface, version: a.Uint()}
 		if iface == ifaceOutput && in.xdg != 0 {
 			return in.addOutput(name)
 		}
-	case e.object == in.registry && e.opcode == registryGlobalRemove:
-		name := a.uint()
+	case e.Object == in.registry && e.Opcode == registryGlobalRemove:
+		name := a.Uint()
 		delete(in.globals, name)
 		in.removeOutput(name)
 	default:
 		for _, out := range in.outputs {
-			if e.object != out.xdg {
+			if e.Object != out.xdg {
 				continue
 			}
-			switch e.opcode {
+			switch e.Opcode {
 			case xdgOutputPosition:
-				out.position = image.Pt(int(a.int()), int(a.int()))
+				out.position = image.Pt(int(a.Int()), int(a.Int()))
 			case xdgOutputSize:
-				out.size = image.Pt(int(a.int()), int(a.int()))
+				out.size = image.Pt(int(a.Int()), int(a.Int()))
 			case xdgOutputName:
-				out.name = a.string()
+				out.name = a.String()
 			}
 		}
 	}
@@ -337,11 +338,11 @@ func (in *Input) Close() error {
 	}
 	in.releaseAll()
 	for _, pointer := range in.pointers {
-		_ = in.c.send(pointer, pointerDestroy, nil, -1)
+		_ = in.c.Send(pointer, pointerDestroy, nil, -1)
 	}
-	_ = in.c.send(in.keyboard, keyboardDestroy, nil, -1)
+	_ = in.c.Send(in.keyboard, keyboardDestroy, nil, -1)
 	_ = in.roundtrip()
-	err := in.c.close()
+	err := in.c.Close()
 	in.c = nil
 	return err
 }
@@ -350,8 +351,8 @@ func (in *Input) Close() error {
 // down when the devices go away.
 func (in *Input) releaseAll() {
 	for button, pointer := range in.held {
-		_ = in.c.send(pointer, pointerButton, new(message).uint(in.now()).uint(evdevButton(button)).uint(0), -1)
-		_ = in.c.send(pointer, pointerFrame, nil, -1)
+		_ = in.c.Send(pointer, pointerButton, new(wlwire.Message).Uint(in.now()).Uint(evdevButton(button)).Uint(0), -1)
+		_ = in.c.Send(pointer, pointerFrame, nil, -1)
 	}
 	for code := range in.down {
 		_ = in.sendKey(code, false)
@@ -373,9 +374,9 @@ func (in *Input) do(action func() error) error {
 	if err == nil {
 		err = in.sync()
 	}
-	var gone lost
+	var gone wlwire.Lost
 	if errors.As(err, &gone) {
-		_ = in.c.close()
+		_ = in.c.Close()
 		in.c = nil
 	}
 	return err
@@ -418,12 +419,12 @@ func (in *Input) MoveTo(ctx context.Context, at image.Point) error {
 		if in.pointerVersion < 2 {
 			t = t.relative(layout)
 		}
-		m := new(message).uint(in.now()).uint(t.x).uint(t.y).uint(uint32(t.extent.X)).uint(uint32(t.extent.Y))
-		if err := in.c.send(pointer, pointerMotionAbsolute, m, -1); err != nil {
+		m := new(wlwire.Message).Uint(in.now()).Uint(t.x).Uint(t.y).Uint(uint32(t.extent.X)).Uint(uint32(t.extent.Y))
+		if err := in.c.Send(pointer, pointerMotionAbsolute, m, -1); err != nil {
 			return err
 		}
 		in.current = pointer
-		return in.c.send(pointer, pointerFrame, nil, -1)
+		return in.c.Send(pointer, pointerFrame, nil, -1)
 	})
 }
 
@@ -431,18 +432,18 @@ func (in *Input) MoveTo(ctx context.Context, at image.Point) error {
 // output, whose motion the compositor maps onto that output alone, or the
 // one bound to none, mapped onto the whole layout.
 func (in *Input) pointerFor(t target, layout []output) (uint32, error) {
-	key, m := uint32(0), new(message).uint(in.seat)
+	key, m := uint32(0), new(wlwire.Message).Uint(in.seat)
 	opcode := uint16(pointerManagerCreate)
 	if in.pointerVersion >= 2 {
 		out := in.described()[t.output]
 		key, opcode = out.global, pointerManagerCreateWithOutput
-		m.uint(out.id)
+		m.Uint(out.id)
 	}
 	if pointer, ok := in.pointers[key]; ok {
 		return pointer, nil
 	}
-	pointer := in.c.newID()
-	if err := in.c.send(in.pointerManager, opcode, m.uint(pointer), -1); err != nil {
+	pointer := in.c.NewID()
+	if err := in.c.Send(in.pointerManager, opcode, m.Uint(pointer), -1); err != nil {
 		return 0, err
 	}
 	in.pointers[key] = pointer
@@ -479,10 +480,10 @@ func (in *Input) Button(_ context.Context, button desktop.Button, down bool, _ i
 		} else {
 			delete(in.held, button)
 		}
-		if err := in.c.send(pointer, pointerButton, new(message).uint(in.now()).uint(evdevButton(button)).uint(state), -1); err != nil {
+		if err := in.c.Send(pointer, pointerButton, new(wlwire.Message).Uint(in.now()).Uint(evdevButton(button)).Uint(state), -1); err != nil {
 			return err
 		}
-		return in.c.send(pointer, pointerFrame, nil, -1)
+		return in.c.Send(pointer, pointerFrame, nil, -1)
 	})
 }
 
@@ -498,14 +499,14 @@ func (in *Input) Scroll(_ context.Context, dx, dy int) error {
 			if notches == 0 {
 				continue
 			}
-			if err := in.c.send(in.current, pointerAxisSource, new(message).uint(0), -1); err != nil {
+			if err := in.c.Send(in.current, pointerAxisSource, new(wlwire.Message).Uint(0), -1); err != nil {
 				return err
 			}
-			m := new(message).uint(in.now()).uint(uint32(axis)).fixed(float64(notches * notchValue)).int(int32(notches))
-			if err := in.c.send(in.current, pointerAxisDiscrete, m, -1); err != nil {
+			m := new(wlwire.Message).Uint(in.now()).Uint(uint32(axis)).Fixed(float64(notches * notchValue)).Int(int32(notches))
+			if err := in.c.Send(in.current, pointerAxisDiscrete, m, -1); err != nil {
 				return err
 			}
-			if err := in.c.send(in.current, pointerFrame, nil, -1); err != nil {
+			if err := in.c.Send(in.current, pointerFrame, nil, -1); err != nil {
 				return err
 			}
 		}
@@ -527,7 +528,7 @@ func (in *Input) uploadKeymap() error {
 		return fmt.Errorf("make the keyboard's keymap: %w", err)
 	}
 	// 1 is the XKB text format.
-	return in.c.send(in.keyboard, keyboardKeymap, new(message).uint(1).uint(uint32(len(text))), fd)
+	return in.c.Send(in.keyboard, keyboardKeymap, new(wlwire.Message).Uint(1).Uint(uint32(len(text))), fd)
 }
 
 // strokeFor is how to type sym, mapping a spare keycode (and sending the
@@ -554,7 +555,7 @@ func (in *Input) sendKey(code uint32, down bool) error {
 	} else {
 		delete(in.down, code)
 	}
-	if err := in.c.send(in.keyboard, keyboardKey, new(message).uint(in.now()).uint(code).uint(state), -1); err != nil {
+	if err := in.c.Send(in.keyboard, keyboardKey, new(wlwire.Message).Uint(in.now()).Uint(code).Uint(state), -1); err != nil {
 		return err
 	}
 	bit, modifier := modifierBits[code]
@@ -568,7 +569,7 @@ func (in *Input) sendKey(code uint32, down bool) error {
 	default:
 		return nil
 	}
-	return in.c.send(in.keyboard, keyboardModifiers, new(message).uint(in.depressed).uint(0).uint(in.locked).uint(0), -1)
+	return in.c.Send(in.keyboard, keyboardModifiers, new(wlwire.Message).Uint(in.depressed).Uint(0).Uint(in.locked).Uint(0), -1)
 }
 
 func (in *Input) Key(_ context.Context, key desktop.Key, down bool) error {

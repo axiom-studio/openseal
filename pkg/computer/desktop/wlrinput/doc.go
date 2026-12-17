@@ -6,6 +6,6 @@
 // approval from the person: the compositor trusts its own clients.
 //
 // It speaks the Wayland wire protocol itself over the compositor's socket,
-// in pure Go: the handful of requests and events it uses do not warrant
+// in pure Go (pkg/computer/desktop/wlwire): the handful of requests and events it uses do not warrant
 // libwayland-client and cgo, or a generated binding of every protocol.
 package wlrinput
