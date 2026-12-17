@@ -323,6 +323,7 @@ func (c *RunForkCoordinator) Create(ctx context.Context, req CreateRunForkReques
 			childContext[DelegationModeContextKey] = string(branch.Mode)
 		}
 		childContext = models.InheritRoutineEventBatch(source, childContext)
+		childContext = models.InheritServiceTier(source, childContext)
 		childCheckpoint := maps.Clone(branch.Checkpoint)
 		if childCheckpoint == nil {
 			childCheckpoint = map[string]interface{}{}

@@ -50,7 +50,37 @@ const (
 	// conversation's composer. The host runs the Run's model steps on it
 	// instead of the Agent's saved model.
 	ConversationRunModelContextKey = "conversationModel"
+	// ServiceTierContextKey is the provider service tier the Run's trigger
+	// message asked for (ChannelMessage.ServiceTier). Every subagent of the
+	// Run inherits it (InheritServiceTier).
+	ServiceTierContextKey = "serviceTier"
 )
+
+// RunServiceTier is the provider service tier the host asked for on run, or
+// "" for the provider's default.
+func RunServiceTier(run *AgentRun) string {
+	if run == nil {
+		return ""
+	}
+	tier, _ := run.Context[ServiceTierContextKey].(string)
+	return strings.TrimSpace(tier)
+}
+
+// InheritServiceTier sets a child Run's context to its source Run's service
+// tier, whatever the child's Agent or task: the tier follows the client the
+// work was asked from. A branch cannot pick a tier of its own.
+func InheritServiceTier(source *AgentRun, context map[string]interface{}) map[string]interface{} {
+	tier := RunServiceTier(source)
+	if tier == "" {
+		delete(context, ServiceTierContextKey)
+		return context
+	}
+	if context == nil {
+		context = map[string]interface{}{}
+	}
+	context[ServiceTierContextKey] = tier
+	return context
+}
 
 func ValidateConversationRun(run *AgentRun) error {
 	if run == nil || run.Kind != RunKindConversation || (run.Owner.Type != OwnerTypeTeam && run.Owner.Type != OwnerTypeAgent) {

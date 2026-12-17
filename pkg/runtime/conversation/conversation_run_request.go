@@ -53,6 +53,9 @@ func AgentRunRequest(conversation *models.Conversation, message *models.ChannelM
 	if message.ResponseMode != "" {
 		request.Context["responseMode"] = message.ResponseMode
 	}
+	if tier := strings.TrimSpace(message.ServiceTier); tier != "" {
+		request.Context[models.ServiceTierContextKey] = tier
+	}
 	if models.VoiceCallStartedMessage(message) {
 		request.Context["voiceCallStarted"] = true
 	}

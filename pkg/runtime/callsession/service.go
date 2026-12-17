@@ -73,8 +73,12 @@ type StartRequest struct {
 	StartedBy        models.ConversationParticipant
 	BrowserSessionID string
 	// Title and Platform name a meeting ("Courses", "Google Meet").
-	Title            string
-	Platform         string
+	Title    string
+	Platform string
+	// ServiceTier is the provider tier the host asks for on the session's
+	// Runs ("" = the provider's default), e.g. for a client where latency
+	// matters most. The call line and every turn carry it.
+	ServiceTier      string
 	ExpectedRevision int64
 	Line             Line
 }
@@ -105,12 +109,12 @@ func (s *Service) Start(ctx context.Context, req StartRequest) (*SessionResult, 
 	session := &models.CallSession{
 		ID: req.CallSessionID, Scope: req.Scope, ConversationID: req.ConversationID, Kind: req.Kind, Owner: chat.Owner, StartedBy: req.StartedBy,
 		BrowserSessionID: strings.TrimSpace(req.BrowserSessionID), Title: strings.TrimSpace(req.Title), Platform: strings.TrimSpace(req.Platform),
-		Status: models.CallSessionActive, Revision: 1, StartedAt: s.now().UTC(),
+		ServiceTier: strings.TrimSpace(req.ServiceTier), Status: models.CallSessionActive, Revision: 1, StartedAt: s.now().UTC(),
 	}
 	if err := session.Validate(); err != nil {
 		return nil, err
 	}
-	posted, err := s.conversations.PostChannelMessage(ctx, s.lineRequest(req.Scope, req.ConversationID, req.CallSessionID, req.ExpectedRevision, req.Line))
+	posted, err := s.conversations.PostChannelMessage(ctx, s.lineRequest(req.Scope, req.ConversationID, req.CallSessionID, session.ServiceTier, req.ExpectedRevision, req.Line))
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +147,8 @@ func (s *Service) startedConcurrently(ctx context.Context, req StartRequest, pos
 func sameStart(existing *models.CallSession, req StartRequest) bool {
 	return existing.ConversationID == req.ConversationID && existing.Kind == req.Kind && existing.StartedBy == req.StartedBy &&
 		existing.BrowserSessionID == strings.TrimSpace(req.BrowserSessionID) &&
-		existing.Title == strings.TrimSpace(req.Title) && existing.Platform == strings.TrimSpace(req.Platform)
+		existing.Title == strings.TrimSpace(req.Title) && existing.Platform == strings.TrimSpace(req.Platform) &&
+		existing.ServiceTier == strings.TrimSpace(req.ServiceTier)
 }
 
 type EndRequest struct {
@@ -191,7 +196,7 @@ func (s *Service) End(ctx context.Context, req EndRequest) (*SessionResult, erro
 		return nil, err
 	}
 	summary.Outcome = outcome
-	posted, err := s.conversations.PostChannelMessage(ctx, s.lineRequest(req.Scope, req.ConversationID, req.CallSessionID, req.ExpectedRevision, req.Line))
+	posted, err := s.conversations.PostChannelMessage(ctx, s.lineRequest(req.Scope, req.ConversationID, req.CallSessionID, session.ServiceTier, req.ExpectedRevision, req.Line))
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +233,7 @@ func (s *Service) session(ctx context.Context, scope models.Scope, conversationI
 	return session, nil
 }
 
-func (s *Service) lineRequest(scope models.Scope, conversationID, callSessionID string, expectedRevision int64, line Line) conversation.PostChannelMessageRequest {
+func (s *Service) lineRequest(scope models.Scope, conversationID, callSessionID, serviceTier string, expectedRevision int64, line Line) conversation.PostChannelMessageRequest {
 	intent := models.MessageIntentSystem
 	if line.RequiresResponse {
 		intent = models.MessageIntentUpdate
@@ -236,7 +241,7 @@ func (s *Service) lineRequest(scope models.Scope, conversationID, callSessionID 
 	return conversation.PostChannelMessageRequest{
 		Scope: scope, ConversationID: conversationID, ExpectedRevision: expectedRevision,
 		Sender: line.Sender, SenderDisplayName: line.SenderDisplayName, Initiator: models.CloneConversationParticipant(line.Initiator),
-		Intent: intent, Content: line.Content, ResponseMode: line.ResponseMode, RequiresResponse: line.RequiresResponse,
+		Intent: intent, Content: line.Content, ResponseMode: line.ResponseMode, ServiceTier: serviceTier, RequiresResponse: line.RequiresResponse,
 		Audience: models.ConversationAudience{Kind: models.ConversationAudienceChannel}, CallSessionID: callSessionID,
 		IdempotencyKey: line.IdempotencyKey,
 	}

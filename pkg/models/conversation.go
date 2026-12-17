@@ -349,6 +349,11 @@ type ChannelMessage struct {
 	Content        string                    `json:"content"`
 	// ResponseMode describes presentation only; it never changes sender authority.
 	ResponseMode string `json:"responseMode,omitempty"`
+	// ServiceTier is the provider service tier the host asks for on the
+	// model steps of the Runs this message starts ("" = the provider's
+	// default). Only the host sets it, e.g. for a client where latency
+	// matters most.
+	ServiceTier string `json:"serviceTier,omitempty"`
 	// ContributionKey is a privacy-safe, normalized semantic claim identifier
 	// used to suppress paraphrased pile-ons (for example rollout-owner:agent-37).
 	// It is user-visible metadata, never hidden reasoning.

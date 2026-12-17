@@ -71,8 +71,12 @@ type CallSession struct {
 	BrowserSessionID string `json:"browserSessionId,omitempty"`
 	// Title and Platform name a meeting as its host saw it ("Courses",
 	// "Google Meet"); a call from a chat has neither.
-	Title          string            `json:"title,omitempty"`
-	Platform       string            `json:"platform,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Platform string `json:"platform,omitempty"`
+	// ServiceTier is the provider service tier the host asks for on the
+	// session's Runs ("" = the provider's default), e.g. for a client where
+	// latency matters most. Every turn carries it (ChannelMessage.ServiceTier).
+	ServiceTier    string            `json:"serviceTier,omitempty"`
 	Status         CallSessionStatus `json:"status"`
 	StartMessageID string            `json:"startMessageId,omitempty"`
 	EndMessageID   string            `json:"endMessageId,omitempty"`

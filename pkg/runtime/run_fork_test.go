@@ -199,3 +199,39 @@ func TestRunForkCoordinatorDoesNotTransferPrivateContext(t *testing.T) {
 		}
 	}
 }
+
+// Every child inherits the service tier the host set on the source Run,
+// whatever its Agent, and a branch cannot pick its own; the source's reply
+// mode stays the source's.
+func TestRunForkCoordinatorInheritsServiceTier(t *testing.T) {
+	store := kerneltest.NewStore(t)
+	scope := models.Scope{Kind: "tenant", ID: "7"}
+	source, err := portfolio.NewService(store).CreateAgentRun(t.Context(), models.CreateAgentRunRequest{
+		Scope: scope, Owner: models.ObjectiveOwner{Type: models.OwnerTypeTeam, ID: "research-team"}, AssignedAgentID: "lead", Goal: "Coordinate research", Source: models.RunSourceManual,
+		Context: map[string]interface{}{models.ServiceTierContextKey: "ultrafast", "responseMode": "spoken"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := agentrun.NewScheduler(store).ClaimNext(t.Context(), agentrun.ClaimRequest{Scope: scope, WorkerID: "worker", LeaseDuration: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := agentrun.NewRunForkCoordinator(store).Create(t.Context(), agentrun.CreateRunForkRequest{
+		Scope: scope, SourceRunID: source.ID, ExpectedSourceRevision: claimed.Revision, WorkerID: "worker", ForkID: "tier-wave",
+		Policy: models.RunDependencyPolicy{Mode: models.FanInModeAll, FailureMode: models.DependencyFailureFailFast},
+		Branches: []agentrun.RunForkBranch{
+			{ID: "self", Goal: "Check the notes", Context: map[string]interface{}{}, Checkpoint: map[string]interface{}{}},
+			{ID: "other", AssignedAgentID: "researcher-a", Goal: "Research forums", Context: map[string]interface{}{models.ServiceTierContextKey: "priority"}, Checkpoint: map[string]interface{}{}},
+		},
+		ContinuationCheckpoint: map[string]interface{}{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, child := range created.Children {
+		if models.RunServiceTier(child) != "ultrafast" || child.Context["responseMode"] != nil {
+			t.Fatalf("child %s context = %#v, want the source's tier and no reply mode", child.ID, child.Context)
+		}
+	}
+}
