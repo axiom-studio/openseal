@@ -60,7 +60,7 @@ func (f *fakeDesktop) Type(_ context.Context, text string) error {
 func (f *fakeDesktop) Tree(context.Context, bool, int) (desktop.Tree, error) { return f.tree, nil }
 
 func newFakeScreen() (*screenControl, *fakeDesktop) {
-	fake := &fakeDesktop{displays: []desktop.Display{{Bounds: image.Rect(0, 0, 2560, 1600), Primary: true}, {Bounds: image.Rect(2560, 0, 4480, 1080)}}}
+	fake := &fakeDesktop{displays: []desktop.Display{{Bounds: image.Rect(0, 0, 2048, 1280), Primary: true}, {Bounds: image.Rect(2048, 0, 3968, 1080)}}}
 	return newScreenControl(func() (Desktop, error) { return Desktop{Screen: fake, Input: fake, Reader: fake}, nil }, nil), fake
 }
 
@@ -91,14 +91,14 @@ func TestScreenshotStatesItsScaleAndClicksUseItsPixels(t *testing.T) {
 	if err := json.Unmarshal(result.Result, &shot); err != nil {
 		t.Fatal(err)
 	}
-	if shot.Width != 1280 || shot.Height != 800 || shot.Scale != 2 || shot.ModelMedia.MediaType != "image/jpeg" || len(shot.Displays) != 2 || !shot.Displays[0].Primary {
+	if shot.Width != 1024 || shot.Height != 640 || shot.Scale != 2 || shot.ModelMedia.MediaType != "image/jpeg" || len(shot.Displays) != 2 || !shot.Displays[0].Primary {
 		t.Fatalf("screenshot = %+v", shot)
 	}
 	data, err := base64.StdEncoding.DecodeString(shot.ModelMedia.ContentBase64)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config, err := jpeg.DecodeConfig(strings.NewReader(string(data))); err != nil || config.Width != 1280 || config.Height != 800 {
+	if config, err := jpeg.DecodeConfig(strings.NewReader(string(data))); err != nil || config.Width != 1024 || config.Height != 640 {
 		t.Fatalf("picture = %+v, %v", config, err)
 	}
 
@@ -110,7 +110,7 @@ func TestScreenshotStatesItsScaleAndClicksUseItsPixels(t *testing.T) {
 		"button 0 true 1", "button 0 false 1", "button 0 true 2", "button 0 false 2",
 		"key shift false", "key cmd false")
 
-	result = desktopCall(t, s, workspace.OpClick, map[string]any{"x": 1280, "y": 0})
+	result = desktopCall(t, s, workspace.OpClick, map[string]any{"x": 1024, "y": 0})
 	if result.OK || !strings.Contains(result.Error.Message, "outside the full screenshot") {
 		t.Fatalf("click outside = %+v", result)
 	}
@@ -134,27 +134,27 @@ func TestRegionScreenshotZoomsButCoordinatesStayFull(t *testing.T) {
 		t.Fatalf("region screenshot = %+v", shot)
 	}
 	if shot.View != workspace.ViewZoom || shot.Region == nil || *shot.Region != (workspace.Region{X: 100, Y: 100, Width: 200, Height: 100}) ||
-		!strings.Contains(shot.Note, "coordinates still refer to the full screen (1280×800)") {
+		!strings.Contains(shot.Note, "coordinates still refer to the full screen (1024×640)") {
 		t.Fatalf("region screenshot view = %q, region %+v, note %q", shot.View, shot.Region, shot.Note)
 	}
 	desktopCall(t, s, workspace.OpMove, map[string]any{"x": 0, "y": 0})
 	fake.took(t, "move 1,1")
 
 	// A second region outside the first zoom's 400×200 but inside the full
-	// 1280×800 screenshot is read in the full screenshot's pixels.
-	result = desktopCall(t, s, workspace.OpScreenshot, map[string]any{"region": map[string]any{"x": 1000, "y": 600, "width": 280, "height": 200}})
+	// 1024×640 screenshot is read in the full screenshot's pixels.
+	result = desktopCall(t, s, workspace.OpScreenshot, map[string]any{"region": map[string]any{"x": 800, "y": 500, "width": 224, "height": 140}})
 	if !result.OK {
 		t.Fatalf("second region = %+v", result.Error)
 	}
-	if got := fake.captured[len(fake.captured)-1]; got != image.Rect(2000, 1200, 2560, 1600) {
+	if got := fake.captured[len(fake.captured)-1]; got != image.Rect(1600, 1000, 2048, 1280) {
 		t.Fatalf("second region captured %v", got)
 	}
-	result = desktopCall(t, s, workspace.OpAct, map[string]any{"screenshot": false, "steps": []map[string]any{{"op": "click", "x": 1279, "y": 799}}})
+	result = desktopCall(t, s, workspace.OpAct, map[string]any{"screenshot": false, "steps": []map[string]any{{"op": "click", "x": 1023, "y": 639}}})
 	if !result.OK {
 		t.Fatalf("act after zooms = %+v", result.Error)
 	}
-	result = desktopCall(t, s, workspace.OpScreenshot, map[string]any{"region": map[string]any{"x": 1200, "y": 700, "width": 100, "height": 50}})
-	if result.OK || !strings.Contains(result.Error.Message, "inside the full screenshot, which is 1280×800 pixels") {
+	result = desktopCall(t, s, workspace.OpScreenshot, map[string]any{"region": map[string]any{"x": 1000, "y": 600, "width": 100, "height": 50}})
+	if result.OK || !strings.Contains(result.Error.Message, "inside the full screenshot, which is 1024×640 pixels") {
 		t.Fatalf("region past the full screenshot = %+v", result)
 	}
 
@@ -163,17 +163,17 @@ func TestRegionScreenshotZoomsButCoordinatesStayFull(t *testing.T) {
 		t.Fatal("display and region together must be refused")
 	}
 	desktopCall(t, s, workspace.OpScreenshot, map[string]any{"display": 1})
-	if got := fake.captured[len(fake.captured)-1]; got != image.Rect(2560, 0, 4480, 1080) {
+	if got := fake.captured[len(fake.captured)-1]; got != image.Rect(2048, 0, 3968, 1080) {
 		t.Fatalf("display 1 captured %v", got)
 	}
 }
 
 func TestActionsBeforeAScreenshotUseTheDefaultView(t *testing.T) {
 	s, fake := newFakeScreen()
-	if result := desktopCall(t, s, workspace.OpScroll, map[string]any{"x": 0, "y": 799, "direction": "up", "amount": 4}); !result.OK {
+	if result := desktopCall(t, s, workspace.OpScroll, map[string]any{"x": 0, "y": 639, "direction": "up", "amount": 4}); !result.OK {
 		t.Fatalf("scroll = %+v", result.Error)
 	}
-	fake.took(t, "move 1,1599", "scroll 0,-4")
+	fake.took(t, "move 1,1279", "scroll 0,-4")
 	if result := desktopCall(t, s, workspace.OpDrag, map[string]any{"x": 0, "y": 0, "toX": 10, "toY": 0}); !result.OK {
 		t.Fatalf("drag = %+v", result.Error)
 	}
@@ -205,7 +205,7 @@ func TestKeyCombinationsPressInOrderAndReleaseInReverse(t *testing.T) {
 func TestReadScreenPlacesElementsInTheLastScreenshot(t *testing.T) {
 	s, fake := newFakeScreen()
 	fake.tree = desktop.Tree{App: "Mail", Window: "Inbox", Nodes: []desktop.Node{
-		{Depth: 0, Role: "window", Name: "Inbox", Bounds: image.Rect(0, 0, 2560, 1600)},
+		{Depth: 0, Role: "window", Name: "Inbox", Bounds: image.Rect(0, 0, 2048, 1280)},
 		{Depth: 1, Role: "button", Name: "Send", Bounds: image.Rect(100, 200, 140, 240), Focused: true},
 		{Depth: 1, Role: "text", Name: strings.Repeat("é", 300)},
 		{Depth: 1, Role: "button", Name: "Elsewhere", Bounds: image.Rect(3000, 10, 3010, 20)},
@@ -216,7 +216,7 @@ func TestReadScreenPlacesElementsInTheLastScreenshot(t *testing.T) {
 	}
 	var read workspace.ReadScreenResult
 	_ = json.Unmarshal(result.Result, &read)
-	if read.App != "Mail" || read.Width != 1280 || read.Scale != 2 || len(read.Nodes) != 4 {
+	if read.App != "Mail" || read.Width != 1024 || read.Scale != 2 || len(read.Nodes) != 4 {
 		t.Fatalf("read = %+v", read)
 	}
 	send := read.Nodes[1]
@@ -394,7 +394,7 @@ func TestInputActionsReturnTheScreenAfterThem(t *testing.T) {
 		if !out.Success || out.ScreenshotResult == nil || out.ModelMedia.MediaType != "image/jpeg" || out.Width != 640 || out.Display != 0 {
 			t.Fatalf("%s result = %s", op, result.Result)
 		}
-		if len(fake.captured) != before+1 || fake.captured[before] != image.Rect(0, 0, 2560, 1600) {
+		if len(fake.captured) != before+1 || fake.captured[before] != image.Rect(0, 0, 2048, 1280) {
 			t.Fatalf("%s captured %v", op, fake.captured[before:])
 		}
 	}
@@ -418,7 +418,7 @@ func TestScreenshotAfterARegionShowsTheWholeDisplay(t *testing.T) {
 	result := desktopCall(t, s, workspace.OpClick, map[string]any{"x": 50, "y": 50})
 	var out workspace.DesktopActionResult
 	_ = json.Unmarshal(result.Result, &out)
-	if out.ScreenshotResult == nil || out.Display != 1 || fake.captured[len(fake.captured)-1] != image.Rect(2560, 0, 4480, 1080) {
+	if out.ScreenshotResult == nil || out.Display != 1 || fake.captured[len(fake.captured)-1] != image.Rect(2048, 0, 3968, 1080) {
 		t.Fatalf("after a region click: %s, captured %v", result.Result, fake.captured)
 	}
 }

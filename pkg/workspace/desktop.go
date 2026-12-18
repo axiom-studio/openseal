@@ -66,9 +66,13 @@ func DesktopOp(op string) bool {
 const (
 	// DefaultScreenshotWidth and DefaultScreenshotHeight bound a screenshot
 	// when the call names no size; MinimumScreenshotEdge and
-	// MaximumScreenshotEdge bound the size a call may ask for.
-	DefaultScreenshotWidth  = 1280
-	DefaultScreenshotHeight = 800
+	// MaximumScreenshotEdge bound the size a call may ask for. 1024 wide
+	// keeps a laptop's interface text legible to the model (it reads text
+	// a few pixels tall) while the picture is a third smaller than at
+	// 1280: most of a screenshot's time is sending it to the host. The
+	// height bound only limits a portrait screen.
+	DefaultScreenshotWidth  = 1024
+	DefaultScreenshotHeight = 1024
 	MinimumScreenshotEdge   = 64
 	MaximumScreenshotEdge   = 4096
 	// MaximumScreenshotBytes bounds the encoded picture, so its result
@@ -456,7 +460,7 @@ func desktopInput(op string) map[string]interface{} {
 		properties["maxHeight"] = map[string]interface{}{"type": "integer", "minimum": MinimumScreenshotEdge, "maximum": MaximumScreenshotEdge, "default": DefaultScreenshotHeight}
 		format := enum(FormatJPEG, FormatPNG)
 		format["default"] = FormatJPEG
-		format["description"] = "jpeg is smaller; png keeps small text sharp."
+		format["description"] = "Leave it jpeg: it is much smaller and faster. png only when you must read tiny text exactly, and then for a region."
 		properties["format"] = format
 	case OpReadScreen:
 		scope := enum(ScopeWindow, ScopeScreen)

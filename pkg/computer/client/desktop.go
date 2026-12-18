@@ -439,7 +439,11 @@ func (s *screenControl) screenshot(ctx context.Context, in workspace.ScreenshotI
 	captured := time.Now()
 	scaled := scaleTo(picture, width, height)
 	resized := time.Now()
-	data, mediaType, err := encodeScreenshot(scaled, in.Format)
+	qualities := screenshotQualities
+	if in.Region != nil {
+		qualities = zoomQualities
+	}
+	data, mediaType, err := encodeScreenshot(scaled, in.Format, qualities)
 	if err != nil {
 		return workspace.ScreenshotResult{}, err
 	}
@@ -555,10 +559,16 @@ func (v view) region(r workspace.Region) (image.Rectangle, error) {
 }
 
 // screenshotQualities are the JPEG qualities tried until the picture fits
-// workspace.MaximumScreenshotBytes.
-var screenshotQualities = []int{80, 65, 50, 35}
+// workspace.MaximumScreenshotBytes. 60 keeps interface text readable (its
+// ringing stays fainter than the strokes) at about 60% of the bytes of
+// 80, which mattered mostly for photos, not for screens.
+var screenshotQualities = []int{60, 45, 35}
 
-func encodeScreenshot(picture image.Image, format string) ([]byte, string, error) {
+// zoomQualities are a region screenshot's: a zoom is taken to read small
+// text, so it keeps more detail; it is small anyway.
+var zoomQualities = []int{80, 60, 45}
+
+func encodeScreenshot(picture image.Image, format string, qualities []int) ([]byte, string, error) {
 	limit := workspace.MaximumScreenshotBytes
 	if format == workspace.FormatPNG {
 		var out bytes.Buffer
@@ -574,7 +584,7 @@ func encodeScreenshot(picture image.Image, format string) ([]byte, string, error
 	if format != "" && format != workspace.FormatJPEG {
 		return nil, "", callError(bridge.ErrorFailed, fmt.Sprintf("format must be %s or %s.", workspace.FormatJPEG, workspace.FormatPNG))
 	}
-	for _, quality := range screenshotQualities {
+	for _, quality := range qualities {
 		var out bytes.Buffer
 		if err := jpeg.Encode(&out, picture, &jpeg.Options{Quality: quality}); err != nil {
 			return nil, "", err
