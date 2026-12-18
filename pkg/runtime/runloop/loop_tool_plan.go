@@ -138,6 +138,21 @@ func (x *ClaimToolExecutor) planEntry(binding *agentrun.TurnRunnerBinding, entry
 	return stampRepeatFields(tool, resolved.Subject)
 }
 
+// PlanGovernedToolEntry stamps the pending tool entry of a call of governed
+// action as the claim executor plans it: side effect, supersession, repeat
+// effect and arguments digest. A host that records a step it ran elsewhere
+// plans the entries of the calls it ran with it, so the server's guards
+// and model view treat them as their own.
+func PlanGovernedToolEntry(entry *models.SessionEntry, action *capability.ModelAction) error {
+	if entry == nil || entry.Tool == nil || action == nil {
+		return errors.New("plan a governed tool entry needs the entry and its action")
+	}
+	resolved := resolveGovernedTool(action, entry.Tool.Arguments, nil)
+	entry.Tool.SideEffect = resolved.SideEffect
+	entry.Tool.Supersession = ToolSupersession(action)
+	return stampRepeatFields(entry.Tool, resolved.Subject)
+}
+
 // ToolSupersession copies a governed action's Supersedes declaration onto its
 // tool entry. A host that plans a step's tool entries away from the server
 // stamps them with it, so its model view supersedes the same results. The group is the action, or the group it declared, on its

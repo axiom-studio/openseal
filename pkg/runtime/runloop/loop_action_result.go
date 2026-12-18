@@ -1,16 +1,19 @@
 package runloop
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
 	"strings"
 	"time"
 
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/action"
+	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 	"github.com/axiom-studio/openseal/pkg/runtime/skillbinding"
 	"github.com/axiom-studio/openseal/pkg/skill"
 	"github.com/axiom-studio/openseal/pkg/toolfile"
@@ -160,6 +163,26 @@ func renderGovernedResult(call *models.ActionCall, approval *models.ApprovalChec
 // match what the server records for the same calls.
 func RenderActionCallResult(call *models.ActionCall) (models.ToolEntryState, *models.ToolResult) {
 	return renderGovernedResult(call, nil, "")
+}
+
+// SettleGovernedToolEntry ends a planned tool entry with the result of its
+// action call, which ran without an approval, as the governed executor
+// ends it: the rendered result bounded by keeper (nil keeps it inline or
+// compacts it), its digest and the call's id.
+func SettleGovernedToolEntry(ctx context.Context, keeper models.ToolOutputKeeper, run *models.AgentRun, entry *models.SessionEntry, call *models.ActionCall, completed time.Time) error {
+	if entry == nil || entry.Tool == nil || call == nil {
+		return errors.New("settle a governed tool entry needs the entry and its call")
+	}
+	state, result := RenderActionCallResult(call)
+	bounded, err := models.BoundToolResult(ctx, keeper, toolOutputInvocation(run, entry.Tool.Name, call.SkillID, call.Action, call.ID), *result)
+	if err != nil {
+		return err
+	}
+	entry.State, entry.ActionCallID = state, call.ID
+	entry.Tool.Result = &bounded
+	entry.Tool.ResultDigest = modelstep.ToolResultDigest(&bounded)
+	entry.Tool.CompletedAt = &completed
+	return nil
 }
 
 // renderGovernedDenial renders a denied call by its approval outcome; a
