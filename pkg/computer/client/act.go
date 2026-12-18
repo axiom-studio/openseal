@@ -26,10 +26,7 @@ const stepPause = 80 * time.Millisecond
 func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done int, stopped *bridge.CallError, err error) {
 	total := len(in.Steps)
 	if total == 0 {
-		return 0, nil, callError(bridge.ErrorFailed, fmt.Sprintf("steps is required: 1 to %d steps.", workspace.MaximumActSteps))
-	}
-	if total > workspace.MaximumActSteps {
-		return 0, nil, callError(bridge.ErrorTooLarge, fmt.Sprintf("act takes at most %d steps; this call has %d. Split them over several calls.", workspace.MaximumActSteps, total))
+		return 0, nil, callError(bridge.ErrorFailed, "steps is required: at least 1 step.")
 	}
 	for i, step := range in.Steps {
 		if err := s.checkStep(ctx, step); err != nil {

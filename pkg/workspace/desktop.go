@@ -97,9 +97,9 @@ const (
 	// MaximumTypeText bounds type's text; MaximumKeyRepeat key's repeat.
 	MaximumTypeText  = 5000
 	MaximumKeyRepeat = 50
-	// MaximumActSteps bounds act's steps, and MaximumWaitMs a wait step.
-	MaximumActSteps = 10
-	MaximumWaitMs   = 5000
+	// MaximumWaitMs bounds an act wait step. act itself takes any number
+	// of steps; its call's timeout grows with them.
+	MaximumWaitMs = 5000
 	// DefaultWaitForMs and MaximumWaitForMs bound a wait_for step's
 	// timeoutMs.
 	DefaultWaitForMs = 5000
@@ -450,9 +450,9 @@ func desktopDescription(op string) string {
 			"without target it waits for the screen to change and settle. An app that exposes no accessibility tree (read_screen says so) hides its text from wait_for and click targets: "+
 			"for it wait_for without target, then take a screenshot and click x and y. Use wait_for between steps whose result you can predict, "+
 			"such as open an app, wait_for its window, a keyboard shortcut, type, return, wait_for the page title, then click the next button by target. "+
-			"Mark a step that sends, submits, deletes or pays consequential, as with click and key. At most %d steps; they stop at the first that fails, "+
+			"Mark a step that sends, submits, deletes or pays consequential, as with click and key. The steps stop at the first that fails, "+
 			"and success false with error says which, with the screenshot where they stopped.",
-			MaximumWaitMs, DefaultWaitForMs, MaximumWaitForMs, MaximumActSteps)
+			MaximumWaitMs, DefaultWaitForMs, MaximumWaitForMs)
 	}
 	return ""
 }
@@ -538,7 +538,7 @@ func desktopInput(op string) map[string]interface{} {
 		properties["consequential"] = consequentialProperty()
 	case OpAct:
 		required = []interface{}{"steps"}
-		properties["steps"] = map[string]interface{}{"type": "array", "minItems": 1, "maxItems": MaximumActSteps, "items": actStepSchema(integer, enum, coordinate)}
+		properties["steps"] = map[string]interface{}{"type": "array", "minItems": 1, "items": actStepSchema(integer, enum, coordinate)}
 	}
 	schema := map[string]interface{}{"type": "object", "additionalProperties": false, "properties": properties}
 	if required != nil {

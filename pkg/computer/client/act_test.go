@@ -50,9 +50,30 @@ func TestActChecksEveryStepBeforeDoingAny(t *testing.T) {
 	if len(fake.events) != 0 {
 		t.Fatalf("a refused act touched the computer: %v", fake.events)
 	}
-	result := desktopCall(t, s, workspace.OpAct, map[string]any{"steps": make([]map[string]any, workspace.MaximumActSteps+1)})
-	if result.OK || result.Error.Code != bridge.ErrorTooLarge {
-		t.Fatalf("too many steps = %+v", result.Error)
+	result := desktopCall(t, s, workspace.OpAct, map[string]any{"steps": []map[string]any{}})
+	if result.OK || !strings.Contains(result.Error.Message, "at least 1 step") {
+		t.Fatalf("no steps = %+v", result.Error)
+	}
+}
+
+// act has no step limit: a long sequence runs to the end in one call.
+func TestActRunsManySteps(t *testing.T) {
+	s, _ := newFakeScreen()
+	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	steps := make([]map[string]any, 12)
+	for i := range steps {
+		steps[i] = map[string]any{"op": "key", "keys": "tab"}
+	}
+	result := desktopCall(t, s, workspace.OpAct, map[string]any{"steps": steps})
+	if !result.OK {
+		t.Fatalf("act of %d steps: %+v", len(steps), result.Error)
+	}
+	var out workspace.DesktopActionResult
+	if err := json.Unmarshal(result.Result, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !out.Success || out.Steps != len(steps) {
+		t.Fatalf("act result = %s", result.Result)
 	}
 }
 

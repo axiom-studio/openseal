@@ -61,6 +61,9 @@ func TestSkillDefinitionRegistersWithPolicies(t *testing.T) {
 		}
 	}
 	for _, name := range workspace.DesktopOps {
+		if name == Act {
+			continue
+		}
 		if timeout := d.Actions[name].Timeout.Duration(); timeout != 120*time.Second || timeout <= DesktopOpTimeout+DeadlineSlack {
 			t.Errorf("%s timeout = %s", name, timeout)
 		}
@@ -69,7 +72,7 @@ func TestSkillDefinitionRegistersWithPolicies(t *testing.T) {
 		}
 	}
 	for name, action := range d.Actions {
-		if action.Retry.MaxAttempts != 1 || action.InputSchema["additionalProperties"] != false || action.Timeout <= 0 {
+		if action.Retry.MaxAttempts != 1 || action.InputSchema["additionalProperties"] != false || (action.Timeout <= 0) != (name == Act) {
 			t.Errorf("%s must have a closed input, a timeout and no automatic retry", name)
 		}
 	}
@@ -296,10 +299,10 @@ func TestComputerBindingsHoldAConnection(t *testing.T) {
 	}
 }
 
-// act holds at most MaximumActSteps steps, and the bridge gets long enough
-// for each to type a long text or wait for the person's Cancel.
-func TestActIsBoundedAndHasTimeForEveryStep(t *testing.T) {
-	steps := make([]interface{}, workspace.MaximumActSteps+1)
+// act takes any number of steps, and its call's timeout follows them: the
+// kernel sets none, so the host's deadline, grown with the steps, decides.
+func TestActIsUnboundedAndHasTimeForEveryStep(t *testing.T) {
+	steps := make([]interface{}, 40)
 	for i := range steps {
 		steps[i] = map[string]interface{}{"op": "key", "keys": "tab"}
 	}
@@ -309,16 +312,52 @@ func TestActIsBoundedAndHasTimeForEveryStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := skill.DefinitionSourceIdentity(d)
-	if err := catalog.ValidateDefinitionInput(t.Context(), d.ID, d.Version, source, Act, map[string]interface{}{"steps": steps}); err == nil {
-		t.Errorf("act accepted %d steps", len(steps))
+	if err := catalog.ValidateDefinitionInput(t.Context(), d.ID, d.Version, source, Act, map[string]interface{}{"steps": steps}); err != nil {
+		t.Errorf("act refused %d steps: %v", len(steps), err)
 	}
-	if err := catalog.ValidateDefinitionInput(t.Context(), d.ID, d.Version, source, Act, map[string]interface{}{"steps": steps[:2]}); err != nil {
-		t.Errorf("act refused two steps: %v", err)
+	if err := catalog.ValidateDefinitionInput(t.Context(), d.ID, d.Version, source, Act, map[string]interface{}{"steps": []interface{}{}}); err == nil {
+		t.Error("act accepted no steps")
 	}
-	if OpTimeout(Act) < DesktopOpTimeout+workspace.MaximumActSteps*workspace.MaximumWaitForMs*time.Millisecond {
-		t.Errorf("act timeout %v is too short for its steps", OpTimeout(Act))
+	if timeout := d.Actions[Act].Timeout; timeout != 0 {
+		t.Errorf("act kernel timeout = %v, want none", timeout.Duration())
+	}
+	if got, want := CallTimeout(Act, map[string]interface{}{"steps": steps}), DesktopOpTimeout+40*ActStepTimeout; got != want {
+		t.Errorf("40 key steps: timeout %v, want %v", got, want)
+	}
+	waits := map[string]interface{}{"steps": []interface{}{
+		map[string]interface{}{"op": "wait", "ms": 2000.0},
+		map[string]interface{}{"op": "wait_for", "target": map[string]interface{}{"text": "Inbox"}},
+		map[string]interface{}{"op": "wait_for", "timeoutMs": 12000.0},
+		map[string]interface{}{"op": "wait_for", "timeoutMs": 999999.0},
+	}}
+	want := DesktopOpTimeout + 4*ActStepTimeout + (2000+workspace.DefaultWaitForMs+12000+workspace.MaximumWaitForMs)*time.Millisecond
+	if got := CallTimeout(Act, waits); got != want {
+		t.Errorf("waits: timeout %v, want %v", got, want)
+	}
+	if got := CallTimeout(Act, nil); got != DesktopOpTimeout {
+		t.Errorf("no steps: timeout %v, want %v", got, DesktopOpTimeout)
 	}
 	if Reads(Act) || !BridgeOp(Act) {
 		t.Error("act drives the screen: the bridge runs it, under the approval setting")
+	}
+}
+
+// A command's call gets its own timeoutSeconds, at most the longest
+// command; ops whose time does not follow their arguments keep OpTimeout.
+func TestCallTimeoutFollowsTheCommand(t *testing.T) {
+	if got := CallTimeout(RunCommand, map[string]interface{}{"timeoutSeconds": 5.0}); got != 5*time.Second {
+		t.Errorf("5 s command = %v", got)
+	}
+	if got := CallTimeout(RunCommand, map[string]interface{}{"timeoutSeconds": 5000.0}); got != workspace.ChatCommandSeconds*time.Second {
+		t.Errorf("long command = %v", got)
+	}
+	if got := CallTimeout(RunCommand, nil); got != workspace.DefaultCommandSeconds*time.Second {
+		t.Errorf("default command = %v", got)
+	}
+	if got := CallTimeout(Click, nil); got != DesktopOpTimeout {
+		t.Errorf("click = %v", got)
+	}
+	if got := CallTimeout(Present, nil); got != PresentOpTimeout {
+		t.Errorf("present = %v", got)
 	}
 }

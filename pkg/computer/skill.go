@@ -110,11 +110,10 @@ const (
 	// first one may wait for the person to allow screen sharing or remote
 	// control.
 	DesktopOpTimeout = 60 * time.Second
-	// ActOpTimeout is how long the bridge has for act: the first step may
-	// wait for permission as DesktopOpTimeout allows, and each of its
-	// workspace.MaximumActSteps steps may wait_for its longest, type a long
-	// text or wait for the person to let a consequential step go ahead.
-	ActOpTimeout = DesktopOpTimeout + workspace.MaximumActSteps*(workspace.MaximumWaitForMs*time.Millisecond+3*time.Second)
+	// ActStepTimeout is what each act step gets on top of its own waits:
+	// time to type a long text or for the person to let a consequential
+	// step go ahead.
+	ActStepTimeout = 3 * time.Second
 	// ListComputersTimeout bounds list_computers, which the host answers.
 	ListComputersTimeout = 30 * time.Second
 	// DeadlineSlack is added to an op's own timeout to get the deadline the
@@ -122,7 +121,8 @@ const (
 	DeadlineSlack = 30 * time.Second
 )
 
-// OpTimeout is how long the bridge has for an op's call.
+// OpTimeout is an op's fixed time budget: run_command's longest command,
+// and 0 for act, whose budget follows its steps (CallTimeout).
 func OpTimeout(op string) time.Duration {
 	switch op {
 	case RunCommand:
@@ -130,12 +130,59 @@ func OpTimeout(op string) time.Duration {
 	case Present:
 		return PresentOpTimeout
 	case Act:
-		return ActOpTimeout
+		return 0
 	}
 	if workspace.DesktopOp(op) {
 		return DesktopOpTimeout
 	}
 	return FileOpTimeout
+}
+
+// CallTimeout is how long the bridge has for one call of op with these
+// arguments: a command's own timeoutSeconds, act's steps, else OpTimeout.
+func CallTimeout(op string, arguments map[string]interface{}) time.Duration {
+	switch op {
+	case RunCommand:
+		seconds := workspace.DefaultCommandSeconds
+		if value, ok := arguments["timeoutSeconds"].(float64); ok && value > 0 {
+			seconds = min(int(value), workspace.ChatCommandSeconds)
+		}
+		return time.Duration(seconds) * time.Second
+	case Act:
+		return actTimeout(arguments)
+	}
+	return OpTimeout(op)
+}
+
+// actTimeout is act's budget: DesktopOpTimeout, since the first step may
+// wait for the person to allow screen sharing or remote control, plus for
+// each step ActStepTimeout and its own wait (wait's ms, wait_for's
+// timeoutMs as the bridge bounds them).
+func actTimeout(arguments map[string]interface{}) time.Duration {
+	timeout := DesktopOpTimeout
+	steps, _ := arguments["steps"].([]interface{})
+	for _, raw := range steps {
+		step, _ := raw.(map[string]interface{})
+		timeout += ActStepTimeout
+		op, _ := step["op"].(string)
+		switch op {
+		case workspace.OpWait:
+			timeout += milliseconds(step["ms"], 0, workspace.MaximumWaitMs)
+		case workspace.OpWaitFor:
+			timeout += milliseconds(step["timeoutMs"], workspace.DefaultWaitForMs, workspace.MaximumWaitForMs)
+		}
+	}
+	return timeout
+}
+
+// milliseconds is a step's wait in JSON-decoded arguments, fallback when
+// left out, at most maximum.
+func milliseconds(value interface{}, fallback, maximum int) time.Duration {
+	ms := fallback
+	if number, ok := value.(float64); ok && number > 0 {
+		ms = min(int(number), maximum)
+	}
+	return time.Duration(ms) * time.Millisecond
 }
 
 // Folder is one folder the person allowed on a computer.
@@ -240,7 +287,13 @@ func SkillDefinition() *skill.Definition {
 		action := skill.Action{
 			Name: operation.Op, Description: operation.Description, InputSchema: operation.InputSchema, OutputSchema: operation.OutputSchema,
 			SideEffect: skill.SideEffectRead, Risk: skill.RiskLevelRead, Idempotency: skill.IdempotencySupported,
-			Timeout: capability.Duration(OpTimeout(operation.Op) + 2*DeadlineSlack), Retry: skill.ActionRetryPolicy{MaxAttempts: 1},
+			Retry: skill.ActionRetryPolicy{MaxAttempts: 1},
+		}
+		// act has no fixed budget: the host's deadline for each call
+		// follows its steps (CallTimeout) and ends it with a readable
+		// error, so the kernel sets none of its own.
+		if timeout := OpTimeout(operation.Op); timeout > 0 {
+			action.Timeout = capability.Duration(timeout + 2*DeadlineSlack)
 		}
 		if !operation.Reads {
 			action.SideEffect, action.Risk, action.Idempotency = skill.SideEffectWrite, skill.RiskLevelWrite, skill.IdempotencyRequired

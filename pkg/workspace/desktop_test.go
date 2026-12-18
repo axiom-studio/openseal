@@ -203,8 +203,8 @@ func TestActTellsTheModelWhenToUseIt(t *testing.T) {
 		}
 	}
 	steps := act.InputSchema["properties"].(map[string]interface{})["steps"].(map[string]interface{})
-	if steps["maxItems"] != MaximumActSteps {
-		t.Errorf("steps maxItems = %v", steps["maxItems"])
+	if _, capped := steps["maxItems"]; capped || steps["minItems"] != 1 {
+		t.Errorf("steps must take one or more, with no maximum: %v", steps)
 	}
 	op := steps["items"].(map[string]interface{})["properties"].(map[string]interface{})["op"].(map[string]interface{})
 	if len(op["enum"].([]interface{})) != len(ActStepOps) {
