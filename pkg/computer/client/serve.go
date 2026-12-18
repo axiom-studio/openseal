@@ -88,9 +88,14 @@ type ServeOptions struct {
 // until ctx ends (nil) or the host no longer knows this computer (an error
 // that is ErrDisconnected).
 func Serve(ctx context.Context, host Transport, options ServeOptions) error {
+	log := options.Log
+	if log == nil {
+		log = io.Discard
+	}
 	execute := options.Execute
 	if execute == nil {
 		screen := newScreenControl(options.Desktop, options.Confirm)
+		screen.log = log
 		defer screen.close()
 		execute = func(ctx context.Context, call bridge.Call) bridge.Result {
 			switch {
@@ -101,10 +106,6 @@ func Serve(ctx context.Context, host Transport, options ServeOptions) error {
 			}
 			return Execute(ctx, call)
 		}
-	}
-	log := options.Log
-	if log == nil {
-		log = io.Discard
 	}
 	name := options.Host
 	if name == "" {
@@ -180,6 +181,8 @@ func Serve(ctx context.Context, host Transport, options ServeOptions) error {
 			defer func() { <-slots }()
 			started := time.Now()
 			result := execute(ctx, call)
+			ran := time.Since(started)
+			posting := time.Now()
 			postCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), resultTimeout)
 			defer stop()
 			if err := host.PostResult(postCtx, result); err != nil {
@@ -194,7 +197,10 @@ func Serve(ctx context.Context, host Transport, options ServeOptions) error {
 			if !result.OK && result.Error != nil {
 				outcome = result.Error.Code
 			}
-			fmt.Fprintf(log, "%s: %s in %s\n", call.Op, outcome, time.Since(started).Round(time.Millisecond))
+			// Running and sending are timed apart: a screenshot's time is
+			// mostly sending its picture to a far-away host.
+			fmt.Fprintf(log, "%s: %s in %s, result %d KB sent in %s\n", call.Op, outcome, ran.Round(time.Millisecond),
+				len(result.Result)>>10, time.Since(posting).Round(time.Millisecond))
 		}(*call)
 	}
 }

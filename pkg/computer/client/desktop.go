@@ -103,6 +103,9 @@ type Desktop struct {
 type screenControl struct {
 	open    func() (Desktop, error)
 	confirm Confirmer
+	// log receives one line per screenshot with how long its capture,
+	// scaling and encoding took; nil logs nothing.
+	log io.Writer
 
 	mu      sync.Mutex
 	opened  bool
@@ -428,13 +431,23 @@ func (s *screenControl) screenshot(ctx context.Context, in workspace.ScreenshotI
 	maxWidth := bounded(in.MaxWidth, workspace.DefaultScreenshotWidth, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
 	maxHeight := bounded(in.MaxHeight, workspace.DefaultScreenshotHeight, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
 	width, height := fit(area.Size(), maxWidth, maxHeight)
+	started := time.Now()
 	picture, err := s.desktop.Screen.Capture(ctx, area, image.Pt(width, height))
 	if err != nil {
 		return workspace.ScreenshotResult{}, err
 	}
-	data, mediaType, err := encodeScreenshot(scaleTo(picture, width, height), in.Format)
+	captured := time.Now()
+	scaled := scaleTo(picture, width, height)
+	resized := time.Now()
+	data, mediaType, err := encodeScreenshot(scaled, in.Format)
 	if err != nil {
 		return workspace.ScreenshotResult{}, err
+	}
+	if s.log != nil {
+		// Sending the result is timed by Serve's line for the call.
+		fmt.Fprintf(s.log, "screenshot: capture %s, scale %s, encode %s, %d×%d %s %d KB\n",
+			captured.Sub(started).Round(time.Millisecond), resized.Sub(captured).Round(time.Millisecond),
+			time.Since(resized).Round(time.Millisecond), width, height, mediaType, len(data)>>10)
 	}
 	shown := view{area: area, width: width, height: height, display: index}
 	result := workspace.ScreenshotResult{
