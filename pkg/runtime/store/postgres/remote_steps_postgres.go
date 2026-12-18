@@ -104,7 +104,7 @@ func (s *Store) replaceRemoteStepRowTx(ctx context.Context, tx *sql.Tx, turn *mo
 	if err != nil {
 		return err
 	}
-	if current.RunID != turn.RunID || current.Sequence != turn.Sequence || current.Revision != expected || turn.Revision != expected+1 {
+	if current.RunID != turn.RunID || current.Sequence != turn.Sequence || current.Revision != expected || turn.Revision <= expected {
 		return models.ErrRevisionConflict
 	}
 	if current.Status != models.AgentTurnStatusRunning || current.LeaseOwner != "" && current.LeaseExpiresAt != nil && current.LeaseExpiresAt.After(now) {
