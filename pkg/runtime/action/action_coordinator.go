@@ -415,6 +415,12 @@ func (c *Coordinator) Propose(ctx context.Context, req ProposeActionRequest) (*m
 		return c.createNestedProposal(ctx, req, run, bound, arguments, proposedAction, call, decision, lease, now)
 	}
 	result, err := c.createLoopProposal(ctx, req, run, bound, arguments, proposedAction, call, decision, lease, now)
+	if errors.Is(err, skill.ErrBindingUnavailable) && ctx.Err() == nil {
+		// The record's binding fence found the binding changed since it was
+		// resolved (Resolve may answer from the claim's memo). The model gets
+		// the refusal a fresh Resolve gives.
+		return nil, RejectProposal(ProposalRejectionCapabilityUnavailable, err)
+	}
 	if err == nil && result != nil && result.Created {
 		result.Bound = resolved
 	}
