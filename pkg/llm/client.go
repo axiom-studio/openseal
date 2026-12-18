@@ -1,0 +1,73 @@
+package llm
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/axiom-studio/openseal/pkg/models"
+	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
+)
+
+// Client runs model steps against a provider endpoint the caller names:
+// a model step request in, the provider's wire format out, the streamed
+// reply back as the step's result. The caller supplies where and with
+// what credential each step is sent (Binding); everything between is this
+// package's, so every host renders a step the same way.
+type Client struct {
+	// HTTP sends the calls. Nil uses a client of the package's own; give
+	// one client to every step so its connections are kept alive.
+	HTTP *http.Client
+	// Binding is the endpoint, credential and model settings of a step.
+	// It is asked before every step, so a caller can renew a short-lived
+	// credential between steps.
+	Binding func(ctx context.Context, request models.ModelStepRequest) (Binding, error)
+}
+
+var defaultHTTP = &http.Client{Transport: http.DefaultTransport}
+
+// Step runs one model step: it validates the request, takes the step's
+// binding and runs the provider calls with RunStep. preview, when not nil,
+// takes what the step streams.
+func (c *Client) Step(ctx context.Context, request models.ModelStepRequest, preview Preview) (*models.ModelStepResult, error) {
+	started := time.Now()
+	if c == nil || c.Binding == nil {
+		return nil, errors.New("model step client has no binding")
+	}
+	if err := request.Validate(); err != nil {
+		return nil, modelstep.NewTurnHostFailure(FailureInvalidRequest, err.Error(), false)
+	}
+	ctx = WithStepTrace(ctx, request.RunID, request.StepID)
+	binding, err := c.Binding(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	base := c.HTTP
+	if base == nil {
+		base = defaultHTTP
+	}
+	return RunStep(ctx, gatewayHeaderClient(base), binding, request, preview, started)
+}
+
+// gatewayHeaderClient is base with a transport that reports the output
+// limit the model gateway applied to a call (RecordGatewayOutputCap).
+func gatewayHeaderClient(base *http.Client) *http.Client {
+	client := *base
+	transport := base.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	client.Transport = gatewayHeaderTransport{base: transport}
+	return &client
+}
+
+type gatewayHeaderTransport struct{ base http.RoundTripper }
+
+func (t gatewayHeaderTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := t.base.RoundTrip(request)
+	if err == nil && response != nil {
+		RecordGatewayOutputCap(request.Context(), response.Header)
+	}
+	return response, err
+}
