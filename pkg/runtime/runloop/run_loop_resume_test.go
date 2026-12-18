@@ -323,6 +323,12 @@ func newResumeHarness(t *testing.T, raw models.KernelStore, budget *models.Budge
 // creates the Run's session.
 func (h *resumeHarness) drive(worker string) Exit {
 	h.t.Helper()
+	return h.driveWith(worker, h.producer)
+}
+
+// driveWith is drive with producer as the binding's producer.
+func (h *resumeHarness) driveWith(worker string, producer agentrun.StepProducer) Exit {
+	h.t.Helper()
 	ctx := context.Background()
 	claimed, err := h.raw.ClaimNextAgentRun(ctx, models.AgentRunClaim{
 		Scope: h.scope, WorkerID: worker, Now: h.clock.Now(), LeaseDuration: resumeLease, AgingInterval: time.Minute,
@@ -347,7 +353,7 @@ func (h *resumeHarness) drive(worker string) Exit {
 		h.t.Fatal(err)
 	}
 	return h.loop.Drive(ctx, Claim{Run: claimed, WorkerID: worker, Binding: &agentrun.TurnRunnerBinding{
-		Producer: h.producer, Session: session, Tools: h.tools, Final: h.final,
+		Producer: producer, Session: session, Tools: h.tools, Final: h.final,
 	}})
 }
 

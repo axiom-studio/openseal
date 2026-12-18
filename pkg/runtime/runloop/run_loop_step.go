@@ -533,6 +533,10 @@ func (d *drive) produce(ctx context.Context, st *stepState) (agentrun.StepOutput
 		produceStart := time.Now()
 		out, err = d.binding.Producer.Produce(st.durCtx, d.stepInput(st, attempt))
 		steptiming.Since(ctx, "produce", produceStart)
+		var handoff *agentrun.StepsHandedOff
+		if errors.As(err, &handoff) {
+			return out, d.handOff(ctx, st, handoff), true
+		}
 		var failure *modelstep.TurnHostFailure
 		if err == nil || !errors.As(err, &failure) || failure.Code != modelstep.TurnHostContextExceeded {
 			break
@@ -581,6 +585,31 @@ func (d *drive) produce(ctx context.Context, st *stepState) (agentrun.StepOutput
 	}
 	st.produced = true
 	return out, stepResult{}, false
+}
+
+// handOff parks the Run while a remote runs its steps (StepsHandedOff). The
+// step stays running and runStep releases its lease, so the remote's first
+// step fills it. When a message arrived meanwhile the Run is requeued
+// instead: the next claim takes the step back from the remote.
+func (d *drive) handOff(ctx context.Context, st *stepState, handoff *agentrun.StepsHandedOff) stepResult {
+	if handoff.Wake == nil {
+		return d.stepError(ctx, st, errors.New("a handed-off step has no wait"), StepFailureProducerFailed)
+	}
+	if res, done := d.checkRunAfterProduce(ctx, st); done {
+		return res
+	}
+	count := len(d.run.PendingInterventions)
+	run, err := d.commitRun(ctx, nil, activity.RunTransitionRequest{
+		Status: models.AgentRunStatusWaitingForEvent, WakeCondition: handoff.Wake, Summary: handoff.Summary,
+		EventType: "run.handed_off", RequireInterventionCount: &count,
+	}, false)
+	if errors.Is(err, models.ErrSteeringArrived) {
+		return exitResult(d.requeue(ctx, nil, nil, runRequeueReasonHandoffSteered, "Run requeued to read a new message instead of waiting on its remote"))
+	}
+	if err != nil {
+		return exitResultPtr(d.writeErrorExit(err))
+	}
+	return exitResultPtr(d.statusExit(run))
 }
 
 // outputCutoffFailure is err's TurnHostFailure when the provider cut the

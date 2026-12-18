@@ -73,6 +73,19 @@ type StepOutput struct {
 	KernelState map[string]interface{}
 }
 
+// StepsHandedOff is a model producer's answer that a remote (a person's own
+// computer) took the Run's steps from this one on. The loop leaves the step
+// running without a lease, for the remote's first step to fill, and parks
+// the Run on Wake until the remote's lease ends; the Run then resumes from
+// what the remote stored in its session log. A step the remote never filled
+// is produced again.
+type StepsHandedOff struct {
+	Wake    *models.WakeCondition
+	Summary string
+}
+
+func (h *StepsHandedOff) Error() string { return "the run's steps were handed to a remote" }
+
 // LoopToolCall is one tool call a deterministic producer asks the inline
 // executor to run.
 type LoopToolCall struct {

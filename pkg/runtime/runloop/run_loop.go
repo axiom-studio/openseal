@@ -63,6 +63,7 @@ const (
 	runRequeueReasonParkReplan      = "park_replan_exhausted"
 	runRequeueReasonStepLeaseHeld   = "step_lease_held"
 	runRequeueReasonHostUnavailable = "host_unavailable"
+	runRequeueReasonHandoffSteered  = "handoff_steered"
 )
 
 // StepToolEntryPlanner builds the tool entries of one step (disp-1

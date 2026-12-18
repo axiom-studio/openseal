@@ -37,22 +37,44 @@ type resumedStep struct {
 	assistant *models.SessionEntry // nil when the model output was never recorded
 }
 
-// reconcileTurnPage bounds the unapplied step rows one claim reads. A Run
-// has at most one running row and normally at most one finished unapplied
-// row (the step a park or a crash left).
-const reconcileTurnPage = 8
+// reconcileTurnPage is the page of unapplied step rows one read takes. A
+// Run normally has at most one running row and one finished unapplied row
+// (the step a park or a crash left); a Run whose steps ran on a remote has
+// one finished row per remote step.
+const reconcileTurnPage = 64
 
 // reconcile applies finished but unapplied step rows and claims a running
 // one. A running row whose dead owner's lease is still live requeues the Run
 // at its expiry.
 func (d *drive) reconcile(ctx context.Context) (*resumedStep, *Exit) {
-	rows, err := d.l.turns.ListTurns(ctx, models.AgentTurnFilter{
-		Scope: d.run.Scope, RunID: d.run.ID, AfterSequence: d.run.LastAppliedTurn, Limit: reconcileTurnPage,
-	})
-	if err != nil {
-		return nil, d.errorExit(err)
-	}
 	var resumed *resumedStep
+	after := d.run.LastAppliedTurn
+	for {
+		rows, err := d.l.turns.ListTurns(ctx, models.AgentTurnFilter{
+			Scope: d.run.Scope, RunID: d.run.ID, AfterSequence: after, Limit: reconcileTurnPage,
+		})
+		if err != nil {
+			return nil, d.errorExit(err)
+		}
+		for _, row := range rows {
+			if row != nil && row.Sequence > after {
+				after = row.Sequence
+			}
+		}
+		claimed, exit := d.reconcileRows(ctx, rows, resumed)
+		if exit != nil {
+			return nil, exit
+		}
+		resumed = claimed
+		if len(rows) < reconcileTurnPage {
+			return resumed, nil
+		}
+	}
+}
+
+// reconcileRows is reconcile for one page of rows; resumed is the running
+// row an earlier page claimed.
+func (d *drive) reconcileRows(ctx context.Context, rows []*models.AgentTurn, resumed *resumedStep) (*resumedStep, *Exit) {
 	for _, row := range rows {
 		if row == nil || row.Sequence <= d.run.LastAppliedTurn {
 			continue
