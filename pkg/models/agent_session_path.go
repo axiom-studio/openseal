@@ -113,3 +113,34 @@ func BuildAgentSessionPath(chain []*AgentSession, segments [][]*SessionEntry, co
 	}
 	return path, nil
 }
+
+// WithAppended is the path after an append of entries to its leaf session,
+// built in memory: the same path a reload right after that append returns.
+// session is the leaf as the append left it. It reports false, and the
+// caller reloads, unless the append is exactly the next entries of the leaf
+// as this path saw it (consecutive sequences from its NextSequence, no
+// compaction): anything else may have changed the path in ways only the
+// store can resolve. The receiver is not changed.
+func (p *AgentSessionPath) WithAppended(session *AgentSession, entries []*SessionEntry) (*AgentSessionPath, bool) {
+	if p == nil || p.Session == nil || session == nil || session.ID != p.Session.ID || len(p.Chain) == 0 {
+		return nil, false
+	}
+	next := p.Session.NextSequence
+	for _, entry := range entries {
+		if entry == nil || entry.SessionID != session.ID || entry.Sequence != next || entry.Type == SessionEntryCompaction {
+			return nil, false
+		}
+		next++
+	}
+	if session.NextSequence != next || len(p.Entries)+len(entries) > MaxAgentSessionPathEntries {
+		return nil, false
+	}
+	appended := *p
+	appended.Session = session
+	appended.Chain = append(append([]*AgentSession(nil), p.Chain[:len(p.Chain)-1]...), session)
+	appended.Entries = append(append(make([]*SessionEntry, 0, len(p.Entries)+len(entries)), p.Entries...), entries...)
+	for _, entry := range entries {
+		appended.Tokens += entry.Tokens
+	}
+	return &appended, true
+}

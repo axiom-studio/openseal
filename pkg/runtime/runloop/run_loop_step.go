@@ -456,11 +456,34 @@ func (d *drive) appendContext(ctx context.Context, st *stepState) (*agentrun.Loo
 				return nil, err
 			}
 		}
-		if err := d.loadPath(ctx, st); err != nil {
+		if err := d.advancePath(ctx, st, result.Append); err != nil {
 			return nil, err
 		}
 		return result.EarlyFinal, nil
 	}
+}
+
+// advancePath brings the step's path up to date after the context append
+// without reading the session again when it can: with nothing appended the
+// path loaded at the step's start is still the session's (only this claim
+// appends to its Run's session, fenced by the Run lease), and an append of
+// the leaf's next entries is added in memory (AgentSessionPath.WithAppended).
+// Anything else (a followed session, a replayed or partly skipped append)
+// reloads.
+func (d *drive) advancePath(ctx context.Context, st *stepState, appended *models.AppendAgentSessionEntriesResult) error {
+	current := st.path != nil && st.path.Session != nil && d.session != nil && st.path.Session.ID == d.session.ID
+	if current && appended == nil {
+		return nil
+	}
+	if current && appended != nil && !appended.Replayed && len(appended.Skipped) == 0 {
+		if path, ok := st.path.WithAppended(appended.Session, appended.Entries); ok {
+			st.path = path
+			d.session = path.Session
+			d.binding.Session = path.Session
+			return nil
+		}
+	}
+	return d.loadPath(ctx, st)
 }
 
 // fixedEntriesPreparer contributes fixed entries to the context append (the

@@ -314,3 +314,20 @@ func TestModelStepProducerSendsTheBindingsHistoryWindow(t *testing.T) {
 		t.Fatalf("entries = %v, want the whole path without a window", modelsteptest.RenderIDs(req.Entries))
 	}
 }
+
+// The producer renders the path the loop handed it (loaded or appended this
+// step) instead of reading the session again.
+func TestModelStepProducerRendersTheLoopsPath(t *testing.T) {
+	f := newModelProducerFixture(t)
+	f.store.loads = 0
+	f.produce(t, context.Background(), f.in)
+	if f.store.loads != 0 {
+		t.Fatalf("path loads = %d, want 0 with the loop's path", f.store.loads)
+	}
+	without := f.in
+	without.Path = nil
+	f.produce(t, context.Background(), without)
+	if f.store.loads != 1 {
+		t.Fatalf("path loads = %d, want 1 without one", f.store.loads)
+	}
+}

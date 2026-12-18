@@ -268,10 +268,10 @@ type capabilityNoteAppender interface {
 // ensureCapabilityNote appends the capabilities note the step's path needs
 // (none when it already shows the listing). It runs right before the step's
 // model request is rendered, after the step's context and any compaction.
-func ensureCapabilityNote(ctx context.Context, store capabilityNoteAppender, in agentrun.StepInput, path *models.AgentSessionPath, listing CapabilityListing, now time.Time) (bool, error) {
+func ensureCapabilityNote(ctx context.Context, store capabilityNoteAppender, in agentrun.StepInput, path *models.AgentSessionPath, listing CapabilityListing, now time.Time) (*models.AppendAgentSessionEntriesResult, error) {
 	text, data := capabilityNoteText(listing, latestCapabilityNote(path))
 	if text == "" {
-		return false, nil
+		return nil, nil
 	}
 	compactionID := ""
 	if path != nil && path.Compaction != nil {
@@ -279,7 +279,7 @@ func ensureCapabilityNote(ctx context.Context, store capabilityNoteAppender, in 
 	}
 	encoded, err := json.Marshal(data)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	key := CapabilityNoteSourceKey(in.Step.ID, compactionID, data.Digest)
 	entry := &models.SessionEntry{
@@ -288,15 +288,18 @@ func ensureCapabilityNote(ctx context.Context, store capabilityNoteAppender, in 
 		Note: &models.NoteEntry{Kind: models.NoteCapabilities, Text: text, Data: encoded},
 	}
 	entry.Tokens = EstimateEntryTokens(entry)
-	_, err = store.AppendAgentSessionEntries(ctx, models.AppendAgentSessionEntriesRequest{
+	appended, err := store.AppendAgentSessionEntries(ctx, models.AppendAgentSessionEntriesRequest{
 		Scope: in.Run.Scope, SessionID: in.Session.ID, RunID: in.Run.ID,
 		Lease:   &models.AgentRunLeaseGuard{WorkerID: in.WorkerID, Now: now},
 		Entries: []*models.SessionEntry{entry}, Now: now,
 	})
 	if err != nil {
-		return false, fmt.Errorf("append capabilities note: %w", err)
+		return nil, fmt.Errorf("append capabilities note: %w", err)
 	}
-	return true, nil
+	if appended == nil {
+		appended = &models.AppendAgentSessionEntriesResult{Replayed: true}
+	}
+	return appended, nil
 }
 
 // ---------------------------------------------------------------------------

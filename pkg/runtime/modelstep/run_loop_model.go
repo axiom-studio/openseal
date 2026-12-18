@@ -147,9 +147,11 @@ func (p *Producer) Produce(ctx context.Context, in agentrun.StepInput) (agentrun
 		steptiming.Since(ctx, "prepare", start)
 	}
 	start := time.Now()
-	if err := p.ensureCapabilityNote(ctx, in); err != nil {
+	path, err := p.ensureCapabilityNote(ctx, in)
+	if err != nil {
 		return agentrun.StepOutput{}, err
 	}
+	in.Path = path
 	steptiming.Since(ctx, "capability_note", start)
 	start = time.Now()
 	req, err := p.request(ctx, in, prepared, modelStepReservedOutput(in))
@@ -178,19 +180,46 @@ func (p *Producer) Produce(ctx context.Context, in agentrun.StepInput) (agentrun
 
 // ensureCapabilityNote appends the capabilities note the step's current path
 // needs, after the step's context and any compaction, so the request rendered
-// next shows the current listing. A preparer without a catalog has none.
-func (p *Producer) ensureCapabilityNote(ctx context.Context, in agentrun.StepInput) error {
+// next shows the current listing. A preparer without a catalog has none. It
+// returns the path the request renders: the loop's in.Path (the session as
+// the loop last loaded or appended it this step), with the note when one was
+// appended.
+func (p *Producer) ensureCapabilityNote(ctx context.Context, in agentrun.StepInput) (*models.AgentSessionPath, error) {
+	path, err := p.stepPath(ctx, in)
+	if err != nil {
+		return nil, err
+	}
 	source, ok := p.preparer.(capabilityListingSource)
 	if !ok || in.Mode != agentrun.StepModeNormal {
-		return nil
-	}
-	path, err := p.sessions.LoadAgentSessionPath(ctx, in.Run.Scope, in.Session.ID)
-	if err != nil {
-		return fmt.Errorf("load session path: %w", err)
+		return path, nil
 	}
 	in.Path = path
-	_, err = ensureCapabilityNote(ctx, p.sessions, in, path, source.CapabilityListing(in), p.now())
-	return err
+	appended, err := ensureCapabilityNote(ctx, p.sessions, in, path, source.CapabilityListing(in), p.now())
+	if err != nil || appended == nil {
+		return path, err
+	}
+	if next, ok := path.WithAppended(appended.Session, appended.Entries); ok && !appended.Replayed && len(appended.Skipped) == 0 {
+		return next, nil
+	}
+	return p.loadPath(ctx, in)
+}
+
+// stepPath is the path the loop handed the step, or the stored one when the
+// caller gave none (or one of another session).
+func (p *Producer) stepPath(ctx context.Context, in agentrun.StepInput) (*models.AgentSessionPath, error) {
+	if in.Path != nil && in.Path.Session != nil && in.Path.Session.ID == in.Session.ID {
+		return in.Path, nil
+	}
+	return p.loadPath(ctx, in)
+}
+
+func (p *Producer) loadPath(ctx context.Context, in agentrun.StepInput) (*models.AgentSessionPath, error) {
+	defer steptiming.Since(ctx, "load_path", time.Now())
+	path, err := p.sessions.LoadAgentSessionPath(ctx, in.Run.Scope, in.Session.ID)
+	if err != nil {
+		return nil, fmt.Errorf("load session path: %w", err)
+	}
+	return path, nil
 }
 
 func (p *Producer) now() time.Time {
@@ -275,9 +304,9 @@ func (p *Producer) render(ctx context.Context, in agentrun.StepInput, prepared m
 		req.MaxOutputTokens = maxOutput
 	}
 
-	path, err := p.sessions.LoadAgentSessionPath(ctx, in.Run.Scope, in.Session.ID)
+	path, err := p.stepPath(ctx, in)
 	if err != nil {
-		return models.ModelStepRequest{}, fmt.Errorf("load session path: %w", err)
+		return models.ModelStepRequest{}, err
 	}
 	rootSessionID := path.RootSessionID()
 	if in.Binding != nil {
