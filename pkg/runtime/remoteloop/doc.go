@@ -1,15 +1,19 @@
 // Package remoteloop runs the hot path of a Run's steps away from the host:
 // model call, tool calls, next model call, on another machine (a person's
-// own computer) while the host's run loop stays the Run's authority.
+// own computer) while the host stays the Run's authority.
 //
-// The host's loop offers the Run's first step as a Frame: the prepared model
-// request and the session path the step renders. The remote Driver makes
-// each step's model call with the same rendering (modelstep.Producer), runs
-// the calls it may run itself, journals each Step before anything else and
-// hands it to a write-behind Recorder. On the host, Producer is the Run's
-// step producer: it returns each recorded Step's model output instead of
-// calling the model, and falls back to its inner producer once the remote
-// handed the Run back or its lease ended. The host adopts the recorded
-// results when it runs the calls (its own policy, approvals and records
-// apply), so everything after the model call is the host's as before.
+// The host's step Producer offers the Run's step as a Frame: the prepared
+// model request, the session path the step renders, the tools the remote
+// may run and what the host's policy lets it run without asking. Once the
+// remote takes it the step is handed off (agentrun.StepsHandedOff) and the
+// Run waits on the remote's lease. The remote Driver makes each step's
+// model call with the same rendering (modelstep.Producer), runs a step's
+// calls only when it may run all of them itself, journals each Step before
+// anything else and hands it to a write-behind Recorder. The host's Keeper
+// checks each recorded step against the frame and stores it straight into
+// the Run's session log, step row and action calls, as the loop would have
+// recorded it. A step the remote may not run is handed back before any of
+// it ran; when the lease ends the host wakes the Run, which resumes from
+// its log: a final reply through the usual final path, a handed-back
+// step's calls through the host's own policy and approvals.
 package remoteloop

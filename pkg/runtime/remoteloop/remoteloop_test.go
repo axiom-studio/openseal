@@ -25,16 +25,23 @@ func testFrame() *Frame {
 		User: &models.UserEntry{Origin: models.UserEntryChannelMessage, Author: models.SessionAuthor{Type: "user", ID: "u1"},
 			Content: []models.ContentPart{{Type: models.ContentPartText, Text: "open the downloads folder"}}, MessageID: "m1"},
 	}
-	schema := map[string]interface{}{"type": "object", "properties": map[string]interface{}{"keys": map[string]interface{}{"type": "string"}}}
+	schema := map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+		"keys": map[string]interface{}{"type": "string"}, "computer": map[string]interface{}{"type": "string"},
+	}}
 	return &Frame{
-		RunID: "run-1", LeaseID: "lease-1", Scope: testScope, AgentID: "agent-1", FirstStep: 1,
+		RunID: "run-1", LeaseID: "lease-1", Scope: testScope, AgentID: "agent-1", StepID: "step-1", FirstStep: 1,
 		Request: models.ModelStepRequest{
 			APIVersion: models.ModelStepAPIVersion, Purpose: models.ModelStepPurposeStep, Scope: testScope, AgentID: "agent-1",
 			System: models.ModelStepSystem{Sections: []models.ModelStepSystemSection{{ID: "reflex_rules", Title: "Reflex", Text: "Act."}}},
 			Tools:  []models.ModelStepTool{{Name: "computer_key", Description: "Press keys", InputSchema: schema, Group: models.ModelStepToolCore, Capability: "key"}},
 		},
-		Path:    Path{Session: session, Chain: []*models.AgentSession{session}, Entries: []*models.SessionEntry{user}},
-		Actions: []ToolAction{{Tool: "computer_key", Action: capability.ModelAction{Name: "key", SkillID: "openseal.computer", Action: "key", InputSchema: schema}}},
+		Path: Path{Session: session, Chain: []*models.AgentSession{session}, Entries: []*models.SessionEntry{user}},
+		Actions: []ToolAction{{Tool: "computer_key", Action: capability.ModelAction{
+			Name: "key", DeploymentID: "agent-1", SkillID: "openseal.computer", Version: "1.0.0", Action: "key", InputSchema: schema,
+			Risk: capability.RiskLevelWrite, SideEffect: capability.SideEffectWrite,
+		}}},
+		Self:         Self{Argument: "computer", Names: []string{"Desk", "computer-1"}},
+		ApprovalMode: models.ConversationApprovalAuto,
 	}
 }
 
@@ -73,87 +80,144 @@ func keyCall(id string) models.ModelToolCall {
 	return models.ModelToolCall{ID: id, Name: "computer_key", Arguments: json.RawMessage(`{"keys":"ctrl+l"}`)}
 }
 
-func TestDriverRunsCallsThenFinishesWithoutTheHost(t *testing.T) {
-	steps := 0
+func drive(t *testing.T, frame *Frame, journal *memoryJournal, reply func(n int, req models.ModelStepRequest) models.ModelStepResult) (EndReason, *countingCalls, *memoryRecorder, *modelsteptest.RecordingStepHost) {
+	t.Helper()
+	n := 0
 	host := &modelsteptest.RecordingStepHost{Reply: func(req models.ModelStepRequest) models.ModelStepResult {
-		steps++
-		if steps == 1 {
+		n++
+		return reply(n, req)
+	}}
+	calls, recorder := &countingCalls{}, &memoryRecorder{}
+	end, err := (&Driver{Host: host, Calls: calls, Journal: journal, Recorder: recorder}).Run(context.Background(), frame)
+	if err != nil {
+		t.Fatalf("driver: %v", err)
+	}
+	return end, calls, recorder, host
+}
+
+func TestDriverRunsCallsThenFinishesWithoutTheHost(t *testing.T) {
+	end, calls, recorder, host := drive(t, testFrame(), &memoryJournal{}, func(n int, req models.ModelStepRequest) models.ModelStepResult {
+		if n == 1 {
 			return modelsteptest.StepResult(req, "", keyCall("call-1"))
 		}
 		return modelsteptest.StepResult(req, "")
-	}}
-	calls, journal, recorder := &countingCalls{}, &memoryJournal{}, &memoryRecorder{}
-	end, err := (&Driver{Host: host, Calls: calls, Journal: journal, Recorder: recorder}).Run(context.Background(), testFrame())
-	if err != nil || end != EndFinished {
-		t.Fatalf("end %q, err %v; want finished", end, err)
-	}
-	if len(calls.ran) != 1 || calls.ran[0] != "key" {
-		t.Fatalf("ran %v, want one key", calls.ran)
+	})
+	if end != EndFinished || len(calls.ran) != 1 || calls.ran[0] != "key" {
+		t.Fatalf("end %q, ran %v; want one key, then finished", end, calls.ran)
 	}
 	if len(recorder.steps) != 2 || !recorder.steps[1].Final() || len(recorder.steps[0].Results) != 1 {
 		t.Fatalf("recorded %+v", recorder.steps)
 	}
-	second := host.Requests[1]
-	if got := len(second.Entries); got != 3 {
+	if got := len(host.Requests[1].Entries); got != 3 {
 		t.Fatalf("second request renders %d entries, want the message, the call and its result", got)
 	}
 }
 
 func TestDriverResumesFromTheJournalWithoutCallingTheModelAgain(t *testing.T) {
-	host := &modelsteptest.RecordingStepHost{Reply: func(req models.ModelStepRequest) models.ModelStepResult {
-		return modelsteptest.StepResult(req, "")
-	}}
 	journal := &memoryJournal{}
 	first := Step{Index: 0, Assistant: modelsteptest.StepResult(models.ModelStepRequest{}, "", keyCall("call-1")).Assistant,
 		Results: []CallResult{{ToolCallID: "call-1", Output: map[string]interface{}{"ok": true}}}}
 	_ = journal.Save(context.Background(), "run-1", first)
-	calls, recorder := &countingCalls{}, &memoryRecorder{}
-	end, err := (&Driver{Host: host, Calls: calls, Journal: journal, Recorder: recorder}).Run(context.Background(), testFrame())
-	if err != nil || end != EndFinished {
-		t.Fatalf("end %q, err %v", end, err)
-	}
-	if len(host.Requests) != 1 || len(calls.ran) != 0 {
-		t.Fatalf("model calls %d, computer calls %v; the journaled step must not run again", len(host.Requests), calls.ran)
+	end, calls, recorder, host := drive(t, testFrame(), journal, func(_ int, req models.ModelStepRequest) models.ModelStepResult {
+		return modelsteptest.StepResult(req, "")
+	})
+	if end != EndFinished || len(host.Requests) != 1 || len(calls.ran) != 0 {
+		t.Fatalf("end %q, model calls %d, computer calls %v; the journaled step must not run again", end, len(host.Requests), calls.ran)
 	}
 	if len(recorder.steps) != 2 || recorder.steps[0].Index != 0 {
-		t.Fatalf("the journaled step is recorded again for the host: %+v", recorder.steps)
+		t.Fatalf("the journaled step is sent again for the host: %+v", recorder.steps)
 	}
 }
 
-func TestDriverHandsBackAJournaledStepWithoutItsResults(t *testing.T) {
-	host := &modelsteptest.RecordingStepHost{Reply: func(req models.ModelStepRequest) models.ModelStepResult {
-		t.Fatal("no model call after an interrupted step")
-		return models.ModelStepResult{}
-	}}
+func TestDriverTellsTheModelAJournaledCallWasInterrupted(t *testing.T) {
 	journal := &memoryJournal{}
 	_ = journal.Save(context.Background(), "run-1", Step{Index: 0, Assistant: modelsteptest.StepResult(models.ModelStepRequest{}, "", keyCall("call-1")).Assistant})
-	recorder := &memoryRecorder{}
-	end, err := (&Driver{Host: host, Calls: &countingCalls{}, Journal: journal, Recorder: recorder}).Run(context.Background(), testFrame())
-	if err != nil || end != EndHandback || !recorder.steps[0].Handback {
-		t.Fatalf("end %q, err %v, steps %+v; want the step handed back", end, err, recorder.steps)
+	end, calls, recorder, _ := drive(t, testFrame(), journal, func(_ int, req models.ModelStepRequest) models.ModelStepResult {
+		return modelsteptest.StepResult(req, "")
+	})
+	if end != EndFinished || len(calls.ran) != 0 {
+		t.Fatalf("end %q, ran %v; the interrupted call must not run again", end, calls.ran)
+	}
+	result := recorder.steps[0].Results
+	if len(result) != 1 || !result[0].NotRun || result[0].Error != notRunInterrupted {
+		t.Fatalf("results %+v; want the call reported interrupted", result)
 	}
 }
 
-func TestDriverHandsBackACallOfAToolItMayNotRun(t *testing.T) {
-	host := &modelsteptest.RecordingStepHost{Reply: func(req models.ModelStepRequest) models.ModelStepResult {
-		return modelsteptest.StepResult(req, "", models.ModelToolCall{ID: "call-1", Name: "ask_user", Arguments: json.RawMessage(`{}`)})
-	}}
-	calls, recorder := &countingCalls{}, &memoryRecorder{}
-	end, err := (&Driver{Host: host, Calls: calls, Journal: &memoryJournal{}, Recorder: recorder}).Run(context.Background(), testFrame())
-	if err != nil || end != EndHandback || len(calls.ran) != 0 || !recorder.steps[0].Handback {
-		t.Fatalf("end %q, err %v, ran %v", end, err, calls.ran)
+func TestDriverHandsBackBeforeRunningAStepThatIsTheHosts(t *testing.T) {
+	cases := map[string]struct {
+		frame    func(*Frame)
+		call     models.ModelToolCall
+		recorded bool
+	}{
+		"control tool": {call: models.ModelToolCall{ID: "c", Name: "ask_user", Arguments: json.RawMessage(`{}`)}, recorded: true},
+		"unknown tool": {call: models.ModelToolCall{ID: "c", Name: "run_command", Arguments: json.RawMessage(`{}`)}},
+		"other computer": {
+			call: models.ModelToolCall{ID: "c", Name: "computer_key", Arguments: json.RawMessage(`{"keys":"a","computer":"Laptop"}`)}, recorded: true,
+		},
+		"manual approvals": {frame: func(f *Frame) { f.ApprovalMode = models.ConversationApprovalManual }, call: keyCall("c"), recorded: true},
+		"asks every change": {frame: func(f *Frame) { f.ReviewChanges = true }, call: keyCall("c"), recorded: true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			frame := testFrame()
+			if c.frame != nil {
+				c.frame(frame)
+			}
+			end, calls, recorder, _ := drive(t, frame, &memoryJournal{}, func(_ int, req models.ModelStepRequest) models.ModelStepResult {
+				return modelsteptest.StepResult(req, "", keyCall("k"), c.call)
+			})
+			if end != EndHandback || len(calls.ran) != 0 {
+				t.Fatalf("end %q, ran %v; want the step handed back before anything ran", end, calls.ran)
+			}
+			if recorded := len(recorder.steps) == 1 && recorder.steps[0].Handback; recorded != c.recorded {
+				t.Fatalf("recorded %+v; want recorded = %v", recorder.steps, c.recorded)
+			}
+		})
 	}
 }
 
-func TestCheckStepsRefusesAResultForAToolTheFrameDidNotOffer(t *testing.T) {
-	step := Step{Assistant: models.AssistantEntry{ToolCalls: []models.ModelToolCall{{ID: "c1", Name: "run_command"}}},
-		Results: []CallResult{{ToolCallID: "c1"}}}
-	if err := CheckSteps(testFrame(), []Step{step}); err == nil {
+func TestDriverRunsACallNamingItself(t *testing.T) {
+	call := models.ModelToolCall{ID: "c", Name: "computer_key", Arguments: json.RawMessage(`{"keys":"a","computer":"desk"}`)}
+	end, calls, _, _ := drive(t, testFrame(), &memoryJournal{}, func(n int, req models.ModelStepRequest) models.ModelStepResult {
+		if n == 1 {
+			return modelsteptest.StepResult(req, "", call)
+		}
+		return modelsteptest.StepResult(req, "")
+	})
+	if end != EndFinished || len(calls.ran) != 1 {
+		t.Fatalf("end %q, ran %v; a call naming this computer runs here", end, calls.ran)
+	}
+}
+
+func TestCheckStepsKeepsOnlyWhatTheRemoteMayRun(t *testing.T) {
+	ran := Step{Assistant: models.AssistantEntry{ToolCalls: []models.ModelToolCall{keyCall("c1")}},
+		Results: []CallResult{{ToolCallID: "c1", Output: map[string]interface{}{"ok": true}}}}
+	if err := CheckSteps(testFrame(), []Step{ran}); err != nil {
+		t.Fatalf("a result of an offered tool was refused: %v", err)
+	}
+	other := ran
+	other.Assistant.ToolCalls = []models.ModelToolCall{{ID: "c1", Name: "run_command", Arguments: json.RawMessage(`{}`)}}
+	if CheckSteps(testFrame(), []Step{other}) == nil {
 		t.Fatal("a result for a tool the remote may not run was kept")
 	}
-	step.Assistant.ToolCalls[0].Name = "computer_key"
-	if err := CheckSteps(testFrame(), []Step{step}); err != nil {
-		t.Fatalf("a result of an offered tool was refused: %v", err)
+	manual := testFrame()
+	manual.ApprovalMode = models.ConversationApprovalManual
+	if CheckSteps(manual, []Step{ran}) == nil {
+		t.Fatal("a change that needs asking was kept as run on the remote")
+	}
+	missing := ran
+	missing.Results = nil
+	if CheckSteps(testFrame(), []Step{missing}) == nil {
+		t.Fatal("a step without its calls' outcomes was kept")
+	}
+	handback := Step{Index: 1, Handback: true, Assistant: models.AssistantEntry{ToolCalls: []models.ModelToolCall{{ID: "a", Name: "ask_user"}}}}
+	if CheckSteps(testFrame(), []Step{ran, handback}) != nil {
+		t.Fatal("a handed-back step with a control tool was refused")
+	}
+	after := Step{Index: 2, Assistant: models.AssistantEntry{}}
+	if CheckSteps(testFrame(), []Step{ran, handback, after}) == nil {
+		t.Fatal("a step after the hand-back was kept")
 	}
 }
 
@@ -161,19 +225,21 @@ type fakeSource struct {
 	state   LeaseState
 	offered *Frame
 	accept  bool
-	step    *Step
+	ended   EndReason
 }
 
 func (s *fakeSource) Lease(context.Context, *models.AgentRun) (LeaseState, error) { return s.state, nil }
-func (s *fakeSource) Offer(_ context.Context, _ *models.AgentRun, frame Frame) (bool, error) {
+func (s *fakeSource) Offer(_ context.Context, _ *models.AgentRun, frame Frame) (*Offered, error) {
 	s.offered = &frame
-	if s.accept {
-		s.state = LeaseActive
+	if !s.accept {
+		return nil, nil
 	}
-	return s.accept, nil
+	s.state = LeaseActive
+	return &Offered{LeaseID: "lease-1", Summary: "Working on Desk"}, nil
 }
-func (s *fakeSource) Take(context.Context, *models.AgentRun, *models.AgentTurn) (*Step, error) {
-	return s.step, nil
+func (s *fakeSource) End(_ context.Context, _ *models.AgentRun, reason EndReason) error {
+	s.ended, s.state = reason, LeaseEnded
+	return nil
 }
 
 type innerProducer struct{ calls int }
@@ -190,37 +256,57 @@ func (f staticFramer) Frame(context.Context, agentrun.StepInput) (models.ModelSt
 	return f.frame.Request, f.frame.Path.SessionPath(), nil
 }
 
-func producerInput() agentrun.StepInput {
-	return agentrun.StepInput{
+func producerInput(frame *Frame) agentrun.StepInput {
+	in := agentrun.StepInput{
 		Run: &models.AgentRun{ID: "run-1", Scope: testScope}, Step: &models.AgentTurn{ID: "step-1", Sequence: 1},
-		Mode: agentrun.StepModeNormal, Binding: &agentrun.TurnRunnerBinding{},
+		Mode: agentrun.StepModeNormal, Binding: &agentrun.TurnRunnerBinding{ModelActions: []capability.ModelAction{frame.Actions[0].Action}},
+	}
+	// The tool carries the provider name the preparer gives the action.
+	frame.Request.Tools[0].Name = modelstep.LoopGovernedToolNames(in.Binding.ModelActions)["key"]
+	return in
+}
+
+func TestProducerHandsTheStepOffOnceTheRemoteTakesIt(t *testing.T) {
+	frame := testFrame()
+	in := producerInput(frame)
+	source, inner := &fakeSource{state: LeaseNone, accept: true}, &innerProducer{}
+	producer := &Producer{Inner: inner, Framer: staticFramer{frame}, Source: source, SkillID: "openseal.computer"}
+	_, err := producer.Produce(context.Background(), in)
+	var handoff *agentrun.StepsHandedOff
+	if !errors.As(err, &handoff) || inner.calls != 0 {
+		t.Fatalf("err %v, inner %d; want the step handed off", err, inner.calls)
+	}
+	if handoff.Wake.Type != models.RemoteStepsWakeType || handoff.Wake.Reference != "lease-1" || !handoff.Wake.EndsOnMessage {
+		t.Fatalf("wake %#v; want the lease's wait, ended by a message", handoff.Wake)
+	}
+	if source.offered.StepID != "step-1" || source.offered.FirstStep != 1 || source.offered.Actions[0].Action.DeploymentID == "" {
+		t.Fatalf("offered %#v", source.offered)
 	}
 }
 
-func TestProducerReturnsTheRemoteStepAndFallsBackOnceTheLeaseEnded(t *testing.T) {
-	remote := modelsteptest.StepResult(models.ModelStepRequest{}, "", keyCall("call-1")).Assistant
-	source := &fakeSource{state: LeaseActive, step: &Step{Index: 0, Assistant: remote}}
-	inner := &innerProducer{}
-	producer := &Producer{Inner: inner, Framer: staticFramer{testFrame()}, Source: source, SkillID: "openseal.computer"}
-	out, err := producer.Produce(context.Background(), producerInput())
-	if err != nil || out.Assistant == nil || len(out.Assistant.ToolCalls) != 1 || inner.calls != 0 {
-		t.Fatalf("out %+v, err %v, inner %d; want the remote step", out, err, inner.calls)
+func TestProducerTakesTheRunBackWhileTheLeaseIsOpen(t *testing.T) {
+	frame := testFrame()
+	source, inner := &fakeSource{state: LeaseActive}, &innerProducer{}
+	producer := &Producer{Inner: inner, Framer: staticFramer{frame}, Source: source, SkillID: "openseal.computer"}
+	if _, err := producer.Produce(context.Background(), producerInput(frame)); err != nil || inner.calls != 1 || source.ended != EndTakenBack {
+		t.Fatalf("err %v, inner %d, ended %q; want the lease ended and the step made here", err, inner.calls, source.ended)
 	}
-	source.state = LeaseEnded
-	if _, err := producer.Produce(context.Background(), producerInput()); err != nil || inner.calls != 1 {
-		t.Fatalf("err %v, inner %d; an ended lease runs the host's own model call", err, inner.calls)
+	if _, err := producer.Produce(context.Background(), producerInput(frame)); err != nil || inner.calls != 2 || source.offered != nil {
+		t.Fatalf("err %v, inner %d; an ended lease is never offered again", err, inner.calls)
 	}
 }
 
 func TestProducerRunsTheStepItselfWhenNoRemoteTakesTheOffer(t *testing.T) {
-	source := &fakeSource{state: LeaseNone}
-	inner := &innerProducer{}
-	producer := &Producer{Inner: inner, Framer: staticFramer{testFrame()}, Source: source, SkillID: "openseal.computer"}
-	if _, err := producer.Produce(context.Background(), producerInput()); err != nil && !errors.Is(err, context.Canceled) {
-		t.Fatalf("err %v", err)
-	}
-	if inner.calls != 1 {
-		t.Fatalf("inner ran %d times, want once", inner.calls)
+	frame := testFrame()
+	for name, runs := range map[string]func(string) bool{"declined": nil, "no action runs there": func(string) bool { return false }} {
+		source, inner := &fakeSource{state: LeaseNone}, &innerProducer{}
+		producer := &Producer{Inner: inner, Framer: staticFramer{frame}, Source: source, SkillID: "openseal.computer", Runs: runs}
+		if _, err := producer.Produce(context.Background(), producerInput(frame)); err != nil || inner.calls != 1 {
+			t.Fatalf("%s: err %v, inner %d; want the step made here", name, err, inner.calls)
+		}
+		if offered := source.offered != nil; offered != (runs == nil) {
+			t.Fatalf("%s: offered = %v", name, offered)
+		}
 	}
 }
 
@@ -240,23 +326,91 @@ func TestProducerPlansTheStepBudgetAsItsInnerDoes(t *testing.T) {
 	}
 }
 
-func TestProducerOffersOnlyTheActionsTheRemoteRuns(t *testing.T) {
-	frame := testFrame()
-	in := producerInput()
-	in.Binding.ModelActions = []capability.ModelAction{frame.Actions[0].Action}
-	// The tool carries the provider name the preparer gives the action.
-	frame.Request.Tools[0].Name = modelstep.LoopGovernedToolNames(in.Binding.ModelActions)["key"]
-	for name, runs := range map[string]func(string) bool{
-		"all":  nil,
-		"none": func(string) bool { return false },
-	} {
-		source := &fakeSource{state: LeaseNone}
-		producer := &Producer{Inner: &innerProducer{}, Framer: staticFramer{frame}, Source: source, SkillID: "openseal.computer", Runs: runs}
-		if _, err := producer.Produce(context.Background(), in); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if offered := source.offered != nil; offered != (runs == nil) {
-			t.Fatalf("%s: offered = %v", name, offered)
-		}
+// keeperStore is the host store a Keeper writes to.
+type keeperStore struct {
+	run   *models.AgentRun
+	turn  *models.AgentTurn
+	wrote []models.RecordRemoteStepsRequest
+}
+
+func (s *keeperStore) GetAgentRun(context.Context, models.Scope, string) (*models.AgentRun, error) {
+	return s.run, nil
+}
+func (s *keeperStore) GetAgentTurn(context.Context, models.Scope, string) (*models.AgentTurn, error) {
+	return s.turn, nil
+}
+func (s *keeperStore) RecordRemoteSteps(_ context.Context, req models.RecordRemoteStepsRequest) (*models.RecordRemoteStepsResult, error) {
+	if err := req.Validate(); err != nil {
+		return nil, err
+	}
+	s.wrote = append(s.wrote, req)
+	return &models.RecordRemoteStepsResult{}, nil
+}
+
+func newKeeperStore() *keeperStore {
+	now := time.Unix(1700000000, 0).UTC()
+	return &keeperStore{
+		run: &models.AgentRun{ID: "run-1", Scope: testScope, Status: models.AgentRunStatusWaitingForEvent, SessionID: "session-1",
+			WakeCondition: &models.WakeCondition{Type: models.RemoteStepsWakeType, Reference: "lease-1"}},
+		turn: &models.AgentTurn{ID: "step-1", Scope: testScope, RunID: "run-1", Sequence: 1, Status: models.AgentTurnStatusRunning,
+			Producer: models.StepProducerModel, Revision: 3, CreatedAt: now},
+	}
+}
+
+func TestKeeperStoresStepsAsTheLoopRecordsThem(t *testing.T) {
+	store := newKeeperStore()
+	acted := Step{Index: 0, Assistant: modelsteptest.StepResult(models.ModelStepRequest{}, "", keyCall("call-1")).Assistant,
+		Results: []CallResult{{ToolCallID: "call-1", Output: map[string]interface{}{"ok": true}}}}
+	final := Step{Index: 1, Assistant: modelsteptest.StepResult(models.ModelStepRequest{}, "").Assistant}
+	calls, err := (&Keeper{Store: store}).Keep(context.Background(), testFrame(), []Step{acted, final})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(store.wrote) != 1 || len(store.wrote[0].Steps) != 2 {
+		t.Fatalf("writes %+v; want both steps in one write", store.wrote)
+	}
+	first, second := store.wrote[0].Steps[0], store.wrote[0].Steps[1]
+	if first.ExpectedRevision != 3 || first.Turn.ID != "step-1" || first.Turn.Status != models.AgentTurnStatusCompleted || first.Turn.ToolCallCount != 1 {
+		t.Fatalf("first row %+v; want the taken-over step completed", first.Turn)
+	}
+	if second.ExpectedRevision != 0 || second.Turn.ID != models.RemoteStepID("run-1", 2) || !second.Turn.Final {
+		t.Fatalf("second row %+v; want a new final step", second.Turn)
+	}
+	tool := first.Entries[1]
+	if tool.State != models.ToolEntryCompleted || tool.ActionCallID != models.LoopActionCallID("run-1", 1, "call-1") || tool.Tool.ArgumentsDigest == "" {
+		t.Fatalf("tool entry %+v; want it settled and planned like the loop's", tool)
+	}
+	if len(calls) != 1 || calls[0].Status != models.ActionCallStatusSucceeded || calls[0].IdempotencyKey != "loop:step-1:call-1" {
+		t.Fatalf("calls %+v", calls)
+	}
+}
+
+func TestKeeperLeavesAHandedBackStepOpenForTheLoop(t *testing.T) {
+	store := newKeeperStore()
+	step := Step{Index: 0, Handback: true, Assistant: modelsteptest.StepResult(models.ModelStepRequest{}, "", keyCall("call-1")).Assistant}
+	if _, err := (&Keeper{Store: store}).Keep(context.Background(), testFrame(), []Step{step}); err != nil {
+		t.Fatal(err)
+	}
+	write := store.wrote[0].Steps[0]
+	if write.Turn.Status != models.AgentTurnStatusRunning || write.Turn.LeaseOwner != "" || write.Turn.AssistantEntryID != "" || len(write.Calls) != 0 {
+		t.Fatalf("row %+v; want it running, unleased and unrecorded", write.Turn)
+	}
+	if write.Entries[1].State != models.ToolEntryPending {
+		t.Fatalf("tool entry %s; want it open for the loop", write.Entries[1].State)
+	}
+}
+
+func TestKeeperRefusesStepsOfARunNoLongerWaitingOnTheRemote(t *testing.T) {
+	store := newKeeperStore()
+	store.run.Status = models.AgentRunStatusQueued
+	step := Step{Index: 0, Assistant: modelsteptest.StepResult(models.ModelStepRequest{}, "").Assistant}
+	if _, err := (&Keeper{Store: store}).Keep(context.Background(), testFrame(), []Step{step}); !errors.Is(err, models.ErrRemoteStepsClosed) {
+		t.Fatalf("err %v; want the lease closed", err)
+	}
+	bad := Step{Index: 0, Assistant: models.AssistantEntry{ToolCalls: []models.ModelToolCall{{ID: "x", Name: "run_command"}}},
+		Results: []CallResult{{ToolCallID: "x", Output: map[string]interface{}{}}}}
+	var refused *RefusedError
+	if _, err := (&Keeper{Store: newKeeperStore()}).Keep(context.Background(), testFrame(), []Step{bad}); !errors.As(err, &refused) {
+		t.Fatalf("err %v; want the batch refused", err)
 	}
 }

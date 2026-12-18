@@ -3,8 +3,11 @@ package models
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // RemoteStepsWakeType is the wait of a Run whose steps a remote (a
@@ -12,6 +15,15 @@ import (
 // Run waits while the remote stores its steps in the Run's session log and
 // is woken when the lease ends.
 const RemoteStepsWakeType = "remote_steps"
+
+var remoteStepNS = uuid.NewSHA1(uuid.NameSpaceOID, []byte("openseal.remote-step"))
+
+// RemoteStepID is the id of the step row at sequence of run that a remote's
+// step fills when it is not the step the remote took over: a retried write
+// names the same row.
+func RemoteStepID(runID string, sequence int64) string {
+	return uuid.NewSHA1(remoteStepNS, []byte(runID+"\x00"+strconv.FormatInt(sequence, 10))).String()
+}
 
 // ErrRemoteStepsClosed is a remote step write for a Run that no longer
 // waits on that lease (woken, stopped or ended).

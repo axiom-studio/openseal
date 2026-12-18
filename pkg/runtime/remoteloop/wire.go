@@ -7,11 +7,15 @@ import (
 
 	"github.com/axiom-studio/openseal/pkg/capability"
 	"github.com/axiom-studio/openseal/pkg/models"
+	"github.com/axiom-studio/openseal/pkg/runtime/action"
+	"github.com/axiom-studio/openseal/pkg/runtime/control"
+	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 )
 
 // Frame is what a remote needs to run a Run's steps: the step's prepared
-// model request (no entries), the session path it renders, and the tools it
-// may run itself. The host builds it with modelstep.Producer.Frame.
+// model request (no entries), the session path it renders, the tools it
+// may run itself and what it may run without asking. The host builds it
+// with modelstep.Producer.Frame.
 type Frame struct {
 	RunID   string       `json:"runId"`
 	LeaseID string       `json:"leaseId"`
@@ -21,8 +25,9 @@ type Frame struct {
 	// request carries them.
 	DefinitionID      string `json:"definitionId"`
 	DefinitionVersion string `json:"definitionVersion"`
-	// FirstStep is the sequence of the host step the first remote step
-	// becomes; remote step i becomes FirstStep+i.
+	// StepID and FirstStep are the host step the first remote step fills;
+	// remote step i becomes step FirstStep+i (StepIDAt).
+	StepID    string                  `json:"stepId"`
 	FirstStep int64                   `json:"firstStep"`
 	Request   models.ModelStepRequest `json:"request"`
 	Path      Path                    `json:"path"`
@@ -32,9 +37,19 @@ type Frame struct {
 	HistoryMessages      int    `json:"historyMessages,omitempty"`
 	// ActionCalls are the host's calls whose pictures Path shows.
 	ActionCalls []*models.ActionCall `json:"actionCalls,omitempty"`
-	// Actions are the tools the remote runs itself. A call of any other tool
-	// is the host's: the remote records the step and hands the Run back.
+	// Actions are the tools the remote runs itself. A step calling any
+	// other tool is the host's: the remote hands the Run back before
+	// running anything of it.
 	Actions []ToolAction `json:"actions"`
+	// Self names the remote among the host's machines; a call naming
+	// another one is the host's.
+	Self Self `json:"self"`
+	// ApprovalMode is the mode of the conversation the Run acts for, and
+	// ReviewChanges says the remote's own setting asks before every change.
+	// The remote runs only what the host's policy would run without asking
+	// (RunsWithoutAsking) and hands the rest back before running it.
+	ApprovalMode  models.ConversationApprovalMode `json:"approvalMode,omitempty"`
+	ReviewChanges bool                            `json:"reviewChanges,omitempty"`
 	// ImageInput reports whether the model takes pictures.
 	ImageInput bool `json:"imageInput"`
 	// MaxSteps bounds the steps the remote runs before it hands back.
@@ -45,6 +60,14 @@ type Frame struct {
 type ToolAction struct {
 	Tool   string                 `json:"tool"`
 	Action capability.ModelAction `json:"action"`
+}
+
+// Self is how a call names the machine it runs on: Argument is the action
+// argument that names it, Names are the values that mean this remote. A
+// call that leaves the argument empty runs where the Run came from: here.
+type Self struct {
+	Argument string   `json:"argument,omitempty"`
+	Names    []string `json:"names,omitempty"`
 }
 
 // Path is models.AgentSessionPath on the wire.
@@ -89,7 +112,7 @@ func (f *Frame) Validate() error {
 		return errors.New("remote loop frame needs a run and a lease")
 	case f.Path.Session == nil || len(f.Path.Chain) == 0:
 		return errors.New("remote loop frame needs the session path")
-	case f.FirstStep < 1:
+	case f.FirstStep < 1 || strings.TrimSpace(f.StepID) == "":
 		return errors.New("remote loop frame needs its first step")
 	case len(f.Actions) == 0:
 		return errors.New("remote loop frame has no tools the remote runs")
@@ -97,14 +120,74 @@ func (f *Frame) Validate() error {
 	return nil
 }
 
-// Step is one step a remote ran: the model's output and the results of the
-// calls it ran itself.
+// StepIDAt is the id of the host step at sequence that a remote's step
+// fills: the frame's step, then one derived from the Run and the sequence,
+// so a retried upload names the same row.
+func (f *Frame) StepIDAt(sequence int64) string {
+	if sequence == f.FirstStep {
+		return f.StepID
+	}
+	return models.RemoteStepID(f.RunID, sequence)
+}
+
+// RunsHere reports whether the remote runs call itself: a tool of the
+// frame, with arguments its action takes, aimed at this remote and allowed
+// without asking. Anything else is the host's.
+func (f *Frame) RunsHere(call models.ModelToolCall) bool {
+	action := f.Action(call.Name)
+	if action == nil || call.ArgumentsError != "" || len(call.Arguments) > models.MaxToolArgumentsBytes {
+		return false
+	}
+	input, err := modelstep.ParseGovernedToolInput(*action, call.Arguments, nil)
+	return err == nil && f.aimedHere(input.Arguments) && f.RunsWithoutAsking(*action)
+}
+
+// RunsWithoutAsking is the host policy's verdict on action for this Run
+// (action.AllowsWithoutReview): reads always; a change only in an approval
+// mode that allows it, and never while the remote asks before every change.
+func (f *Frame) RunsWithoutAsking(a capability.ModelAction) bool {
+	mode := f.ApprovalMode
+	if f.ReviewChanges {
+		// No mode: only reads run without asking.
+		mode = ""
+	}
+	return action.AllowsWithoutReview(mode, "", a.Risk, a.SideEffect)
+}
+
+// aimedHere reports whether arguments leave the machine to the Run or name
+// this remote.
+func (f *Frame) aimedHere(arguments map[string]interface{}) bool {
+	if f.Self.Argument == "" {
+		return true
+	}
+	named, _ := arguments[f.Self.Argument].(string)
+	named = strings.TrimSpace(named)
+	if named == "" {
+		return true
+	}
+	for _, name := range f.Self.Names {
+		if strings.EqualFold(named, strings.TrimSpace(name)) {
+			return true
+		}
+	}
+	return false
+}
+
+// Recordable reports whether the host can store call as an open call of a
+// handed-back step without the Run's binding: a tool of the frame or a
+// kernel (control) tool. Any other step is handed back unstored.
+func (f *Frame) Recordable(call models.ModelToolCall) bool {
+	return f.Action(call.Name) != nil || control.IsControlTool(call.Name)
+}
+
+// Step is one step a remote ran: the model's output and the results of its
+// calls.
 type Step struct {
 	// Index is 0 for the frame's step, then 1, 2, ...
 	Index     int                   `json:"index"`
 	Assistant models.AssistantEntry `json:"assistant"`
-	// Results are the calls the remote ran, in the order of the model's
-	// calls. A step with Handback set ran none: the host runs them all.
+	// Results are the step's calls' outcomes, one per call in call order.
+	// A step with Handback set ran none: the host runs them all.
 	Results  []CallResult `json:"results,omitempty"`
 	Handback bool         `json:"handback,omitempty"`
 }
@@ -115,12 +198,15 @@ type CallResult struct {
 	Output     map[string]interface{} `json:"output,omitempty"`
 	// Error is the call's failure, worded for the model; "" when it ran.
 	Error string `json:"error,omitempty"`
+	// NotRun says the call never ran (the steps stopped before it) or may
+	// have run without its result being kept; Error says which.
+	NotRun bool `json:"notRun,omitempty"`
 }
 
 // Final reports whether the step ends the Run: no tool calls.
 func (s *Step) Final() bool { return len(s.Assistant.ToolCalls) == 0 }
 
-// Complete reports whether every call of the step has its result, or the
+// Complete reports whether every call of the step has its outcome, or the
 // step was handed back.
 func (s *Step) Complete() bool {
 	return s.Handback || len(s.Results) == len(s.Assistant.ToolCalls)
@@ -136,6 +222,12 @@ func (s *Step) Result(id string) *CallResult {
 	return nil
 }
 
+// Not-run outcomes, worded for the model.
+const (
+	notRunStopped     = "This call did not run: the steps on the computer stopped before it."
+	notRunInterrupted = "This call was interrupted on the computer and may already have taken effect. Check before retrying."
+)
+
 // EndReason is why a remote stopped running a Run's steps.
 type EndReason string
 
@@ -148,10 +240,12 @@ const (
 	EndStopped EndReason = "stopped"
 	// EndFailed: the remote could not go on (model or local failure).
 	EndFailed EndReason = "failed"
+	// EndTakenBack: the host took the Run back (a new message woke it).
+	EndTakenBack EndReason = "taken_back"
 )
 
 func (r EndReason) Valid() bool {
-	return r == EndFinished || r == EndHandback || r == EndStopped || r == EndFailed
+	return r == EndFinished || r == EndHandback || r == EndStopped || r == EndFailed || r == EndTakenBack
 }
 
 // Batch is what a remote records at once: new steps and, last, its end.
@@ -162,14 +256,22 @@ type Batch struct {
 	End     EndReason `json:"end,omitempty"`
 }
 
-// CheckSteps checks recorded steps against the frame's tools before a host
-// keeps them: each step's calls have unique ids, results only for calls of
-// tools the frame lets the remote run, in call order, and nothing after a
-// handed-back or final step. It never trusts a tool name it did not offer.
+// CheckSteps checks recorded steps against the frame before a host keeps
+// them, never trusting a tool name it did not offer: steps follow each
+// other and stop at a final or handed-back step; a step's calls have unique
+// ids; a step that ran its calls has one outcome per call, in call order,
+// and only calls the remote runs itself (RunsHere) ran; a handed-back step
+// ran nothing and calls only what the host can store as open calls.
 func CheckSteps(frame *Frame, steps []Step) error {
-	for _, step := range steps {
-		if step.Index < 0 {
-			return fmt.Errorf("step %d has a negative index", step.Index)
+	for i, step := range steps {
+		if step.Index < 0 || i > 0 && step.Index != steps[i-1].Index+1 {
+			return fmt.Errorf("step %d does not follow the step before it", step.Index)
+		}
+		if i > 0 && (steps[i-1].Final() || steps[i-1].Handback) {
+			return fmt.Errorf("step %d follows the remote's last step", step.Index)
+		}
+		if frame.MaxSteps > 0 && step.Index >= frame.MaxSteps {
+			return fmt.Errorf("step %d is past the lease's %d steps", step.Index, frame.MaxSteps)
 		}
 		if step.Assistant.Limits != nil {
 			return fmt.Errorf("step %d sets kernel-filled limits", step.Index)
@@ -181,20 +283,41 @@ func CheckSteps(frame *Frame, steps []Step) error {
 			}
 			seen[call.ID] = true
 		}
-		if step.Handback && len(step.Results) > 0 {
+		if err := checkCalls(frame, &step); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkCalls(frame *Frame, step *Step) error {
+	if step.Handback {
+		if len(step.Results) > 0 {
 			return fmt.Errorf("step %d was handed back with results", step.Index)
 		}
-		if len(step.Results) > len(step.Assistant.ToolCalls) {
-			return fmt.Errorf("step %d has more results than calls", step.Index)
+		for _, call := range step.Assistant.ToolCalls {
+			if !frame.Recordable(call) {
+				return fmt.Errorf("step %d calls %q, which the host cannot keep for later", step.Index, call.Name)
+			}
 		}
-		for i, result := range step.Results {
-			call := step.Assistant.ToolCalls[i]
-			if result.ToolCallID != call.ID {
-				return fmt.Errorf("step %d result %d is not for call %s", step.Index, i, call.ID)
-			}
-			if frame.Action(call.Name) == nil {
-				return fmt.Errorf("step %d ran %q, which the remote may not run", step.Index, call.Name)
-			}
+		return nil
+	}
+	if len(step.Results) != len(step.Assistant.ToolCalls) {
+		return fmt.Errorf("step %d has %d outcomes for %d calls", step.Index, len(step.Results), len(step.Assistant.ToolCalls))
+	}
+	for i, result := range step.Results {
+		call := step.Assistant.ToolCalls[i]
+		if result.ToolCallID != call.ID {
+			return fmt.Errorf("step %d result %d is not for call %s", step.Index, i, call.ID)
+		}
+		if !frame.RunsHere(call) {
+			return fmt.Errorf("step %d ran %q, which the remote may not run", step.Index, call.Name)
+		}
+		if result.NotRun && (result.Error == "" || result.Output != nil) {
+			return fmt.Errorf("step %d says call %s did not run without saying why", step.Index, call.ID)
+		}
+		if !result.NotRun && result.Error == "" && result.Output == nil {
+			return fmt.Errorf("step %d has no outcome for call %s", step.Index, call.ID)
 		}
 	}
 	return nil

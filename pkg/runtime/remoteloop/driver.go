@@ -57,9 +57,10 @@ func (p framePreparer) PrepareModelStep(context.Context, agentrun.StepInput) (mo
 	return req, nil
 }
 
-// Run runs the frame's steps until one ends the Run, a call is the host's,
-// the step limit, ctx ending (EndStopped) or a failure (EndFailed with the
-// error). Steps already in the journal are not run again.
+// Run runs the frame's steps until one ends the Run, a step is the host's
+// (handed back before any of it ran), the step limit, ctx ending
+// (EndStopped) or a failure (EndFailed with the error). Steps already in the
+// journal are not run again.
 func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 	if err := frame.Validate(); err != nil {
 		return EndFailed, err
@@ -115,79 +116,93 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 	}
 }
 
-// resume continues a journaled step: a complete one is applied and sent
-// again (the host takes each index once), an incomplete one is handed back,
-// since its calls may have run without their results being saved.
+// resume continues a journaled step. One whose calls were not all settled
+// may have run them without keeping their results: those are recorded as
+// interrupted, which the model is told, and the steps go on. Every
+// journaled step is sent again (the host keeps each once).
 func (d *Driver) resume(ctx context.Context, frame *Frame, local *session, step *Step) (EndReason, bool) {
 	if !step.Complete() {
-		step.Results, step.Handback = nil, true
+		step.Results = notRun(step, notRunInterrupted)
 		if err := d.Journal.Save(ctx, frame.RunID, *step); err != nil {
 			return EndFailed, true
 		}
 	}
-	d.Recorder.Record(*step)
-	switch {
-	case step.Final():
-		return EndFinished, true
-	case step.Handback:
-		return EndHandback, true
-	}
-	if err := local.apply(step, d.now()); err != nil {
-		return EndFailed, true
-	}
-	return "", false
+	return d.settled(ctx, frame, local, step)
 }
 
-// finish runs a fresh step's calls, saves and records it.
+// finish runs a fresh step's calls when the remote may run all of them, or
+// hands the step back before running any.
 func (d *Driver) finish(ctx context.Context, frame *Frame, local *session, step *Step) (EndReason, bool) {
-	if step.Final() {
-		d.Recorder.Record(*step)
-		return EndFinished, true
-	}
-	for _, call := range step.Assistant.ToolCalls {
-		if !runsHere(frame, call) {
-			step.Handback = true
-			break
-		}
-	}
-	if !step.Handback {
-		for _, call := range step.Assistant.ToolCalls {
-			if ctx.Err() != nil {
-				break
+	if !step.Final() {
+		step.Handback = !runsAll(frame, step)
+		if !step.Handback {
+			for _, call := range step.Assistant.ToolCalls {
+				if ctx.Err() != nil {
+					break
+				}
+				step.Results = append(step.Results, d.run(ctx, frame, call))
 			}
-			step.Results = append(step.Results, d.run(ctx, frame, call))
+			// Stopped between calls: the rest never ran.
+			step.Results = notRun(step, notRunStopped)
 		}
-		if !step.Complete() {
-			// Stopped between calls: the host decides about the rest.
-			step.Results, step.Handback = nil, true
+		if err := d.Journal.Save(ctx, frame.RunID, *step); err != nil {
+			return EndFailed, true
 		}
 	}
-	if err := d.Journal.Save(ctx, frame.RunID, *step); err != nil {
-		return EndFailed, true
-	}
-	d.Recorder.Record(*step)
+	return d.settled(ctx, frame, local, step)
+}
+
+// settled records a settled step and says how the steps go on.
+func (d *Driver) settled(ctx context.Context, frame *Frame, local *session, step *Step) (EndReason, bool) {
 	if step.Handback {
-		if ctx.Err() != nil {
-			return EndStopped, true
+		// A step the host cannot keep (a tool only the Run's binding knows)
+		// is not sent: the host makes that model call again.
+		if recordable(frame, step) {
+			d.Recorder.Record(*step)
 		}
 		return EndHandback, true
 	}
-	if err := local.apply(step, d.now()); err != nil {
+	d.Recorder.Record(*step)
+	if step.Final() {
+		return EndFinished, true
+	}
+	if ctx.Err() != nil {
+		return EndStopped, true
+	}
+	if err := local.apply(ctx, step, d.now()); err != nil {
 		return EndFailed, true
 	}
 	return "", false
 }
 
-// runsHere reports whether the remote runs call itself: a tool the frame
-// lets it run, with arguments its action takes. Anything else, including
-// arguments the host would refuse, is the host's.
-func runsHere(frame *Frame, call models.ModelToolCall) bool {
-	action := frame.Action(call.Name)
-	if action == nil || call.ArgumentsError != "" || len(call.Arguments) > models.MaxToolArgumentsBytes {
-		return false
+// runsAll reports whether the remote runs every call of step itself.
+func runsAll(frame *Frame, step *Step) bool {
+	for _, call := range step.Assistant.ToolCalls {
+		if !frame.RunsHere(call) {
+			return false
+		}
 	}
-	_, err := modelstep.ParseGovernedToolInput(*action, call.Arguments, nil)
-	return err == nil
+	return true
+}
+
+// recordable reports whether the host can keep every call of a handed-back
+// step open for itself.
+func recordable(frame *Frame, step *Step) bool {
+	for _, call := range step.Assistant.ToolCalls {
+		if !frame.Recordable(call) {
+			return false
+		}
+	}
+	return true
+}
+
+// notRun completes step's results with why each remaining call has none.
+func notRun(step *Step, why string) []CallResult {
+	results := step.Results
+	for _, call := range step.Assistant.ToolCalls[len(results):] {
+		results = append(results, CallResult{ToolCallID: call.ID, Error: why, NotRun: true})
+	}
+	return results
 }
 
 // run runs one call with the input the host would give its action.
@@ -203,6 +218,9 @@ func (d *Driver) run(ctx context.Context, frame *Frame, call models.ModelToolCal
 	if err != nil {
 		result.Error = err.Error()
 		return result
+	}
+	if output == nil {
+		output = map[string]interface{}{}
 	}
 	result.Output = output
 	return result
