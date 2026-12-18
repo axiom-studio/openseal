@@ -35,7 +35,8 @@ func (p *DefaultActionPolicy) EvaluateAction(_ context.Context, input PolicyInpu
 		action.Risk == skill.RiskLevelWrite && action.SideEffect == skill.SideEffectWrite {
 		return PolicyDecision{Disposition: DispositionAllow, Reason: "self profile picture change"}, nil
 	}
-	if !action.AlwaysReview() && action.Risk == skill.RiskLevelRead && (action.SideEffect == skill.SideEffectNone || action.SideEffect == skill.SideEffectRead) {
+	// The read rule alone: "" is no approval mode, which allows nothing more.
+	if AllowsWithoutReview("", action.Review, action.Risk, action.SideEffect) {
 		return PolicyDecision{Disposition: DispositionAllow, Reason: "read-only action"}, nil
 	}
 	// Creating a routine always shows its brief, in every approval mode, and

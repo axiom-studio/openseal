@@ -9,6 +9,18 @@ import (
 	"github.com/axiom-studio/openseal/pkg/skill"
 )
 
+// AllowsWithoutReview is the default policy's own rule for an ordinary
+// action (no routine grant, no host rule): a read never asks unless its
+// manifest always reviews it, anything else asks unless mode allows it.
+// A host that runs an action away from the server checks it before acting
+// and leaves anything it refuses to the server.
+func AllowsWithoutReview(mode models.ConversationApprovalMode, review skill.ActionReview, risk skill.RiskLevel, sideEffect skill.SideEffect) bool {
+	if review != skill.ActionReviewAlways && risk == skill.RiskLevelRead && (sideEffect == skill.SideEffectNone || sideEffect == skill.SideEffectRead) {
+		return true
+	}
+	return ApprovalModeAllowsAction(mode, review, risk, sideEffect)
+}
+
 // ApprovalModeAllowsAction reports whether mode lets an action with this
 // classification proceed without an approval checkpoint. An empty mode (a Run
 // that acts for no conversation) behaves like manual. An action whose manifest
