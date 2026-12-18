@@ -3,6 +3,7 @@ module github.com/axiom-studio/openseal
 go 1.26.0
 
 require (
+	github.com/anthropics/anthropic-sdk-go v1.26.0
 	github.com/aws/aws-sdk-go-v2 v1.36.3
 	github.com/axiom-studio/skills.sdk v0.0.0-20260923173003-cf5c109378fe
 	github.com/caarlos0/env v3.5.0+incompatible
@@ -20,6 +21,7 @@ require (
 	github.com/lib/pq v1.10.9
 	github.com/mattn/go-sqlite3 v1.14.22
 	github.com/modelcontextprotocol/go-sdk v1.4.1
+	github.com/openai/openai-go v1.12.0
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
 	github.com/stretchr/testify v1.11.1
@@ -40,6 +42,11 @@ require (
 	github.com/aws/smithy-go v1.22.3 // indirect
 	github.com/gen2brain/shm v0.1.0 // indirect
 	github.com/lxn/win v0.0.0-20210218163916-a377121e959e // indirect
+	github.com/tidwall/gjson v1.18.0 // indirect
+	github.com/tidwall/match v1.1.1 // indirect
+	github.com/tidwall/pretty v1.2.1 // indirect
+	github.com/tidwall/sjson v1.2.5 // indirect
+	golang.org/x/sync v0.19.0 // indirect
 )
 
 require (
