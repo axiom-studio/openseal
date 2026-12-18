@@ -146,7 +146,7 @@ func (p *CatalogModelStepPreparer) PrepareModelStep(ctx context.Context, in agen
 		req.Purpose = models.ModelStepPurposeExplanation
 		req.Tools = nil
 	}
-	history := modelstep.HistoryFrom(in.Path, binding.Prompt.HistoryFromMessageID)
+	history := modelstep.HistoryLastMessages(modelstep.HistoryFrom(in.Path, binding.Prompt.HistoryFromMessageID), binding.Prompt.HistoryMessages)
 	entries, err := modelstep.ProjectSessionPath(ctx, history, p.config.Render)
 	if err != nil {
 		return models.ModelStepRequest{}, err
@@ -281,7 +281,11 @@ func governedModelStepTool(action capability.ModelAction, name string, group mod
 // the static loading instructions, then the binding's sections.
 func (p *CatalogModelStepPreparer) system(binding *agentrun.TurnRunnerBinding, set *modelstep.CapabilitySet, tools []models.ModelStepTool) models.ModelStepSystem {
 	var system models.ModelStepSystem
-	for _, text := range append(append([]string(nil), p.config.AgentInstructions...), binding.Prompt.AgentInstructions...) {
+	persona := p.config.AgentInstructions
+	if binding.Prompt.OwnPromptOnly {
+		persona = nil
+	}
+	for _, text := range append(append([]string(nil), persona...), binding.Prompt.AgentInstructions...) {
 		if text = strings.TrimSpace(text); text != "" {
 			system.AgentInstructions = append(system.AgentInstructions, text)
 		}
@@ -290,7 +294,7 @@ func (p *CatalogModelStepPreparer) system(binding *agentrun.TurnRunnerBinding, s
 	for _, prompt := range prompts {
 		// Loaded instructions arrive in the load result, so the system
 		// prefix stays stable when the model loads.
-		if binding.Authority.OffersCapabilities() && set.Pinned(modelstep.CapabilityPromptPrefix+prompt.Reference) {
+		if binding.Authority.OffersCapabilities() && !binding.Prompt.OwnPromptOnly && set.Pinned(modelstep.CapabilityPromptPrefix+prompt.Reference) {
 			system.SkillPrompts = append(system.SkillPrompts, prompt)
 		}
 	}

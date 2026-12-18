@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"slices"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -105,6 +106,14 @@ type ContextInput struct {
 	CatchUp      *CatchUpResult           // the entries appended with this note; nil when none
 	Backdrop     []*models.ChannelMessage // seed only; CatchUp.Backdrop when nil
 	Step         int64                    // the step the note is appended in
+	// Sections are the run_context sections the Run gets
+	// (agentrun.PromptContribution.ContextSections); nil is all of them.
+	Sections []string
+}
+
+// Wants reports whether the note renders the named section.
+func (in ContextInput) Wants(name string) bool {
+	return in.Sections == nil || slices.Contains(in.Sections, name)
 }
 
 // PreviousConversationContextDigests is what the session last saw of each

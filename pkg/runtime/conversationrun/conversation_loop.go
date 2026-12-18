@@ -438,6 +438,7 @@ func (l *conversationLoop) runContextNote(ctx context.Context, in agentrun.StepI
 	note, err := l.runner.conversationRunContextNote(ctx, runtimeconversation.ContextInput{
 		Run: in.Run, Session: in.Session, Sessions: l.sessions, Conversation: l.conversation, Trigger: l.trigger,
 		Viewer: viewer, Recent: recent, CatchUp: catchUp, Step: in.Step.Sequence,
+		Sections: runContextSections(in.Binding),
 	})
 	if err != nil {
 		return nil, err
@@ -447,6 +448,15 @@ func (l *conversationLoop) runContextNote(ctx context.Context, in agentrun.StepI
 		part.Entries = append(part.Entries, note)
 	}
 	return part, nil
+}
+
+// runContextSections are the run_context sections the binding asks for,
+// nil for all of them.
+func runContextSections(binding *agentrun.TurnRunnerBinding) []string {
+	if binding == nil {
+		return nil
+	}
+	return binding.Prompt.ContextSections
 }
 
 // markObserved records that the Agent read the channel through the

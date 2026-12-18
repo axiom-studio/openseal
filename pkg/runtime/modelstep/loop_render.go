@@ -132,6 +132,28 @@ func HistoryFrom(path *models.AgentSessionPath, messageID string) *models.AgentS
 	return path
 }
 
+// HistoryLastMessages starts path at its n-th newest channel message entry,
+// so the model reads only the last n messages and what followed each. A path
+// with fewer messages, or n <= 0, is returned whole.
+func HistoryLastMessages(path *models.AgentSessionPath, n int) *models.AgentSessionPath {
+	if path == nil || n <= 0 {
+		return path
+	}
+	seen := 0
+	for i := len(path.Entries) - 1; i >= 0; i-- {
+		entry := path.Entries[i]
+		if entry == nil || entry.Type != models.SessionEntryUser || entry.User == nil || entry.User.MessageID == "" {
+			continue
+		}
+		if seen++; seen == n {
+			from := *path
+			from.Compaction, from.Entries = nil, path.Entries[i:]
+			return &from
+		}
+	}
+	return path
+}
+
 // ProjectSessionPath renders path in model step order. A store error other
 // than a missing artifact or call is returned; a missing or mismatched image
 // renders as text.

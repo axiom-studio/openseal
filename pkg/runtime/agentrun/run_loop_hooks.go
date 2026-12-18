@@ -20,6 +20,16 @@ type PromptContribution struct {
 	// are not sent. "" sends the whole path, as does a message the path no
 	// longer holds (a compaction already left it behind).
 	HistoryFromMessageID string
+	// HistoryMessages, when positive, starts the history the model steps
+	// read at the n-th newest channel message instead, if that is later:
+	// a quick Run reads the last few exchanges, not the whole chat.
+	HistoryMessages int
+	// OwnPromptOnly sends only this contribution and the kernel's sections
+	// as the system: no Agent persona or Skill instructions from the claim.
+	OwnPromptOnly bool
+	// ContextSections are the run_context note sections the Run gets
+	// (conversation.ContextSection names); nil is all of them.
+	ContextSections []string
 }
 
 // SteeringPlan is what consumeSteering decided for this step: the
