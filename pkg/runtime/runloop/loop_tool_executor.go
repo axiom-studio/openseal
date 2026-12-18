@@ -95,7 +95,44 @@ func LoopCapabilityCatalog(run *models.AgentRun, binding *agentrun.TurnRunnerBin
 		catalog.Actions, catalog.RunbookOperations = binding.ModelActions, binding.RunbookOperations
 		catalog.UngrantedActions = binding.UngrantedActions
 	}
+	catalog, _ = focusCapabilities(catalog, claim.CapabilityConfig, binding)
 	return catalog
+}
+
+// focusCapabilities applies the binding's CapabilityFocus to a claim's
+// catalog and capability set bounds. The preparer and the tool executor
+// both build their set through it, so offered and callable tools agree.
+func focusCapabilities(catalog modelstep.CapabilityCatalog, config modelstep.CapabilitySetConfig, binding *agentrun.TurnRunnerBinding) (modelstep.CapabilityCatalog, modelstep.CapabilitySetConfig) {
+	if binding == nil {
+		return catalog, config
+	}
+	focus := binding.Capabilities
+	config = config.PinSkills(focus.PinnedSkillIDs...)
+	if !focus.Only {
+		return catalog, config
+	}
+	keep := map[string]bool{}
+	for _, name := range focus.Actions {
+		keep[name] = true
+	}
+	var actions []capability.ModelAction
+	var skills []string
+	for _, action := range catalog.Actions {
+		if keep[action.Name] {
+			actions = append(actions, action)
+			skills = append(skills, action.SkillID)
+		}
+	}
+	catalog.Actions = actions
+	catalog.SkillPrompts, catalog.HostTools, catalog.RunbookOperations, catalog.UngrantedActions = nil, nil, nil, nil
+	return catalog, config.PinSkills(skills...)
+}
+
+// focusedCapabilityConfig is the claim's capability set bounds under the
+// binding's CapabilityFocus.
+func focusedCapabilityConfig(catalog modelstep.CapabilityCatalog, config modelstep.CapabilitySetConfig, binding *agentrun.TurnRunnerBinding) modelstep.CapabilitySetConfig {
+	_, config = focusCapabilities(catalog, config, binding)
+	return config
 }
 
 // ClaimToolExecutor is the LoopToolExecutor of one claim.
@@ -485,7 +522,8 @@ func (r *stepToolRun) capabilities(ctx context.Context) (*modelstep.CapabilitySe
 				return
 			}
 		}
-		r.set = modelstep.NewPathCapabilitySet(LoopCapabilityCatalog(r.in.Run, r.binding, r.x.claim), path, r.x.claim.CapabilityConfig)
+		catalog := LoopCapabilityCatalog(r.in.Run, r.binding, r.x.claim)
+		r.set = modelstep.NewPathCapabilitySet(catalog, path, focusedCapabilityConfig(catalog, r.x.claim.CapabilityConfig, r.binding))
 	})
 	return r.set, r.setErr
 }
@@ -573,7 +611,7 @@ func (r *stepToolRun) offerRefusal(ctx context.Context, i int) (*models.ToolResu
 			return notAvailable(), nil
 		}
 	case loopRouteCapability:
-		if !r.binding.Authority.OffersCapabilities() {
+		if !r.binding.Authority.OffersCapabilities() || r.binding.Capabilities.Only {
 			return notAvailable(), nil
 		}
 		set, err := r.capabilities(ctx)
@@ -593,6 +631,9 @@ func (r *stepToolRun) offerRefusal(ctx context.Context, i int) (*models.ToolResu
 		ok, err := r.visible(ctx, tool)
 		if err != nil {
 			return nil, err
+		}
+		if !ok && r.binding.Capabilities.Only {
+			return notAvailable(), nil
 		}
 		if !ok {
 			return control.ErrorResult(models.ToolResultRefused, loopToolNotLoadedCode,

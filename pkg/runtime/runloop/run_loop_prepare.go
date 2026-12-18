@@ -102,7 +102,8 @@ func (p *CatalogModelStepPreparer) CapabilitySet(in agentrun.StepInput) *modelst
 			catalog.AgentID = in.Binding.DeploymentID
 		}
 	}
-	return modelstep.NewPathCapabilitySet(catalog, in.Path, p.config.Capabilities)
+	catalog, config := focusCapabilities(catalog, p.config.Capabilities, in.Binding)
+	return modelstep.NewPathCapabilitySet(catalog, in.Path, config)
 }
 
 func (p *CatalogModelStepPreparer) PrepareModelStep(ctx context.Context, in agentrun.StepInput) (models.ModelStepRequest, error) {
@@ -225,7 +226,7 @@ func (p *CatalogModelStepPreparer) tools(binding *agentrun.TurnRunnerBinding, se
 	if !binding.Authority.OffersCapabilities() {
 		return harness
 	}
-	if set.Offered() {
+	if set.Offered() && !binding.Capabilities.Only {
 		harness = append(harness, modelstep.SearchCapabilitiesSpec(), modelstep.LoadCapabilitiesSpec())
 	}
 	names := modelstep.LoopGovernedToolNames(binding.ModelActions)
@@ -325,7 +326,7 @@ func (p *CatalogModelStepPreparer) system(binding *agentrun.TurnRunnerBinding, s
 			system.Sections = append(system.Sections, models.ModelStepSystemSection{ID: id, Title: modelstep.LoopKernelSectionTitles[id], Text: text})
 		}
 	}
-	if binding.Authority.OffersCapabilities() && set.Offered() {
+	if binding.Authority.OffersCapabilities() && set.Offered() && !binding.Capabilities.Only {
 		system.Sections = append(system.Sections, models.ModelStepSystemSection{ID: loopSectionCapabilities, Title: loopSectionCapabilitiesTitle, Text: modelstep.CapabilityLoadingText})
 	}
 	system.Sections = append(system.Sections, binding.Prompt.Sections...)
@@ -406,8 +407,9 @@ func (p *CatalogModelStepPreparer) CapabilityListing(in agentrun.StepInput) mode
 	if authority.OffersCapabilities() {
 		set := p.CapabilitySet(in)
 		switch {
-		case !set.Offered():
-			// No catalog at all: nothing to list (mode none).
+		case !set.Offered() || binding.Capabilities.Only:
+			// No catalog at all, or only the focus's actions, which are all
+			// offered: nothing to list (mode none).
 		case set.Searching():
 			listing.Mode = modelstep.CapabilityNoteModeDirectory
 			listing.Items = append(listing.Items, set.DirectoryLines()...)

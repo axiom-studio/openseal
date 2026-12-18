@@ -100,6 +100,23 @@ func (c CapabilitySetConfig) withDefaults() CapabilitySetConfig {
 	return c
 }
 
+// PinSkills pins ids on top of c's pinned Skills. Each newly pinned Skill
+// brings its own default pinned budget, so pinning one for a Run never
+// pushes the built-in Skill's definitions out of view.
+func (c CapabilitySetConfig) PinSkills(ids ...string) CapabilitySetConfig {
+	c = c.withDefaults()
+	pinned := slices.Clone(c.PinnedSkillIDs)
+	for _, id := range ids {
+		if id == "" || id == PinnedCapabilitySkillID || slices.Contains(pinned, id) {
+			continue
+		}
+		pinned = append(pinned, id)
+		c.PinnedBytes += defaultPinnedCapabilityBytes
+	}
+	c.PinnedSkillIDs = pinned
+	return c
+}
+
 // capabilityEntry is one catalog line: the canonical ID, its kind
 // (instructions | action | workspace | runbook) and discovery text.
 type capabilityEntry struct {

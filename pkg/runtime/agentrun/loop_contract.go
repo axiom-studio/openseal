@@ -53,6 +53,9 @@ type TurnRunnerBinding struct {
 	// SpokenUpdates makes a step's lead text a spoken update
 	// (spoken_updates.go); nil = the lead text is always narration.
 	SpokenUpdates *SpokenUpdates
+	// Capabilities is what turn modules change of the claim's capability
+	// set; the zero value leaves it as the host resolved it.
+	Capabilities CapabilityFocus
 	// Routing is the Run's routing preference, sent with each model step;
 	// nil keeps the Agent's own.
 	Routing *models.ModelStepRouting
@@ -63,6 +66,24 @@ type TurnRunnerBinding struct {
 	// reply); nil = act at once. A provisional call turn's Run holds until
 	// the turn is confirmed (callsession.TurnHold).
 	Hold ActionHold
+}
+
+// CapabilityFocus narrows or pins a claim's capabilities for one Run. Turn
+// modules set it from the message the Run answers (a message sent from a
+// computer pins that computer's Skill). It is fixed for the claim, so the
+// tools a Run's steps declare never change between its steps.
+type CapabilityFocus struct {
+	// PinnedSkillIDs are Skills visible from the Run's first step, like the
+	// built-in one, on top of the host's pinned Skills; the model needs no
+	// search or load to use them.
+	PinnedSkillIDs []string
+	// Only leaves the Run's steps their control tools and Actions, all
+	// visible from the first step: no capability search or load, host
+	// tool, Skill instructions or other governed action.
+	Only bool
+	// Actions are the governed actions (capability.ModelAction.Name) an
+	// Only focus keeps; an action the claim is not granted stays out.
+	Actions []string
 }
 
 // BindingFreshness tells the loop that a claim's binding no longer matches
