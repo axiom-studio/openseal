@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
-	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
 // Concurrency is how many calls run at once.
@@ -94,18 +93,9 @@ func Serve(ctx context.Context, host Transport, options ServeOptions) error {
 	}
 	execute := options.Execute
 	if execute == nil {
-		screen := newScreenControl(options.Desktop, options.Confirm)
-		screen.log = log
-		defer screen.close()
-		execute = func(ctx context.Context, call bridge.Call) bridge.Result {
-			switch {
-			case call.Op == bridge.OpPresent:
-				return Present(ctx, call, host)
-			case workspace.DesktopOp(call.Op):
-				return screen.execute(ctx, call)
-			}
-			return Execute(ctx, call)
-		}
+		executor := NewExecutor(host, ExecutorOptions{Desktop: options.Desktop, Confirm: options.Confirm, Log: log})
+		defer executor.Close()
+		execute = executor.Execute
 	}
 	name := options.Host
 	if name == "" {
