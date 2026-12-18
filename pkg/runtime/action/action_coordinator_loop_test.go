@@ -558,3 +558,20 @@ func TestLoopProposePersonCredentialApproverIsActingUser(t *testing.T) {
 	}
 	actiontest.AssertRunUntouched(t, store, run)
 }
+
+// A new loop call carries the action its proposal resolved, for the inline
+// execution that follows; a replay of the same tool call does not.
+func TestLoopProposeHandsTheResolvedActionToItsExecution(t *testing.T) {
+	actiontest.RunLoopStoreScenario(t, func(t *testing.T, store models.KernelStore) {
+		f := newLoopProposeFixture(t, store, nil)
+		created := f.propose(f.request("call-1"))
+		if created.Bound == nil || created.Bound.Binding.ID != created.Call.BindingID || created.Bound.Binding.Revision != created.Call.BindingRevision ||
+			created.Bound.Action.Name != created.Call.Action || created.Bound.Definition.ID != created.Call.SkillID {
+			t.Fatalf("proposed bound = %#v for call %#v", created.Bound, created.Call)
+		}
+		replayed := f.propose(f.request("call-1"))
+		if replayed.Created || replayed.Bound != nil {
+			t.Fatalf("replayed proposal = created %v, bound %#v", replayed.Created, replayed.Bound)
+		}
+	})
+}

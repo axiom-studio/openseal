@@ -46,7 +46,7 @@ func TestActionWorkerDispatchesOpaqueCredentialLeaseWithDurableAuthority(t *test
 		return map[string]interface{}{"ok": true}, nil
 	}), models.WithClock(func() time.Time { return now.Add(2 * time.Second) }))
 	worker.SetNewID(func() string { return "opaque-lease-execution" })
-	result, err := worker.ExecuteOwnLoopCall(t.Context(), proposal.Call.Scope, proposal.Call.ID, "agent-worker")
+	result, err := worker.ExecuteOwnLoopCall(t.Context(), proposal.Call.Scope, proposal.Call.ID, "agent-worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestActionWorkerReturnsFailureWithoutLeakingCredentials(t *testing.T) {
 		}
 		return map[string]interface{}{"ok": true}, nil
 	}), models.WithClock(func() time.Time { return current }))
-	first, err := worker.ExecuteOwnLoopCall(t.Context(), proposal.Call.Scope, proposal.Call.ID, "agent-worker")
+	first, err := worker.ExecuteOwnLoopCall(t.Context(), proposal.Call.Scope, proposal.Call.ID, "agent-worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestActionWorkerReturnsFailureWithoutLeakingCredentials(t *testing.T) {
 		t.Fatalf("failure result mismatch: %#v", first)
 	}
 	current = current.Add(30 * time.Second)
-	if second, err := worker.ExecuteOwnLoopCall(t.Context(), proposal.Call.Scope, proposal.Call.ID, "agent-worker"); !errors.Is(err, action.ErrLoopActionNotClaimable) || second != nil || attempts != 1 {
+	if second, err := worker.ExecuteOwnLoopCall(t.Context(), proposal.Call.Scope, proposal.Call.ID, "agent-worker", nil); !errors.Is(err, action.ErrLoopActionNotClaimable) || second != nil || attempts != 1 {
 		t.Fatalf("failed action was retried: %#v attempts=%d err=%v", second, attempts, err)
 	}
 	if pooled, err := worker.RunOnce(t.Context(), proposal.Call.Scope, "pool-worker", time.Minute); err != nil || pooled != nil || attempts != 1 {

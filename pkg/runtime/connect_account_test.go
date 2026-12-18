@@ -43,7 +43,7 @@ func proposePersonAction(t *testing.T, store *sqlite.Store, catalog *skill.Catal
 // owner, as the governed executor does.
 func executePersonAction(t *testing.T, worker *action.Worker, scope models.Scope, proposal *models.ActionProposalResult) *models.ActionExecutionResult {
 	t.Helper()
-	result, err := worker.ExecuteOwnLoopCall(context.Background(), scope, proposal.Call.ID, "agent-worker")
+	result, err := worker.ExecuteOwnLoopCall(context.Background(), scope, proposal.Call.ID, "agent-worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

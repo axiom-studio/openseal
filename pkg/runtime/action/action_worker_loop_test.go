@@ -89,7 +89,7 @@ func (f *loopWorkerFixture) workerWithClock(dispatch action.DispatcherFunc, cloc
 }
 
 func (f *loopWorkerFixture) execute(worker *action.Worker, id string) (*models.ActionExecutionResult, error) {
-	return worker.ExecuteOwnLoopCall(context.Background(), f.scope, id, loopWorkerID)
+	return worker.ExecuteOwnLoopCall(context.Background(), f.scope, id, loopWorkerID, nil)
 }
 
 func (f *loopWorkerFixture) currentRun() *models.AgentRun {
@@ -253,7 +253,7 @@ func TestExecuteOwnLoopCallNotOwnedAfterLeaseLossCancels(t *testing.T) {
 					}))
 				}
 				before := f.currentRun()
-				result, err := worker.ExecuteOwnLoopCall(t.Context(), f.scope, call.ID, workerID)
+				result, err := worker.ExecuteOwnLoopCall(t.Context(), f.scope, call.ID, workerID, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -539,7 +539,7 @@ func TestLoopConnectAccountParkedCallKeepsCardOutput(t *testing.T) {
 	worker.SetCredentialAvailabilityChecker(actiontest.AvailabilityFunc(func(context.Context, action.CredentialAvailabilityRequest) (action.CredentialAvailability, error) {
 		return action.CredentialAvailability{Gaps: map[string]action.CredentialGap{"google": action.CredentialGapPersonSignIn}}, nil
 	}))
-	result, err := worker.ExecuteOwnLoopCall(t.Context(), scope, proposal.Call.ID, "agent-worker")
+	result, err := worker.ExecuteOwnLoopCall(t.Context(), scope, proposal.Call.ID, "agent-worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -625,4 +625,43 @@ func TestPoolWorkerNeverRunsLoopCallOfLiveRun(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A loop call executed right after its proposal reuses the action the
+// proposal resolved; anything that is not that exact binding resolves again.
+func TestExecuteOwnLoopCallReusesTheProposedBinding(t *testing.T) {
+	actiontest.ForEachStore(t, func(t *testing.T, store models.KernelStore) {
+		f := newLoopWorkerFixture(t, store, nil)
+		resolve := func(call *models.ActionCall) *skill.BoundAction {
+			bound, err := f.catalog.Resolve(skill.WithRunActor(context.Background(), models.RunSkillActor(f.run)), skill.ScopeReference{Kind: f.scope.Kind, ID: f.scope.ID},
+				call.DeploymentID, call.SkillID, call.SkillVersion, call.Action, skill.BindingReference{ID: call.BindingID, Revision: call.BindingRevision})
+			if err != nil {
+				t.Fatalf("resolve: %v", err)
+			}
+			return bound
+		}
+		succeed := func(context.Context, agentrun.ActionDispatchInput) (map[string]interface{}, error) {
+			return map[string]interface{}{"deploymentId": "deploy-123"}, nil
+		}
+
+		first := f.propose("deploy-1", "deploy")
+		result, err := f.worker(succeed).ExecuteOwnLoopCall(context.Background(), f.scope, first.ID, loopWorkerID, resolve(first))
+		if err != nil || result == nil || result.Call.Status != models.ActionCallStatusSucceeded {
+			t.Fatalf("execute with the proposed binding = %#v, %v", result, err)
+		}
+		if f.catalogCalls != 0 || f.dispatches != 1 {
+			t.Fatalf("catalog resolves = %d, dispatches = %d; want the proposal's binding reused", f.catalogCalls, f.dispatches)
+		}
+
+		second := f.propose("deploy-2", "deploy")
+		stale := resolve(second)
+		stale.Binding = &skill.Binding{ID: stale.Binding.ID, Revision: stale.Binding.Revision + 1, DeploymentID: stale.Binding.DeploymentID}
+		result, err = f.worker(succeed).ExecuteOwnLoopCall(context.Background(), f.scope, second.ID, loopWorkerID, stale)
+		if err != nil || result == nil || result.Call.Status != models.ActionCallStatusSucceeded {
+			t.Fatalf("execute with another binding revision = %#v, %v", result, err)
+		}
+		if f.catalogCalls != 1 {
+			t.Fatalf("catalog resolves = %d, want a fresh resolve for a mismatched binding", f.catalogCalls)
+		}
+	})
 }

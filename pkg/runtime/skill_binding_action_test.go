@@ -108,7 +108,7 @@ func TestGovernedSkillBindingActionMaterializesApprovedUpsertAndDisable(t *testi
 		t.Fatal(err)
 	}
 	f = approveParkedSkillAction(t, ctx, store, f, disableProposal, "worker-disable")
-	executed, err = worker.ExecuteOwnLoopCall(ctx, scope, disableProposal.Call.ID, f.Worker)
+	executed, err = worker.ExecuteOwnLoopCall(ctx, scope, disableProposal.Call.ID, f.Worker, nil)
 	if err != nil || executed.Call.Status != models.ActionCallStatusSucceeded || executed.Call.Output["operation"] != skillbinding.SkillActionDisableBinding {
 		t.Fatalf("disable execution = %#v, %v", executed, err)
 	}
@@ -128,7 +128,7 @@ func TestGovernedSkillBindingActionMaterializesApprovedUpsertAndDisable(t *testi
 		t.Fatal(err)
 	}
 	f = approveParkedSkillAction(t, ctx, store, f, reenableProposal, "worker-reenable")
-	executed, err = worker.ExecuteOwnLoopCall(ctx, scope, reenableProposal.Call.ID, f.Worker)
+	executed, err = worker.ExecuteOwnLoopCall(ctx, scope, reenableProposal.Call.ID, f.Worker, nil)
 	if err != nil || executed.Call.Status != models.ActionCallStatusSucceeded {
 		t.Fatalf("re-enable execution = %#v, %v", executed, err)
 	}

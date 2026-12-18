@@ -63,7 +63,7 @@ func TestHostBindingToolRunsForItsRunOnly(t *testing.T) {
 		return map[string]interface{}{"ok": true}, nil
 	}))
 	// The run loop executes its governed call inline under the Run's lease.
-	executed, err := worker.ExecuteOwnLoopCall(t.Context(), scope, result.Call.ID, "worker")
+	executed, err := worker.ExecuteOwnLoopCall(t.Context(), scope, result.Call.ID, "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

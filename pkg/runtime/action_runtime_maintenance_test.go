@@ -155,7 +155,7 @@ func TestActionRuntimeMaintenanceStableGateSkipsLegacyReadyCallBeforeAuthority(t
 		catalogCalls, credentialCalls, dispatches := 0, 0, 0
 		worker := actionRuntimeMaintenanceWorker(kernel, fixture, &catalogCalls, &credentialCalls, &dispatches)
 		for attempt := 0; attempt < 3; attempt++ {
-			result, err := worker.ExecuteOwnLoopCall(t.Context(), beforeRun.Scope, beforeCall.ID, "agent-worker")
+			result, err := worker.ExecuteOwnLoopCall(t.Context(), beforeRun.Scope, beforeCall.ID, "agent-worker", nil)
 			var held *action.LoopActionMaintenanceError
 			if result != nil || !errors.As(err, &held) || held.Call.ID != beforeCall.ID {
 				t.Fatalf("stable gate claimed a call queued before it: %#v, %v", result, err)
@@ -227,7 +227,7 @@ func TestActionRuntimeMaintenanceObservedAfterClaimDefersWithoutFailure(t *testi
 				}), models.WithClock(func() time.Time { return fixture.now.Add(2 * time.Second) }))
 				// The loop parks the call on maintenance (awaiting_event until
 				// RetryAt); the call stays ready and nothing is charged.
-				result, err := worker.ExecuteOwnLoopCall(t.Context(), before.Scope, fixture.proposal.Call.ID, "agent-worker")
+				result, err := worker.ExecuteOwnLoopCall(t.Context(), before.Scope, fixture.proposal.Call.ID, "agent-worker", nil)
 				var held *action.LoopActionMaintenanceError
 				if result != nil || !errors.As(err, &held) || held.Call == nil || held.Call.ID != fixture.proposal.Call.ID || held.Call.Status != models.ActionCallStatusReady || held.RetryAt.IsZero() {
 					t.Fatalf("maintenance observation became a failure or false result: %#v, %v", result, err)
@@ -285,7 +285,7 @@ func TestActionRuntimeMaintenanceVerifiedReleaseUsesFreshVersion(t *testing.T) {
 			}
 			return map[string]interface{}{"providerResult": "delivered"}, nil
 		}), models.WithClock(func() time.Time { return fixture.now.Add(3 * time.Second) }))
-		completed, err := worker.ExecuteOwnLoopCall(t.Context(), proposal.Call.Scope, proposal.Call.ID, "agent-worker")
+		completed, err := worker.ExecuteOwnLoopCall(t.Context(), proposal.Call.Scope, proposal.Call.ID, "agent-worker", nil)
 		if err != nil || completed == nil || completed.Call.Status != models.ActionCallStatusSucceeded || dispatches != 1 {
 			t.Fatalf("fresh-version dispatch failed: %#v, %v, dispatches=%d", completed, err, dispatches)
 		}

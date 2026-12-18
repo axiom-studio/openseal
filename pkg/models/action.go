@@ -429,6 +429,10 @@ type ActionProposalResult struct {
 	// BudgetExhausted reports a loop call denied because the Run's action
 	// budget is exhausted; the caller pauses the Run.
 	BudgetExhausted bool `json:"-"`
+	// Bound is the action as the proposal of a new loop call resolved it.
+	// The loop that executes the call right away hands it to the action
+	// worker instead of resolving the same binding again.
+	Bound *skill.BoundAction `json:"-"`
 }
 
 // ApprovalResolutionRecord updates its Run, except for a nested call's

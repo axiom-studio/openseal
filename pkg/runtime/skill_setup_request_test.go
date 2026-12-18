@@ -124,7 +124,7 @@ func TestSkillSetupActionRunsThroughCanonicalProposalAndWorker(t *testing.T) {
 		return &skill.DiscoveryPage{Items: []skill.DiscoveryCandidate{{ID: "reddit.reader", Version: "1.0.0", Name: "Reddit", Readiness: skill.DiscoveryReadinessBindable}}}, nil
 	})
 	dispatcher, _ := skillbinding.NewActionDispatcher(store, catalog, nil, provider)
-	executed, err := action.NewWorker(store, catalog, nil, dispatcher).ExecuteOwnLoopCall(ctx, scope, proposal.Call.ID, "worker")
+	executed, err := action.NewWorker(store, catalog, nil, dispatcher).ExecuteOwnLoopCall(ctx, scope, proposal.Call.ID, "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

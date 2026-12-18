@@ -197,7 +197,7 @@ func TestSkillRuntimeMaintenanceBusyIncludesOtherVersionCallsAndLiveReceipts(t *
 				}
 				if status == "live_succeeded_receipt" {
 					catalogCalls, credentialCalls, dispatches := 0, 0, 0
-					completed, err := actionRuntimeMaintenanceWorker(kernel, fixture, &catalogCalls, &credentialCalls, &dispatches).ExecuteOwnLoopCall(t.Context(), fixture.proposal.Call.Scope, fixture.proposal.Call.ID, "agent-worker")
+					completed, err := actionRuntimeMaintenanceWorker(kernel, fixture, &catalogCalls, &credentialCalls, &dispatches).ExecuteOwnLoopCall(t.Context(), fixture.proposal.Call.Scope, fixture.proposal.Call.ID, "agent-worker", nil)
 					if err != nil || completed == nil || completed.Call.Status != models.ActionCallStatusSucceeded || dispatches != 1 {
 						t.Fatalf("other-version receipt fixture = %#v, %v", completed, err)
 					}

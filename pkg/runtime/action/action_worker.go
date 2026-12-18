@@ -213,7 +213,7 @@ func (w *Worker) RunOnce(ctx context.Context, scope models.Scope, workerID strin
 		// reached its provider and fails without being sent again.
 		return w.persistOutcome(ctx, call, nil, nil, nil, errLoopActionAbandoned, workerID, call.RecoveredRunning)
 	}
-	return w.executeClaimed(ctx, call, workerID, leaseDuration)
+	return w.executeClaimed(ctx, call, workerID, leaseDuration, nil)
 }
 
 // ExecuteOwnLoopCall claims exactly this loop call for the Run's lease owner
@@ -222,7 +222,10 @@ func (w *Worker) RunOnce(ctx context.Context, scope models.Scope, workerID strin
 // ErrLoopActionNotClaimable when the call is not ready and not a running call
 // with an expired lease, and *LoopActionMaintenanceError when Skill runtime
 // maintenance holds it.
-func (w *Worker) ExecuteOwnLoopCall(ctx context.Context, scope models.Scope, actionCallID, workerID string) (*models.ActionExecutionResult, error) {
+//
+// proposed is the action as the call's proposal just resolved it
+// (ActionProposalResult.Bound), or nil; see proposedBinding.
+func (w *Worker) ExecuteOwnLoopCall(ctx context.Context, scope models.Scope, actionCallID, workerID string, proposed *skill.BoundAction) (*models.ActionExecutionResult, error) {
 	if w == nil || w.store == nil || w.catalog == nil || w.dispatcher == nil {
 		return nil, errors.New("action worker is not configured")
 	}
@@ -252,7 +255,7 @@ func (w *Worker) ExecuteOwnLoopCall(ctx context.Context, scope models.Scope, act
 		}
 		return nil, ErrLoopActionNotClaimable
 	}
-	result, err := w.executeClaimed(ctx, claimed, workerID, lease)
+	result, err := w.executeClaimed(ctx, claimed, workerID, lease, proposed)
 	var held *models.SkillRuntimeMaintenanceError
 	if errors.As(err, &held) && result != nil {
 		return nil, w.loopMaintenance(result.Call, err)
@@ -276,7 +279,7 @@ func (w *Worker) loopMaintenance(call *models.ActionCall, cause error) error {
 //
 // A loop call held by maintenance is deferred back to ready and its result
 // is returned together with the *SkillRuntimeMaintenanceError.
-func (w *Worker) executeClaimed(ctx context.Context, call *models.ActionCall, workerID string, leaseDuration time.Duration) (*models.ActionExecutionResult, error) {
+func (w *Worker) executeClaimed(ctx context.Context, call *models.ActionCall, workerID string, leaseDuration time.Duration, proposed *skill.BoundAction) (*models.ActionExecutionResult, error) {
 	executionCtx, stopLease := w.holdActionLease(ctx, call, workerID, leaseDuration)
 	// An ActionCall may outlive the Run step or wait that made it. Reconcile it
 	// before touching provider authority.
@@ -318,9 +321,12 @@ func (w *Worker) executeClaimed(ctx context.Context, call *models.ActionCall, wo
 	if call.BindingID != "" || call.BindingRevision != 0 {
 		selection = append(selection, skill.BindingReference{ID: call.BindingID, Revision: call.BindingRevision})
 	}
-	resolveStart := time.Now()
-	bound, executionErr := w.catalog.Resolve(skill.WithRunActor(executionCtx, models.RunSkillActor(sourceRun)), skill.ScopeReference{Kind: call.Scope.Kind, ID: call.Scope.ID}, call.DeploymentID, call.SkillID, call.SkillVersion, call.Action, selection...)
-	steptiming.Since(ctx, "action_resolve", resolveStart)
+	bound := proposedBinding(call, proposed)
+	if bound == nil {
+		resolveStart := time.Now()
+		bound, executionErr = w.catalog.Resolve(skill.WithRunActor(executionCtx, models.RunSkillActor(sourceRun)), skill.ScopeReference{Kind: call.Scope.Kind, ID: call.Scope.ID}, call.DeploymentID, call.SkillID, call.SkillVersion, call.Action, selection...)
+		steptiming.Since(ctx, "action_resolve", resolveStart)
+	}
 	if executionErr == nil {
 		executionErr = w.catalog.ValidateInput(executionCtx, bound, call.Arguments)
 	}
@@ -413,6 +419,24 @@ func (w *Worker) executeClaimed(ctx context.Context, call *models.ActionCall, wo
 	}
 	defer steptiming.Since(ctx, "action_persist", time.Now())
 	return w.persistOutcome(ctx, call, bound, credentials, output, executionErr, workerID, dispatched)
+}
+
+// proposedBinding is proposed when it is the exact action call resolves to
+// and call is a fresh claim: the same deployment, binding id and revision,
+// skill version and action, resolved by the proposal that created the call
+// moments ago in this goroutine. The proposal's transaction fenced that
+// binding revision, so a second Resolve would read the same binding; the
+// ownership, maintenance and lease checks around dispatch still run. A
+// recovered call, or any mismatch, resolves again.
+func proposedBinding(call *models.ActionCall, proposed *skill.BoundAction) *skill.BoundAction {
+	if proposed == nil || proposed.Binding == nil || proposed.Definition == nil || call.RecoveredRunning || call.Attempt > 1 {
+		return nil
+	}
+	if proposed.Binding.ID != call.BindingID || proposed.Binding.Revision != call.BindingRevision || proposed.Binding.DeploymentID != call.DeploymentID ||
+		proposed.Definition.ID != call.SkillID || proposed.Definition.Version != call.SkillVersion || proposed.Action.Name != call.Action {
+		return nil
+	}
+	return proposed
 }
 
 // persistMaintenanceOutcome defers a call that maintenance held before

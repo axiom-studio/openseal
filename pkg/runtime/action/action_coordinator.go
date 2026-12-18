@@ -250,6 +250,7 @@ func (c *Coordinator) Propose(ctx context.Context, req ProposeActionRequest) (*m
 		}
 		return nil, RejectProposal(ProposalRejectionCapabilityUnavailable, err)
 	}
+	resolved := bound
 	if bound.Action.HostOnly && req.Execution != models.ActionExecutionHost {
 		// Only its host proposes a host-only action; the model never sees it.
 		return nil, RejectProposal(ProposalRejectionCapabilityUnavailable, fmt.Errorf("%s %s is performed only by its host", req.SkillID, req.Action))
@@ -414,6 +415,9 @@ func (c *Coordinator) Propose(ctx context.Context, req ProposeActionRequest) (*m
 		return c.createNestedProposal(ctx, req, run, bound, arguments, proposedAction, call, decision, lease, now)
 	}
 	result, err := c.createLoopProposal(ctx, req, run, bound, arguments, proposedAction, call, decision, lease, now)
+	if err == nil && result != nil && result.Created {
+		result.Bound = resolved
+	}
 	var conflict *models.ExternalOperationConflictError
 	if errors.As(err, &conflict) && conflict.Prior != nil && models.ExternalOperationReceiptComplete(conflict.Prior.Status) && !replaysActionCall(conflict.Prior, run, req.IdempotencyKey) {
 		return c.suppressDuplicateExternalOperation(ctx, req, run, bound, arguments, externalOperationDigest, conflict.Prior, lease, now)

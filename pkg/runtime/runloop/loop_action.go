@@ -15,6 +15,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
+	"github.com/axiom-studio/openseal/pkg/skill"
 	"go.uber.org/zap"
 )
 
@@ -41,6 +42,9 @@ type GovernedToolCall struct {
 	// chain is the Run as the executor's own writes left it during one
 	// Execute or Resume; finish sets it.
 	chain *governedRunChain
+	// proposed is the action as this call's proposal resolved it, for the
+	// inline execution right after it (ActionProposalResult.Bound).
+	proposed *skill.BoundAction
 	// keyStepID is the step whose tool entry this call resumes, when that
 	// is an earlier step than Step: the idempotency key stays the one the
 	// call was first proposed under. "" means Step.
@@ -354,6 +358,7 @@ func (x *GovernedToolExecutor) propose(ctx context.Context, call GovernedToolCal
 		state, result := renderGovernedBudgetExhausted(proposal.Call)
 		return GovernedToolOutcome{State: state, Result: result, ActionCallID: proposal.Call.ID, BudgetExhausted: true}, nil
 	}
+	call.proposed = proposal.Bound
 	return x.settle(ctx, call, proposal.Call, nil, false)
 }
 
@@ -450,7 +455,7 @@ func (x *GovernedToolExecutor) settle(ctx context.Context, call GovernedToolCall
 // this replica.
 func (x *GovernedToolExecutor) executeInline(ctx context.Context, call GovernedToolCall, current *models.ActionCall, settled []models.AgentRunIntervention, retried bool) (GovernedToolOutcome, error) {
 	executeStart := time.Now()
-	result, err := x.worker.ExecuteOwnLoopCall(ctx, call.Run.Scope, current.ID, call.WorkerID)
+	result, err := x.worker.ExecuteOwnLoopCall(ctx, call.Run.Scope, current.ID, call.WorkerID, call.proposed)
 	steptiming.Since(ctx, "action_execute", executeStart)
 	var maintenance *runtimeaction.LoopActionMaintenanceError
 	switch {

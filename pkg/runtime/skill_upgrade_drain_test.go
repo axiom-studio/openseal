@@ -37,7 +37,7 @@ func TestSkillReferenceUpgradeDrainsQueuedCallsAndLiveReceiptsAcrossStores(t *te
 		worker := action.NewWorker(store, catalog, nil, action.DispatcherFunc(func(context.Context, agentrun.ActionDispatchInput) (map[string]interface{}, error) {
 			return map[string]interface{}{"channel": "provider-conversation"}, nil
 		}))
-		result, err := worker.ExecuteOwnLoopCall(t.Context(), proposal.Call.Scope, proposal.Call.ID, "chat-worker")
+		result, err := worker.ExecuteOwnLoopCall(t.Context(), proposal.Call.Scope, proposal.Call.ID, "chat-worker", nil)
 		if err != nil || result == nil || result.Call.Status != models.ActionCallStatusSucceeded {
 			t.Fatalf("execute original version: %#v %v", result, err)
 		}
@@ -155,7 +155,7 @@ func TestSkillRuntimeUsageScopesAndRetentionAcrossStores(t *testing.T) {
 			t.Fatal("revoked call dispatched")
 			return nil, nil
 		}))
-		if result, err := worker.ExecuteOwnLoopCall(t.Context(), filter.Scope, proposal.Call.ID, "chat-worker"); err != nil || result == nil || result.Call.Status != models.ActionCallStatusFailed {
+		if result, err := worker.ExecuteOwnLoopCall(t.Context(), filter.Scope, proposal.Call.ID, "chat-worker", nil); err != nil || result == nil || result.Call.Status != models.ActionCallStatusFailed {
 			t.Fatalf("revoked loop call: %#v %v", result, err)
 		}
 		refs, err = usage.ListReferencedSkillRuntimeVersions(t.Context(), filter.Scope)

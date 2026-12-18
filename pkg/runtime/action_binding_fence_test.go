@@ -385,7 +385,7 @@ func completeActionBindingFenceFixture(t *testing.T, fixture *actionBindingFence
 	}), action.DispatcherFunc(func(context.Context, agentrun.ActionDispatchInput) (map[string]interface{}, error) {
 		return map[string]interface{}{"providerResult": "delivered"}, nil
 	}), models.WithClock(func() time.Time { return fixture.now.Add(2 * time.Second) }))
-	completed, err := worker.ExecuteOwnLoopCall(t.Context(), fixture.proposal.Call.Scope, fixture.proposal.Call.ID, "agent-worker")
+	completed, err := worker.ExecuteOwnLoopCall(t.Context(), fixture.proposal.Call.Scope, fixture.proposal.Call.ID, "agent-worker", nil)
 	if err != nil || completed == nil || completed.Call.Status != models.ActionCallStatusSucceeded {
 		t.Fatalf("complete fixture = %#v, %v", completed, err)
 	}

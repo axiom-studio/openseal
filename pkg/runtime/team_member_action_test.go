@@ -85,7 +85,7 @@ func TestGovernedTeamMemberActionUpdatesTheRosterAndReplays(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := action.NewWorker(store, catalog, nil, dispatcher)
-	executed, err := worker.ExecuteOwnLoopCall(ctx, scope, proposal.Call.ID, "conversation-worker")
+	executed, err := worker.ExecuteOwnLoopCall(ctx, scope, proposal.Call.ID, "conversation-worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

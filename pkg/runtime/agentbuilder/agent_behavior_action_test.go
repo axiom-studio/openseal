@@ -123,7 +123,7 @@ func TestGovernedAgentChannelActionComposesIngressAndApprovalDelivery(t *testing
 		t.Fatalf("resolve=%#v err=%v", resolved, err)
 	}
 	dispatcher, _ := NewAgentBehaviorActionDispatcher(store, agents, nil, endpoints)
-	executed, err := action.NewWorker(store, catalog, nil, dispatcher).ExecuteOwnLoopCall(ctx, scope, proposal.Call.ID, "conversation-worker")
+	executed, err := action.NewWorker(store, catalog, nil, dispatcher).ExecuteOwnLoopCall(ctx, scope, proposal.Call.ID, "conversation-worker", nil)
 	if err != nil || executed.Call.Status != models.ActionCallStatusSucceeded {
 		t.Fatalf("execute status=%s callError=%q output=%#v err=%v", executed.Call.Status, executed.Call.Error, executed.Call.Output, err)
 	}
@@ -213,7 +213,7 @@ func TestGovernedAgentBehaviorActionActivatesImmutableDefinitionAndReplays(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	executed, err := action.NewWorker(store, catalog, nil, dispatcher).ExecuteOwnLoopCall(ctx, scope, proposal.Call.ID, "conversation-worker")
+	executed, err := action.NewWorker(store, catalog, nil, dispatcher).ExecuteOwnLoopCall(ctx, scope, proposal.Call.ID, "conversation-worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestTeamMemberRunAmendsItsOwnBehavior(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	executed, err := action.NewWorker(store, catalog, nil, dispatcher).ExecuteOwnLoopCall(ctx, scope, proposal.Call.ID, "conversation-worker")
+	executed, err := action.NewWorker(store, catalog, nil, dispatcher).ExecuteOwnLoopCall(ctx, scope, proposal.Call.ID, "conversation-worker", nil)
 	if err != nil || executed == nil || executed.Call.Status != models.ActionCallStatusSucceeded {
 		t.Fatalf("execution = %#v, %v", executed, err)
 	}
@@ -389,7 +389,7 @@ func TestGovernedAgentBehaviorActionUsesCheckpointApprovalAuthority(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	executed, err := action.NewWorker(store, catalog, nil, dispatcher).ExecuteOwnLoopCall(ctx, scope, proposal.Call.ID, "conversation-worker")
+	executed, err := action.NewWorker(store, catalog, nil, dispatcher).ExecuteOwnLoopCall(ctx, scope, proposal.Call.ID, "conversation-worker", nil)
 	if err != nil || executed == nil || executed.Call.Status != models.ActionCallStatusSucceeded {
 		t.Fatalf("execution = %#v, %v", executed, err)
 	}

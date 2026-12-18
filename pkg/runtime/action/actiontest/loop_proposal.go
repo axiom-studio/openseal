@@ -105,7 +105,7 @@ func (f *LoopProposalFixture) ParkOnApproval(approvalID string) {
 // executor does after a ready proposal.
 func (f *LoopProposalFixture) Execute(worker *action.Worker, callID string) *models.ActionExecutionResult {
 	f.t.Helper()
-	result, err := worker.ExecuteOwnLoopCall(context.Background(), f.Run.Scope, callID, f.Worker)
+	result, err := worker.ExecuteOwnLoopCall(context.Background(), f.Run.Scope, callID, f.Worker, nil)
 	if err != nil || result == nil {
 		f.t.Fatalf("execute loop call %s = %#v, %v", callID, result, err)
 	}
