@@ -2,8 +2,9 @@
 // when the person asked for the reflex run mode (models.RunModeReflex), for
 // quick clicks and typing on their own computer. The Run keeps the
 // computer's actions and the control tools it needs to finish, a short
-// system prompt that asks for one-line answers and the last few messages of
-// the chat. The model, its effort and its tier stay the Agent's own choice.
+// system prompt that asks it to act without a word and the last few
+// messages of the chat, and it may finish without an answer. The model, its
+// effort and its tier stay the Agent's own choice.
 // Like every turn module it attaches only through the binding's seams.
 package reflexturn
 
@@ -17,14 +18,21 @@ import (
 // The reflex_rules system section is the whole prompt of a Reflex Run
 // besides the kernel's own sections: no persona, Skill instructions or chat
 // rules, which are most of a standard prompt and all prefill before the
-// first action.
+// first action. Reflex is the person telling someone what to do: the act is
+// the reply, so a Run that did it finishes with an empty reply and nothing
+// is posted or spoken (FinishWithoutAnswer). Words are only for an answer
+// the person asked for or for what stopped the act.
 const (
 	sectionID    = "reflex_rules"
 	sectionTitle = "Reflex"
-	sectionText  = "Act on the person's own computer for them, as fast as you can. Do the request with the computer tools. " +
+	sectionText  = "You act on the person's own computer for them, like someone told what to do: do it with the computer tools, don't talk about it. " +
+		"Write no text before or between your tool calls, not even a few words. " +
 		"Look at the screen only when you need to. For a predictable sequence use one act call, with wait_for where the screen has to change before the next step; use single actions when the next step depends on what you see. " +
-		"Write nothing before your tool calls but a few words at most. Never narrate, explain or recap your steps. " +
-		"When it is done, reply with one short line. If something blocks you, say what in one short line."
+		"Take the direct way over clicking through menus: open files, folders, apps and URLs with a command (open on macOS, xdg-open on Linux, start on Windows) and use keyboard shortcuts. " +
+		"When the screen tree works, find what to click by its name with read_screen instead of a screenshot. " +
+		"When it is done, end with an empty reply: write nothing at all, no confirmation, \"Done\", \"Opened\" or recap. " +
+		"Only when the person asked for information, give it in one short line. " +
+		"If you can't do it or something blocks you, reply with one short line saying what stopped it, such as \"Chrome isn't installed.\" or \"No 'Followers' link on the page.\", and nothing else."
 )
 
 // Config is everything the module sets for a Reflex Run.
@@ -55,7 +63,9 @@ func New(config Config) Module { return Module{config: config} }
 // Attach narrows binding to Reflex when trigger asks for it; any other
 // trigger leaves binding exactly as it was. It runs after the spoken-turn
 // module, so a Reflex call turn keeps its spoken delivery but none of the
-// voice's hand-off rules: Reflex has no subagents.
+// voice's hand-off rules: Reflex has no subagents. Nor does it speak a
+// step's lead text as an update: it says nothing while it acts, and only a
+// final line (an answer asked for, or what stopped it) is spoken.
 func (m Module) Attach(trigger *models.ChannelMessage, _ *models.CallSession, binding *agentrun.TurnRunnerBinding) {
 	if trigger == nil || binding == nil || trigger.RunMode != models.RunModeReflex {
 		return
@@ -73,13 +83,16 @@ func (m Module) Attach(trigger *models.ChannelMessage, _ *models.CallSession, bi
 	binding.Prompt.OwnPromptOnly = true
 	binding.Prompt.HistoryMessages = m.config.HistoryMessages
 	binding.Prompt.ContextSections = append([]string{}, m.config.ContextSections...)
+	binding.SpokenUpdates = nil
 }
 
 // narrowAuthority leaves a Reflex Run the control tools it needs to finish:
 // its answer and asking the person. No subagents, delegation, tasks,
-// operations, waits, reactions, progress reports or visual answers.
+// operations, waits, reactions, progress reports or visual answers. A Run
+// that did what it was told finishes without an answer.
 func narrowAuthority(a *agentrun.ControlAuthority) {
 	a.ControlToolsOnly = false
+	a.FinishWithoutAnswer = true
 	a.VisualAllowed = false
 	a.ForkAllowed, a.ForkTargets, a.DelegateTargets, a.Operations = false, nil, nil, nil
 	a.CanReact, a.CanWait, a.CanReportProgress = false, false, false
