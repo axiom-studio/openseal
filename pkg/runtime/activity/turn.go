@@ -159,6 +159,16 @@ func (s *AgentTurnService) FinishTurn(ctx context.Context, scope models.Scope, t
 	if strings.TrimSpace(req.WorkerID) == "" || turn.LeaseOwner != req.WorkerID || turn.LeaseExpiresAt == nil || !turn.LeaseExpiresAt.After(now) {
 		return nil, models.ErrTurnLeaseHeld
 	}
+	ApplyFinish(turn, req, now)
+	if err := s.turns.UpdateAgentTurn(ctx, turn, req.ExpectedRevision, req.WorkerID); err != nil {
+		return nil, err
+	}
+	return turn, nil
+}
+
+// ApplyFinish closes turn as req says, at now: the row a finished step
+// stores. The caller checked that turn may finish.
+func ApplyFinish(turn *models.AgentTurn, req FinishAgentTurnRequest, now time.Time) {
 	turn.Status = req.Status
 	if req.OutputSummary != "" || turn.AssistantEntryID == "" {
 		turn.OutputSummary = req.OutputSummary
@@ -174,10 +184,6 @@ func (s *AgentTurnService) FinishTurn(ctx context.Context, scope models.Scope, t
 	turn.CompletedAt = &now
 	turn.UpdatedAt = now
 	turn.Revision++
-	if err := s.turns.UpdateAgentTurn(ctx, turn, req.ExpectedRevision, req.WorkerID); err != nil {
-		return nil, err
-	}
-	return turn, nil
 }
 
 // RecordStepModel records a running step's model output (narration, tool
@@ -191,21 +197,7 @@ func (s *AgentTurnService) RecordStepModel(ctx context.Context, scope models.Sco
 	if strings.TrimSpace(req.WorkerID) == "" {
 		return nil, errors.New("agent turn worker id is required")
 	}
-	if req.ToolCallCount < 0 {
-		return nil, errors.New("agent turn tool call count cannot be negative")
-	}
-	if !models.IsValidStepStopReason(req.StopReason) {
-		return nil, errors.New("agent turn stop reason is invalid")
-	}
-	if err := req.Usage.Validate(); err != nil {
-		return nil, err
-	}
-	narration := models.BoundStepNarration(req.OutputSummary)
-	if narration != "" && req.ToolCallCount == 0 {
-		return nil, errors.New("step narration requires tool calls")
-	}
-	provider, model, err := models.NormalizeModelIdentity(req.ModelProvider, req.Model)
-	if err != nil {
+	if err := req.check(); err != nil {
 		return nil, err
 	}
 	turn, err := s.turns.GetAgentTurn(ctx, scope, turnID)
@@ -229,6 +221,29 @@ func (s *AgentTurnService) RecordStepModel(ctx context.Context, scope models.Sco
 	if run == nil {
 		return nil, models.ErrRunNotFound
 	}
+	events, err := ApplyStepModelRecord(turn, run, req, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.turns.RecordAgentTurnStepModel(ctx, turn, req.ExpectedRevision, events); err != nil {
+		return nil, err
+	}
+	return turn, nil
+}
+
+// ApplyStepModelRecord writes req onto turn, a running step of run, at now,
+// and returns the activity events stored with it (the narration). It is the
+// row RecordStepModel stores; a host that records a step it did not run
+// itself builds the same row with it.
+func ApplyStepModelRecord(turn *models.AgentTurn, run *models.AgentRun, req StepModelRecord, now time.Time) ([]*models.ActivityEvent, error) {
+	if err := req.check(); err != nil {
+		return nil, err
+	}
+	narration := models.BoundStepNarration(req.OutputSummary)
+	provider, model, err := models.NormalizeModelIdentity(req.ModelProvider, req.Model)
+	if err != nil {
+		return nil, err
+	}
 	if provider != "" {
 		turn.ModelProvider, turn.Model = provider, model
 	}
@@ -245,23 +260,37 @@ func (s *AgentTurnService) RecordStepModel(ctx context.Context, scope models.Sco
 	turn.Usage = req.Usage
 	turn.UpdatedAt = now
 	turn.Revision++
-	var events []*models.ActivityEvent
-	if narration != "" {
-		events = append(events, &models.ActivityEvent{
-			ID: uuid.NewString(), Scope: scope, RunID: turn.RunID, TurnID: turn.ID,
-			AgentID: strings.TrimSpace(run.AssignedAgentID), TeamID: models.TeamIDForRun(run),
-			EventType: eventType, Severity: models.ActivitySeverityInfo,
-			Actor:      models.ActivityActor{Type: "worker", ID: req.WorkerID},
-			Summary:    narration,
-			Payload:    map[string]interface{}{"stepSequence": turn.Sequence},
-			Visibility: models.ActivityVisibilityScope,
-			CreatedAt:  now,
-		})
+	if narration == "" {
+		return nil, nil
 	}
-	if err := s.turns.RecordAgentTurnStepModel(ctx, turn, req.ExpectedRevision, events); err != nil {
-		return nil, err
+	return []*models.ActivityEvent{{
+		ID: uuid.NewString(), Scope: turn.Scope, RunID: turn.RunID, TurnID: turn.ID,
+		AgentID: strings.TrimSpace(run.AssignedAgentID), TeamID: models.TeamIDForRun(run),
+		EventType: eventType, Severity: models.ActivitySeverityInfo,
+		Actor:      models.ActivityActor{Type: "worker", ID: req.WorkerID},
+		Summary:    narration,
+		Payload:    map[string]interface{}{"stepSequence": turn.Sequence},
+		Visibility: models.ActivityVisibilityScope,
+		CreatedAt:  now,
+	}}, nil
+}
+
+// check validates the record before any row is read.
+func (req StepModelRecord) check() error {
+	if req.ToolCallCount < 0 {
+		return errors.New("agent turn tool call count cannot be negative")
 	}
-	return turn, nil
+	if !models.IsValidStepStopReason(req.StopReason) {
+		return errors.New("agent turn stop reason is invalid")
+	}
+	if err := req.Usage.Validate(); err != nil {
+		return err
+	}
+	if models.BoundStepNarration(req.OutputSummary) != "" && req.ToolCallCount == 0 {
+		return errors.New("step narration requires tool calls")
+	}
+	_, _, err := models.NormalizeModelIdentity(req.ModelProvider, req.Model)
+	return err
 }
 
 func (s *AgentTurnService) RenewTurn(ctx context.Context, scope models.Scope, turnID, workerID string, leaseDuration time.Duration) (*models.AgentTurn, error) {
