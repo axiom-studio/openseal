@@ -192,6 +192,9 @@ func (l *Loop) Drive(ctx context.Context, claim Claim) Exit {
 	if claim.Run.Status != models.AgentRunStatusRunning || claim.Run.LeaseOwner != claim.WorkerID {
 		return Exit{Run: claim.Run, Reason: ExitLeaseLost, Err: models.ErrLeaseLost}
 	}
+	// The claim's governed calls resolve their bindings from one memo
+	// (skill.ResolveMemoMaxAge); their proposals fence the binding again.
+	ctx = skill.WithResolveMemo(ctx)
 	d := &drive{l: l, run: models.CloneAgentRun(claim.Run), binding: claim.Binding, session: claim.Binding.Session, workerID: claim.WorkerID}
 	started := l.now()
 	if err := validatePreparedSkillRuntimes(claim.Binding); err != nil {

@@ -701,17 +701,24 @@ func (c *Catalog) Resolve(ctx context.Context, scope ScopeReference, deploymentI
 	if len(selected) > 1 || (len(selected) == 1 && (strings.TrimSpace(selected[0].ID) == "" || selected[0].Revision < 1)) {
 		return nil, errors.New("an exact binding id and revision are required")
 	}
-	bindings, err := c.bindingsFor(ctx, scope, deploymentID)
+	// Only an exact reference reuses a claim's memoized reads (WithResolveMemo):
+	// a reference the memo does not hold at its revision reads again.
+	bindings, hosted, reused, err := c.resolveBindings(ctx, scope, deploymentID, len(selected) != 1)
 	if err != nil {
 		return nil, err
 	}
-	hosted, err := c.hostBindingsFor(ctx, scope, deploymentID)
-	if err != nil {
-		return nil, err
+	resolved, err := c.resolveAction(ctx, bindings, hosted, skillID, version, actionName, selected)
+	if reused && errors.Is(err, ErrBindingUnavailable) {
+		if bindings, hosted, _, err = c.resolveBindings(ctx, scope, deploymentID, true); err != nil {
+			return nil, err
+		}
+		resolved, err = c.resolveAction(ctx, bindings, hosted, skillID, version, actionName, selected)
 	}
-	if bindings, err = withHostBindings(bindings, hosted); err != nil {
-		return nil, err
-	}
+	return resolved, err
+}
+
+// resolveAction picks the bound action from a deployment's merged bindings.
+func (c *Catalog) resolveAction(ctx context.Context, bindings []*Binding, hosted *hostBindings, skillID, version, actionName string, selected []BindingReference) (*BoundAction, error) {
 	var resolved *BoundAction
 	for _, binding := range bindings {
 		if binding.Disabled || binding.SkillID != skillID || binding.SkillVersion != version {
