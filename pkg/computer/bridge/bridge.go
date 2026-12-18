@@ -65,7 +65,29 @@ const (
 	PathDisconnect  = "/disconnect"
 	// PathUpload takes one file of a present call; see UploadPath.
 	PathUpload = "/upload"
+	// PathLoopFrame, PathLoopGrant, PathLoopSteps and PathLoopRelease are a
+	// run's steps on this computer (OpLoop): its frame, the model grant,
+	// the steps it ran and the end of its lease. Each takes a LoopRequest.
+	PathLoopFrame   = "/loop/frame"
+	PathLoopGrant   = "/loop/grant"
+	PathLoopSteps   = "/loop/steps"
+	PathLoopRelease = "/loop/release"
 )
+
+// OpLoop offers a run's steps to the computer: Args is a LoopRequest. The
+// bridge answers the call at once (taken or not) and runs the steps on its
+// own, talking to the PathLoop routes.
+const OpLoop = "loop"
+
+// FeatureLoop is what a bridge that can run a run's steps sends in the
+// features query parameter of GET /next.
+const FeatureLoop = "loop"
+
+// LoopRequest names a run and the computer's lease on its steps.
+type LoopRequest struct {
+	RunID   string `json:"runId"`
+	LeaseID string `json:"leaseId"`
+}
 
 // OpPresent is the one call that is not a machine operation: it hands files
 // from the computer into the chat. Its Args are {"paths": [...]}; the bridge
