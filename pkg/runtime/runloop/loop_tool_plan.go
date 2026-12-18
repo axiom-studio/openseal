@@ -116,19 +116,10 @@ func (x *ClaimToolExecutor) planToolCallEntries(binding *agentrun.TurnRunnerBind
 // planEntry stamps one pending entry, or ends it error/refused when its
 // arguments cannot be used.
 func (x *ClaimToolExecutor) planEntry(binding *agentrun.TurnRunnerBinding, entry *models.SessionEntry, directive *agentrun.ToolCallDirective) error {
+	if refuseUnusableArguments(entry) {
+		return nil
+	}
 	tool := entry.Tool
-	if len(tool.Arguments) > models.MaxToolArgumentsBytes {
-		tool.ArgumentsError = fmt.Sprintf("The tool arguments are %d bytes; the limit is %d.", len(tool.Arguments), models.MaxToolArgumentsBytes)
-		tool.Arguments = nil
-		entry.State = models.ToolEntryError
-		tool.Result = control.ErrorResult(models.ToolResultRefused, loopToolArgumentsTooLargeCode, tool.ArgumentsError, nil)
-		return nil
-	}
-	if tool.ArgumentsError != "" {
-		entry.State = models.ToolEntryError
-		tool.Result = control.ErrorResult(models.ToolResultRefused, control.ArgumentsInvalidCode, tool.ArgumentsError, nil)
-		return nil
-	}
 	resolved, err := x.resolveLoopTool(binding, tool.Name, tool.Arguments, directive)
 	if err != nil {
 		return err
@@ -138,19 +129,56 @@ func (x *ClaimToolExecutor) planEntry(binding *agentrun.TurnRunnerBinding, entry
 	return stampRepeatFields(tool, resolved.Subject)
 }
 
-// PlanGovernedToolEntry stamps the pending tool entry of a call of governed
-// action as the claim executor plans it: side effect, supersession, repeat
-// effect and arguments digest. A host that records a step it ran elsewhere
-// plans the entries of the calls it ran with it, so the server's guards
-// and model view treat them as their own.
-func PlanGovernedToolEntry(entry *models.SessionEntry, action *capability.ModelAction) error {
-	if entry == nil || entry.Tool == nil || action == nil {
-		return errors.New("plan a governed tool entry needs the entry and its action")
+// refuseUnusableArguments ends a pending entry error/refused when its
+// arguments cannot be used (unreadable, or over the size limit); true when
+// it did.
+func refuseUnusableArguments(entry *models.SessionEntry) bool {
+	tool := entry.Tool
+	if len(tool.Arguments) > models.MaxToolArgumentsBytes {
+		tool.ArgumentsError = fmt.Sprintf("The tool arguments are %d bytes; the limit is %d.", len(tool.Arguments), models.MaxToolArgumentsBytes)
+		tool.Arguments = nil
+		entry.State = models.ToolEntryError
+		tool.Result = control.ErrorResult(models.ToolResultRefused, loopToolArgumentsTooLargeCode, tool.ArgumentsError, nil)
+		return true
 	}
-	resolved := resolveGovernedTool(action, entry.Tool.Arguments, nil)
-	entry.Tool.SideEffect = resolved.SideEffect
-	entry.Tool.Supersession = ToolSupersession(action)
-	return stampRepeatFields(entry.Tool, resolved.Subject)
+	if tool.ArgumentsError != "" {
+		entry.State = models.ToolEntryError
+		tool.Result = control.ErrorResult(models.ToolResultRefused, control.ArgumentsInvalidCode, tool.ArgumentsError, nil)
+		return true
+	}
+	return false
+}
+
+// PlanRecordedToolEntry plans the pending tool entry of a call that a host
+// records without the Run's binding (a step a remote ran): a control or
+// capability tool, or a call of action, exactly as the claim executor plans
+// it, so the server's guards, resume and model view treat it as its own.
+// false when the call is neither: only the binding can plan it.
+func PlanRecordedToolEntry(entry *models.SessionEntry, action *capability.ModelAction) (bool, error) {
+	if entry == nil || entry.Tool == nil {
+		return false, errors.New("plan a recorded tool entry needs the entry")
+	}
+	if refuseUnusableArguments(entry) {
+		return true, nil
+	}
+	tool := entry.Tool
+	resolved, ok := resolveKernelTool(tool.Name, decodeLoopToolArguments(tool.Arguments))
+	if !ok && action == nil {
+		return false, nil
+	}
+	if !ok {
+		resolved = resolveGovernedTool(action, tool.Arguments, nil)
+	}
+	tool.SideEffect = resolved.SideEffect
+	tool.Supersession = ToolSupersession(resolved.Action)
+	return true, stampRepeatFields(tool, resolved.Subject)
+}
+
+// ModelToolCallKey is the idempotency key of the action call of model tool
+// call toolCallID of step stepID: a host that records the call elsewhere
+// stores it under the key the governed executor resumes it by.
+func ModelToolCallKey(stepID, toolCallID string) string {
+	return loopIdempotencyKey(stepID, toolCallID, nil)
 }
 
 // ToolSupersession copies a governed action's Supersedes declaration onto its

@@ -182,21 +182,8 @@ func (t resolvedLoopTool) settle() bool {
 // tools, then host tools, then the binding's governed actions.
 func (x *ClaimToolExecutor) resolveLoopTool(binding *agentrun.TurnRunnerBinding, name string, arguments json.RawMessage, directive *agentrun.ToolCallDirective) (resolvedLoopTool, error) {
 	args := decodeLoopToolArguments(arguments)
-	switch {
-	case control.IsControlTool(name):
-		phase, _ := control.ToolPhase(name)
-		effect := repeatEffectOf(LoopToolKernel, "", false, name)
-		return resolvedLoopTool{
-			Route: loopRouteControl, Control: models.ControlToolName(name), Phase: phase,
-			SideEffect: kernelToolSideEffect(effect),
-			Subject:    RepeatSubject{Identity: name, Arguments: args, Effect: effect},
-		}, nil
-	case name == modelstep.LoadCapabilitiesTool || name == modelstep.SearchCapabilitiesTool:
-		effect := repeatEffectOf(LoopToolKernel, "", false, name)
-		return resolvedLoopTool{
-			Route: loopRouteCapability, SideEffect: kernelToolSideEffect(effect),
-			Subject: RepeatSubject{Identity: name, Arguments: args, Effect: effect},
-		}, nil
+	if resolved, ok := resolveKernelTool(name, args); ok {
+		return resolved, nil
 	}
 	if spec, ok := modelstep.LookupHostTool(x.hostTools, name); ok {
 		side := models.ToolSideEffectWrite
@@ -222,6 +209,28 @@ func (x *ClaimToolExecutor) resolveLoopTool(binding *agentrun.TurnRunnerBinding,
 		}, nil
 	}
 	return resolveGovernedTool(action, arguments, directive), nil
+}
+
+// resolveKernelTool routes a control or capability tool, which every
+// binding has the same way; false for any other name.
+func resolveKernelTool(name string, args map[string]interface{}) (resolvedLoopTool, bool) {
+	switch {
+	case control.IsControlTool(name):
+		phase, _ := control.ToolPhase(name)
+		effect := repeatEffectOf(LoopToolKernel, "", false, name)
+		return resolvedLoopTool{
+			Route: loopRouteControl, Control: models.ControlToolName(name), Phase: phase,
+			SideEffect: kernelToolSideEffect(effect),
+			Subject:    RepeatSubject{Identity: name, Arguments: args, Effect: effect},
+		}, true
+	case name == modelstep.LoadCapabilitiesTool || name == modelstep.SearchCapabilitiesTool:
+		effect := repeatEffectOf(LoopToolKernel, "", false, name)
+		return resolvedLoopTool{
+			Route: loopRouteCapability, SideEffect: kernelToolSideEffect(effect),
+			Subject: RepeatSubject{Identity: name, Arguments: args, Effect: effect},
+		}, true
+	}
+	return resolvedLoopTool{}, false
 }
 
 func kernelToolSideEffect(effect RepeatEffect) models.ToolSideEffect {
