@@ -6,8 +6,8 @@
 //
 //   - darwin (cgo): ScreenCaptureKit or CoreGraphics capture, CGEvent input,
 //     the AX API, Vision text recognition.
-//   - windows: GDI capture, SendInput, UI Automation and Windows.Media.Ocr
-//     through PowerShell.
+//   - windows: GDI capture, SendInput, UI Automation over COM, and
+//     Windows.Media.Ocr through PowerShell.
 //   - x11: XShm capture and XTest input over the X protocol.
 //   - wayland: the xdg-desktop-portal Screenshot and RemoteDesktop portals.
 //   - wlrinput: input only, through the virtual pointer and keyboard of

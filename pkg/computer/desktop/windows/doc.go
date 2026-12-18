@@ -1,4 +1,5 @@
 // Package windows sees and drives a Windows computer for the bridge with
-// plain user32 calls: GDI capture (kbinani/screenshot), SendInput, and UI
-// Automation through Windows PowerShell for the tree. Pure Go.
+// plain Win32 calls: GDI capture (kbinani/screenshot), SendInput, UI
+// Automation over COM for the tree, and Windows.Media.Ocr through Windows
+// PowerShell for text in pictures. Pure Go.
 package windows
