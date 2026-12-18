@@ -57,7 +57,8 @@ function Add-Node($element, [int]$depth) {
   if (-not $r.IsEmpty -and -not [double]::IsInfinity($r.Width)) {
     $node.x = [int]$r.X; $node.y = [int]$r.Y; $node.w = [int]$r.Width; $node.h = [int]$r.Height
   }
-  $script:nodes.Add($node)
+  # A pane or group with nothing to say is only walked through.
+  if ($c.Name -or $value -or $c.HasKeyboardFocus -or $depth -eq 0) { $script:nodes.Add($node) }
   $child = $walker.GetFirstChild($element)
   while ($child -ne $null) {
     Add-Node $child ($depth + 1)

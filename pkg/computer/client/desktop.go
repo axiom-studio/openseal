@@ -655,10 +655,16 @@ func (s *screenControl) readScreen(ctx context.Context, in workspace.ReadScreenI
 	if err != nil {
 		return workspace.ReadScreenResult{}, err
 	}
-	result := workspace.ReadScreenResult{App: clip(tree.App), Window: clip(tree.Window), Truncated: tree.Truncated,
-		Nodes: make([]workspace.ScreenNode, 0, len(tree.Nodes)), Width: shown.width, Height: shown.height,
+	text, lines, cut := screenText(tree, shown, workspace.ScreenTextLimit)
+	result := workspace.ReadScreenResult{App: clip(tree.App), Window: clip(tree.Window), Text: text, Truncated: tree.Truncated,
+		Note: screenNote(tree, lines, cut), Nodes: make([]workspace.ScreenNode, 0, len(tree.Nodes)), Width: shown.width, Height: shown.height,
 		Scale: math.Round(shown.scale()*1000) / 1000}
 	for _, n := range tree.Nodes {
+		// Plain text is in text already, and elements that say nothing
+		// can be neither read nor named.
+		if plainText(n) || (nodeText(n) == "" && !n.Focused) {
+			continue
+		}
 		node := workspace.ScreenNode{Depth: n.Depth, Role: clip(n.Role), Name: clip(n.Name), Value: clip(n.Value), Focused: n.Focused, Disabled: n.Disabled}
 		if !n.Bounds.Empty() {
 			centre := n.Bounds.Min.Add(n.Bounds.Size().Div(2))

@@ -207,7 +207,7 @@ func TestReadScreenPlacesElementsInTheLastScreenshot(t *testing.T) {
 	fake.tree = desktop.Tree{App: "Mail", Window: "Inbox", Nodes: []desktop.Node{
 		{Depth: 0, Role: "window", Name: "Inbox", Bounds: image.Rect(0, 0, 2048, 1280)},
 		{Depth: 1, Role: "button", Name: "Send", Bounds: image.Rect(100, 200, 140, 240), Focused: true},
-		{Depth: 1, Role: "text", Name: strings.Repeat("é", 300)},
+		{Depth: 1, Role: "link", Name: strings.Repeat("é", 300)},
 		{Depth: 1, Role: "button", Name: "Elsewhere", Bounds: image.Rect(3000, 10, 3010, 20)},
 	}}
 	result := desktopCall(t, s, workspace.OpReadScreen, map[string]any{})
@@ -225,6 +225,63 @@ func TestReadScreenPlacesElementsInTheLastScreenshot(t *testing.T) {
 	}
 	if len(read.Nodes[2].Name) > workspace.ScreenTextBytes+len("…") || read.Nodes[3].X != nil {
 		t.Fatalf("text not clipped or off-screen node placed: %+v", read.Nodes[2:])
+	}
+}
+
+// read_screen's text is the window's text in tree order with positions:
+// plain text is read there and not listed in nodes, a line an enclosing
+// element already said is left out, and the result stays within its limit.
+func TestReadScreenReturnsTheVisibleTextInReadingOrder(t *testing.T) {
+	s, fake := newFakeScreen()
+	fake.tree = desktop.Tree{App: "WhatsApp", Window: "WhatsApp", Nodes: []desktop.Node{
+		{Depth: 0, Role: "frame", Name: "WhatsApp"},
+		{Depth: 1, Role: "list item", Name: "Ranjan: the build is broken", Bounds: image.Rect(0, 100, 400, 140)},
+		{Depth: 2, Role: "static", Name: "Ranjan: the build is broken"},
+		{Depth: 1, Role: "paragraph", Value: "Prod is down \uFFFC since 9", Bounds: image.Rect(600, 400, 1600, 440)},
+		{Depth: 2, Role: "link", Name: "status page", Bounds: image.Rect(800, 400, 900, 440)},
+		{Depth: 1, Role: "section"},
+		{Depth: 1, Role: "entry", Name: "Type a message", Focused: true, Bounds: image.Rect(600, 1200, 1600, 1240)},
+	}}
+	result := desktopCall(t, s, workspace.OpReadScreen, map[string]any{})
+	if !result.OK {
+		t.Fatalf("read_screen = %+v", result.Error)
+	}
+	var read workspace.ReadScreenResult
+	_ = json.Unmarshal(result.Result, &read)
+	want := "# WhatsApp\n" +
+		"Ranjan: the build is broken @100,60\n" +
+		"Prod is down since 9 @550,210\n" +
+		"status page @425,210\n" +
+		"Type a message @550,610\n"
+	if read.Text != want {
+		t.Fatalf("text =\n%s\nwant\n%s", read.Text, want)
+	}
+	if read.Note != "" {
+		t.Fatalf("note = %q", read.Note)
+	}
+	var roles []string
+	for _, node := range read.Nodes {
+		roles = append(roles, node.Role)
+	}
+	if strings.Join(roles, ",") != "frame,list item,link,entry" {
+		t.Fatalf("nodes = %v", roles)
+	}
+}
+
+func TestReadScreenTextIsCutAtItsLimitWithANote(t *testing.T) {
+	tree := desktop.Tree{Window: "Chat"}
+	for i := range 400 {
+		tree.Nodes = append(tree.Nodes, desktop.Node{Depth: 1, Role: "static", Name: fmt.Sprintf("message %d %s", i, strings.Repeat("x", 60))})
+	}
+	text, lines, cut := screenText(tree, view{area: image.Rect(0, 0, 100, 100), width: 100, height: 100}, workspace.ScreenTextLimit)
+	if !cut || len(text) > workspace.ScreenTextLimit || lines == 0 {
+		t.Fatalf("cut = %v, %d bytes, %d lines", cut, len(text), lines)
+	}
+	if note := screenNote(tree, lines, cut); !strings.Contains(note, "scroll and read_screen again") {
+		t.Fatalf("note = %q", note)
+	}
+	if note := screenNote(desktop.Tree{}, 0, false); !strings.Contains(note, "no text") {
+		t.Fatalf("empty note = %q", note)
 	}
 }
 

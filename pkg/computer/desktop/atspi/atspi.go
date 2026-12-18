@@ -23,8 +23,9 @@ const (
 	ifaceText       = "org.a11y.atspi.Text"
 	// callTimeout bounds one call: a hung app must not stall the read.
 	callTimeout = 2 * time.Second
-	// textChars is how much of a field's text is read.
-	textChars = 200
+	// textChars is how much of an element's text is read: a long chat
+	// message or paragraph whole.
+	textChars = 2000
 )
 
 // AT-SPI states (AtspiStateType), as bits of GetState's two words.
@@ -219,19 +220,23 @@ func (r *reader) walk(ref object, depth int) bool {
 	_ = r.call(ref, ifaceAccessible+".GetRoleName").Store(&role)
 	node := desktop.Node{Depth: depth, Role: role, Name: r.name(ref), Focused: states[stateFocused],
 		Disabled: states[stateFocusable] && !states[stateEnabled]}
-	if textual(role) {
-		var text string
-		if r.call(ref, ifaceText+".GetText", int32(0), int32(textChars)).Store(&text) == nil {
-			node.Value = text
-		}
+	// A field's text is what is in it; an element without a name, such as
+	// a paragraph, a chat message or a web page's text, says what it shows
+	// only through the Text interface.
+	if textual(role) || (node.Name == "" && !secret(role)) {
+		node.Value = r.text(ref)
 	}
-	if r.toScreen != nil {
-		var rect struct{ X, Y, Width, Height int32 }
-		if r.call(ref, ifaceComponent+".GetExtents", r.coord).Store(&rect) == nil && rect.Width > 0 && rect.Height > 0 {
-			node.Bounds = r.toScreen(image.Rect(int(rect.X), int(rect.Y), int(rect.X+rect.Width), int(rect.Y+rect.Height)))
+	// An element with nothing to say, a pane or a group, is only walked
+	// through: it would use up the limit and tell the reader nothing.
+	if node.Name != "" || node.Value != "" || node.Focused {
+		if r.toScreen != nil {
+			var rect struct{ X, Y, Width, Height int32 }
+			if r.call(ref, ifaceComponent+".GetExtents", r.coord).Store(&rect) == nil && rect.Width > 0 && rect.Height > 0 {
+				node.Bounds = r.toScreen(image.Rect(int(rect.X), int(rect.Y), int(rect.X+rect.Width), int(rect.Y+rect.Height)))
+			}
 		}
+		r.tree.Nodes = append(r.tree.Nodes, node)
 	}
-	r.tree.Nodes = append(r.tree.Nodes, node)
 	children, err := r.children(ref)
 	if err != nil {
 		return true
@@ -244,7 +249,19 @@ func (r *reader) walk(ref object, depth int) bool {
 	return true
 }
 
-// textual roles hold text worth reading; a password field is never read.
+// text is an element's text from the Text interface, at most textChars,
+// without the object replacement characters that stand for its child
+// elements; "" when it has none.
+func (r *reader) text(ref object) string {
+	var text string
+	if r.call(ref, ifaceText+".GetText", int32(0), int32(textChars)).Store(&text) != nil {
+		return ""
+	}
+	return strings.Join(strings.Fields(strings.ReplaceAll(text, "\uFFFC", " ")), " ")
+}
+
+// textual roles hold text worth reading besides their name: a field's
+// label is its name and what is typed in it its text.
 func textual(role string) bool {
 	switch strings.ToLower(role) {
 	case "entry", "text", "spin button", "combo box", "editbar", "paragraph":
@@ -252,3 +269,6 @@ func textual(role string) bool {
 	}
 	return false
 }
+
+// secret is a password field, whose text is never read.
+func secret(role string) bool { return strings.Contains(strings.ToLower(role), "password") }

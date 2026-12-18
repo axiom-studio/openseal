@@ -185,7 +185,16 @@ static void ax_walk(ax_tree *tree, AXUIElementRef element, int depth) {
 	}
 	node->focused = ax_bool(element, kAXFocusedAttribute, 0);
 	node->enabled = ax_bool(element, kAXEnabledAttribute, 1);
-	node->has_frame = ax_frame(element, node);
+	// An element with nothing to say, a group or a split view, is only
+	// walked through: it would use up the limit and tell the reader nothing.
+	if ((!node->name || !node->name[0]) && (!node->value || !node->value[0]) && !node->focused) {
+		free(node->role);
+		free(node->name);
+		free(node->value);
+		tree->count--;
+	} else {
+		node->has_frame = ax_frame(element, node);
+	}
 	CFTypeRef children = ax_copy(element, kAXChildrenAttribute);
 	if (!children) return;
 	if (CFGetTypeID(children) == CFArrayGetTypeID()) {

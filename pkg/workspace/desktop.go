@@ -84,10 +84,14 @@ const (
 	MaximumDisplays = 16
 	// DefaultScreenNodes and MaximumScreenNodes bound read_screen's
 	// maxNodes; ScreenTextBytes is the most of an element's name or value it
-	// returns.
-	DefaultScreenNodes = 300
+	// returns. ScreenLineBytes bounds one line of its text and
+	// ScreenTextLimit the whole text: about 4,000 tokens, a screen of a chat
+	// or a page, so reading a long one is read, scroll, read again.
+	DefaultScreenNodes = 500
 	MaximumScreenNodes = 1000
 	ScreenTextBytes    = 200
+	ScreenLineBytes    = 1000
+	ScreenTextLimit    = 16 << 10
 	// MaximumClicks bounds click's clicks (a triple click selects a line).
 	MaximumClicks = 3
 	// DefaultScrollAmount and MaximumScrollAmount bound scroll's amount, in
@@ -321,15 +325,22 @@ type ScreenNode struct {
 	Disabled bool   `json:"disabled,omitempty"`
 }
 
-// ReadScreenResult answers read_screen: the elements in tree order, each
-// with its depth below the window (or screen), at most maxNodes; Truncated
-// says there were more. Width, Height and Scale are the full screenshot
-// the positions are in.
+// ReadScreenResult answers read_screen. Text is what the screen says, in
+// reading order (the tree's): a "# " heading per window, then one line per
+// element with text, ending in its centre as @x,y in the last full
+// screenshot's pixels when it has one; at most ScreenTextLimit bytes. Nodes
+// are the elements besides plain text (buttons, links, fields, items) in
+// tree order, each with its depth below the window (or screen), at most
+// maxNodes elements read in all; Truncated says there were more. Note says
+// what was cut, or that the window shows no text this way. Width, Height
+// and Scale are the full screenshot the positions are in.
 type ReadScreenResult struct {
 	App       string       `json:"app,omitempty"`
 	Window    string       `json:"window,omitempty"`
+	Text      string       `json:"text"`
 	Nodes     []ScreenNode `json:"nodes"`
 	Truncated bool         `json:"truncated"`
+	Note      string       `json:"note,omitempty"`
 	Width     int          `json:"width"`
 	Height    int          `json:"height"`
 	Scale     float64      `json:"scale"`
@@ -422,10 +433,12 @@ func desktopDescription(op string) string {
 			"To read small text, take a screenshot of a region of the full one: it is captured again in more detail as a zoomed picture (view zoom), " +
 			"but coordinates still refer to the full screenshot, never to the zoomed picture."
 	case OpReadScreen:
-		return "Read what is on the person's screen as text: the elements of the focused window (or every window with scope screen) from the accessibility tree, " +
-			"each with its role, name, value and centre in the last full screenshot's pixels (no position where the computer cannot place them). Cheaper than a screenshot for finding buttons, fields and links; " +
-			"some apps expose little or no tree, so take a screenshot when the tree does not show what you need. " +
-			"When it fails because the focused app exposes no tree, don't call it again for that app: use screenshots."
+		return "Read what the person's screen says, as text, from the accessibility tree of the focused window (or every window with scope screen). " +
+			fmt.Sprintf("text is all the visible text in reading order, a line per element ending in its centre as @x,y in the last full screenshot's pixels, at most %d KB; ", ScreenTextLimit>>10) +
+			"nodes are the elements to act on (buttons, links, fields, items), each with its role, name, value and centre (no position where the computer cannot place them). " +
+			"This is how to read messages, chats, pages and documents: read_screen, then scroll and read_screen again for more; don't zoom in strip by strip. " +
+			"It is also cheaper than a screenshot for finding buttons, fields and links. " +
+			"Some apps expose little or no tree: when it fails because the focused app exposes no tree, don't call it again for that app: use screenshots."
 	case OpClick:
 		return "Click on the person's screen: an element by what it says with target, or a point with x and y. " + targetSentence +
 			"Otherwise " + pointSentence + "Set clicks to 2 for a double click and 3 to select a line; hold modifiers such as cmd or shift while clicking."
@@ -610,8 +623,8 @@ func desktopOutputSchema(op string) map[string]interface{} {
 			})},
 		})
 	case OpReadScreen:
-		return object([]interface{}{"nodes", "truncated", "width", "height", "scale"}, map[string]interface{}{
-			"app": str, "window": str, "truncated": boolean, "width": integer, "height": integer, "scale": number,
+		return object([]interface{}{"text", "nodes", "truncated", "width", "height", "scale"}, map[string]interface{}{
+			"app": str, "window": str, "text": str, "note": str, "truncated": boolean, "width": integer, "height": integer, "scale": number,
 			"nodes": map[string]interface{}{"type": "array", "items": object([]interface{}{"depth", "role"}, map[string]interface{}{
 				"depth": integer, "role": str, "name": str, "value": str, "x": integer, "y": integer,
 				"width": integer, "height": integer, "focused": boolean, "disabled": boolean,
