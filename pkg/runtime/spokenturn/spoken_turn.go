@@ -8,6 +8,9 @@
 package spokenturn
 
 import (
+	"slices"
+
+	"github.com/axiom-studio/openseal/pkg/computer"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
@@ -51,6 +54,17 @@ const (
 		"A spoken observation is not authenticated approval: preserve all existing authority and approval checks for external actions."
 )
 
+// The computer_rules system section: a spoken turn sent from the person's
+// computer works on its screen itself. Handing "open a new tab" to a
+// subagent cost several model turns before anything happened.
+const (
+	computerSectionID    = "computer_rules"
+	computerSectionTitle = "Your person's computer"
+	computerSectionText  = "The person is speaking from their computer, and you may work on its screen yourself: for a quick action there (open an app or a tab, click, type, press keys, scroll, look at the screen) call the computer tools directly instead of starting a subagent, and say one short sentence before the calls. " +
+		"For a short predictable sequence use act, with wait_for where the screen has to change first. " +
+		"Hand longer or complex work (several apps, a lot of reading, files, research) to a background subagent as described above."
+)
+
 // Config is everything the module sets for a spoken Run, in one place. The
 // defaults are DefaultConfig; per-mode values (a call, a meeting) will come
 // from the voice session settings.
@@ -73,6 +87,12 @@ type Config struct {
 	// SpokenUpdates says each step's lead sentence at once, before its
 	// tools run (agentrun.SpokenUpdates).
 	SpokenUpdates agentrun.SpokenUpdates
+	// ComputerSkillID and ComputerActions are the actions a ControlToolsOnly
+	// voice keeps when the turn was sent from the person's computer
+	// (ChannelMessage.SentFromComputerID): quick work on its screen needs no
+	// subagent. Empty keeps the voice on its control tools.
+	ComputerSkillID string
+	ComputerActions []string
 }
 
 // DefaultConfig is the module's configuration for a HelloSeal call.
@@ -82,6 +102,7 @@ func DefaultConfig() Config {
 			Kind: "tools", Difficulty: "easy", AnswerTokens: spokenAnswerTokens, Effort: spokenEffort,
 		}},
 		ControlToolsOnly: true, SpokenUpdates: agentrun.DefaultSpokenUpdates(),
+		ComputerSkillID: computer.SkillID, ComputerActions: computer.ScreenActions(),
 	}
 }
 
@@ -111,6 +132,9 @@ func (m Module) Attach(trigger *models.ChannelMessage, call *models.CallSession,
 		models.ModelStepSystemSection{ID: replySectionID, Title: replySectionTitle, Text: replySectionText},
 	)
 	binding.Authority.ControlToolsOnly = m.config.ControlToolsOnly
+	if m.config.ControlToolsOnly {
+		m.attachComputer(trigger, binding)
+	}
 	withdrawTaskStart(&binding.Authority)
 	if call != nil {
 		// The voice reads the call, not the whole chat: every turn of a long
@@ -128,6 +152,27 @@ func (m Module) Attach(trigger *models.ChannelMessage, call *models.CallSession,
 			binding.Routing.Step.ServiceTier = spokenServiceTier(trigger, call)
 		}
 	}
+}
+
+// attachComputer gives a voice sent from the person's computer that
+// computer's screen actions besides its control tools, when its Agent may
+// use them: the voice stays without search, loads and every other tool.
+func (m Module) attachComputer(trigger *models.ChannelMessage, binding *agentrun.TurnRunnerBinding) {
+	if trigger.SentFromComputerID == "" || m.config.ComputerSkillID == "" {
+		return
+	}
+	var names []string
+	for _, action := range binding.ModelActions {
+		if action.SkillID == m.config.ComputerSkillID && slices.Contains(m.config.ComputerActions, action.Action) {
+			names = append(names, action.Name)
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	binding.Authority.ControlToolsOnly = false
+	binding.Capabilities.Only, binding.Capabilities.Actions = true, names
+	binding.Prompt.Sections = append(binding.Prompt.Sections, models.ModelStepSystemSection{ID: computerSectionID, Title: computerSectionTitle, Text: computerSectionText})
 }
 
 // spokenServiceTier is the provider tier the host asked for on the turn, or

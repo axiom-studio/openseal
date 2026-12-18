@@ -69,6 +69,13 @@ func Actions() []string {
 	return append(actions, workspace.DesktopOps...)
 }
 
+// ScreenActions are the quick actions on a computer's screen: seeing it,
+// driving its pointer and keyboard, and list_computers to name it. A
+// spoken turn sent from the computer calls them itself.
+func ScreenActions() []string {
+	return append([]string{ListComputers}, workspace.DesktopOps...)
+}
+
 // Reads reports whether an action only reads the computer: list_computers,
 // the machine reads, present, which copies files into the chat but changes
 // nothing on the computer, and screenshot and read_screen, which only look
