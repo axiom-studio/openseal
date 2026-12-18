@@ -48,7 +48,15 @@ type Config struct {
 	HistoryMessages int
 	// ContextSections are the run_context sections the Run gets.
 	ContextSections []string
+	// Remote, when set, lets the Run's steps run on the computer the
+	// message was sent from: it returns the producer the binding uses in
+	// place of the one it has (remoteloop.Producer), or that one unchanged.
+	Remote RemoteSteps
 }
+
+// RemoteSteps picks a Reflex Run's step producer from the message it
+// answers and its narrowed binding.
+type RemoteSteps func(trigger *models.ChannelMessage, binding *agentrun.TurnRunnerBinding) agentrun.StepProducer
 
 // DefaultConfig is the module's configuration for HelloSeal.
 func DefaultConfig() Config {
@@ -88,6 +96,9 @@ func (m Module) Attach(trigger *models.ChannelMessage, _ *models.CallSession, bi
 	binding.Prompt.HistoryMessages = m.config.HistoryMessages
 	binding.Prompt.ContextSections = append([]string{}, m.config.ContextSections...)
 	binding.SpokenUpdates = nil
+	if m.config.Remote != nil && binding.Producer != nil {
+		binding.Producer = m.config.Remote(trigger, binding)
+	}
 }
 
 // narrowAuthority leaves a Reflex Run the control tools it needs to finish:

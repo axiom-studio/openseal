@@ -66,6 +66,9 @@ type TurnRunnerConfig struct {
 	// (at most MaximumConversationPlaces) so it reuses their ids instead of
 	// searching again. Nil leaves them out.
 	Places func(ctx context.Context, run *models.AgentRun) []runtimeconversation.Place
+	// ReflexRemote lets a Reflex Run's steps run on the computer its
+	// message came from (reflexturn.Config.Remote). Nil runs them here.
+	ReflexRemote reflexturn.RemoteSteps
 }
 
 func (c TurnRunnerConfig) normalize() (TurnRunnerConfig, error) {
@@ -129,7 +132,7 @@ func NewTurnRunner(
 		config: normalized, agentTurns: normalized.AgentTurns, now: models.ClockFrom(opts),
 		// Reflex follows the spoken turn: it narrows a Reflex call turn's
 		// voice further.
-		modules: []TurnModule{spokenturn.New(spokenturn.DefaultConfig()), reflexturn.New(reflexturn.DefaultConfig())},
+		modules: []TurnModule{spokenturn.New(spokenturn.DefaultConfig()), reflexturn.New(reflexConfig(normalized))},
 	}
 	if runs, ok := conversationStore.(models.RunCommandStore); ok {
 		runner.runs = agentrun.NewRunCommandService(runs, opts...)
@@ -154,6 +157,12 @@ func NewTurnRunner(
 		runner.activity = activity
 	}
 	return runner, nil
+}
+
+func reflexConfig(config TurnRunnerConfig) reflexturn.Config {
+	reflex := reflexturn.DefaultConfig()
+	reflex.Remote = config.ReflexRemote
+	return reflex
 }
 
 // conversationRunHasActingAgent reports whether a validated conversation Run

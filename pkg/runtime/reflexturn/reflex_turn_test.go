@@ -1,6 +1,7 @@
 package reflexturn
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -50,5 +51,29 @@ func TestReflexRulesAskForSilentSuccess(t *testing.T) {
 	}
 	if strings.Contains(sectionText, "a few words") {
 		t.Errorf("reflex rules still allow a few words before tool calls")
+	}
+}
+
+type namedProducer string
+
+func (namedProducer) Kind() models.StepProducerKind { return models.StepProducerModel }
+func (namedProducer) Produce(context.Context, agentrun.StepInput) (agentrun.StepOutput, error) {
+	return agentrun.StepOutput{}, nil
+}
+
+func TestRemoteReplacesOnlyAReflexRunsProducer(t *testing.T) {
+	config := DefaultConfig()
+	config.Remote = func(_ *models.ChannelMessage, binding *agentrun.TurnRunnerBinding) agentrun.StepProducer {
+		return namedProducer("remote")
+	}
+	reflex := &agentrun.TurnRunnerBinding{Producer: namedProducer("model")}
+	New(config).Attach(&models.ChannelMessage{RunMode: models.RunModeReflex}, nil, reflex)
+	if reflex.Producer != namedProducer("remote") {
+		t.Fatalf("reflex producer = %v, want the remote one", reflex.Producer)
+	}
+	standard := &agentrun.TurnRunnerBinding{Producer: namedProducer("model")}
+	New(config).Attach(&models.ChannelMessage{}, nil, standard)
+	if standard.Producer != namedProducer("model") {
+		t.Fatalf("standard producer = %v, want it unchanged", standard.Producer)
 	}
 }
