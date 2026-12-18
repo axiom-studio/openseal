@@ -4,6 +4,7 @@ package atspi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"strings"
@@ -96,10 +97,15 @@ func Read(ctx context.Context, screen bool, maxNodes int, positions bool) (deskt
 		}
 	}
 	if !screen && r.tree.Window == "" {
-		return r.tree, fmt.Errorf("no window has focus, or its app does not expose its accessibility tree; take a screenshot instead")
+		return r.tree, ErrNoTree
 	}
 	return r.tree, nil
 }
+
+// ErrNoTree is a read of the focused window that found none: no window has
+// focus, or its app exposes no accessibility tree. Chromium and Electron
+// apps build theirs only when accessibility was on as they started.
+var ErrNoTree = errors.New("the focused app exposes no accessibility tree (an app such as Chrome started before accessibility was on shows none until it restarts); take a screenshot instead")
 
 func (r *reader) call(ref object, method string, args ...interface{}) *dbus.Call {
 	ctx, cancel := context.WithTimeout(r.ctx, callTimeout)

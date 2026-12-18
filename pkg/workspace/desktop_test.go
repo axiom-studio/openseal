@@ -72,6 +72,17 @@ func TestDesktopOperationsDescribeCoordinatesForTheModel(t *testing.T) {
 	}
 }
 
+// read_screen and act's wait_for tell the model what to do when the focused
+// app exposes no accessibility tree, so it stops asking for one.
+func TestScreenTreeDescriptionsSayWhatToDoWithoutATree(t *testing.T) {
+	if text := desktopDescription(OpReadScreen); !strings.Contains(text, "exposes no tree, don't call it again for that app: use screenshots") {
+		t.Errorf("read_screen = %q", text)
+	}
+	if text := desktopDescription(OpAct); !strings.Contains(text, "exposes no accessibility tree") || !strings.Contains(text, "take a screenshot") {
+		t.Errorf("act = %q", text)
+	}
+}
+
 func TestOnlyClickAndKeyCanBeMarkedConsequential(t *testing.T) {
 	for _, operation := range DesktopOperations(ComputerTarget("computer", map[string]interface{}{"type": "string"})) {
 		properties := operation.InputSchema["properties"].(map[string]interface{})

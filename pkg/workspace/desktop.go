@@ -370,7 +370,8 @@ func desktopDescription(op string) string {
 	case OpReadScreen:
 		return "Read what is on the person's screen as text: the elements of the focused window (or every window with scope screen) from the accessibility tree, " +
 			"each with its role, name, value and centre in the last screenshot's pixels. Cheaper than a screenshot for finding buttons, fields and links; " +
-			"some apps expose little, so take a screenshot when the tree does not show what you need."
+			"some apps expose little or no tree, so take a screenshot when the tree does not show what you need. " +
+			"When it fails because the focused app exposes no tree, don't call it again for that app: use screenshots."
 	case OpClick:
 		return "Click at a point on the person's screen. " + pointSentence + "Set clicks to 2 for a double click and 3 to select a line; hold modifiers such as cmd or shift while clicking."
 	case OpMove:
@@ -391,7 +392,8 @@ func desktopDescription(op string) string {
 			"It is much faster than a call per step. Calls in the same turn run at the same time, so steps that must happen in order go in one act. "+
 			"Each step has an op (click, move, drag, scroll, type, key, wait or wait_for) and that action's arguments: x and y in the last screenshot's pixels, text, keys and so on; wait pauses ms milliseconds, at most %d. "+
 			"wait_for waits until an element whose name or value contains text (and whose role contains role, when given) is on screen, or is gone with gone true, reading the accessibility tree, for at most timeoutMs (default %d, at most %d); "+
-			"without text or role it waits for the screen to change and settle. Use wait_for between steps whose result you can predict, "+
+			"without text or role it waits for the screen to change and settle. An app that exposes no accessibility tree (read_screen says so) hides its text from wait_for: "+
+			"for it wait_for without text, then take a screenshot. Use wait_for between steps whose result you can predict, "+
 			"such as open an app, wait_for its window, a keyboard shortcut, type, return, wait_for the page title. "+
 			"Mark a step that sends, submits, deletes or pays consequential, as with click and key. At most %d steps; they stop at the first that fails, "+
 			"and success false with error says which, with the screenshot where they stopped.",
