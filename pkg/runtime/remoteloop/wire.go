@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/axiom-studio/openseal/pkg/capability"
+	"github.com/axiom-studio/openseal/pkg/computer/bridge"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/action"
 	"github.com/axiom-studio/openseal/pkg/runtime/control"
@@ -45,6 +46,11 @@ type Frame struct {
 	// Self names the remote among the host's machines; a call naming
 	// another one is the host's.
 	Self Self `json:"self"`
+	// Folders are the folders the person allowed on the remote when the
+	// host offered the lease: its file and command actions run inside
+	// them, checked as a bridge call's are. A change to them ends the
+	// lease.
+	Folders []bridge.Folder `json:"folders,omitempty"`
 	// ApprovalMode is the mode of the conversation the Run acts for, and
 	// ReviewChanges says the remote's own setting asks before every change.
 	// The remote runs only what the host's policy would run without asking
