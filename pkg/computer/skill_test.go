@@ -293,6 +293,20 @@ func TestBridgeRunsEveryActionButListComputers(t *testing.T) {
 	}
 }
 
+func TestAComputerRunsItsMachineAndScreenActionsInARunsSteps(t *testing.T) {
+	for _, action := range Actions() {
+		host := action == ListComputers || action == Present
+		if LoopOp(action) == host {
+			t.Errorf("LoopOp(%s) = %v", action, LoopOp(action))
+		}
+	}
+	for _, action := range []string{RunCommand, WriteFile, ReadFile, Click} {
+		if !LoopOp(action) {
+			t.Errorf("LoopOp(%s) = false", action)
+		}
+	}
+}
+
 func TestComputerBindingsHoldAConnection(t *testing.T) {
 	if !skill.BindingHoldsConnection(&skill.Binding{SkillID: SkillID}) {
 		t.Fatalf("a %s binding must count as a connection, so Team members and connection-free activations leave it out", SkillID)

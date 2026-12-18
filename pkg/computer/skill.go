@@ -91,6 +91,15 @@ func BridgeOp(action string) bool {
 	return action == Present || workspace.MachineOp(action) || workspace.DesktopOp(action)
 }
 
+// LoopOp reports whether a computer running a run's steps itself runs
+// action there: the machine operations, checked against the folders the
+// person allowed as a bridge call's are, and the desktop operations.
+// present uploads to a call the host queued and list_computers is the
+// host's, so both go back to the host.
+func LoopOp(action string) bool {
+	return workspace.MachineOp(action) || workspace.DesktopOp(action)
+}
+
 const (
 	// An action's timeout is its op's timeout plus DeadlineSlack twice: once
 	// for the deadline the host waits until, once more so the host's own
