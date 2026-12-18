@@ -126,6 +126,12 @@ type ProposeActionRequest struct {
 	// Execution ActionExecutionHost marks a nested call its host performs
 	// itself (see ProposeNestedHost); ActionExecutionLoop marks a loop call.
 	Execution models.ActionExecution
+	// ClaimLease, for a loop call the policy allows, records the call
+	// already running under WorkerID's call lease of this length, in the
+	// proposal's transaction: the loop executes it at once
+	// (Worker.ExecuteClaimedLoopCall) without a separate claim. A crash
+	// before dispatch leaves it as a claimed call whose lease expires.
+	ClaimLease time.Duration
 }
 
 type Coordinator struct {
@@ -486,6 +492,10 @@ func (c *Coordinator) createLoopProposal(ctx context.Context, req ProposeActionR
 	switch decision.Disposition {
 	case DispositionAllow:
 		call.Status = models.ActionCallStatusReady
+		if req.ClaimLease > 0 {
+			expires := now.Add(req.ClaimLease)
+			call.Status, call.LeaseOwner, call.LeaseExpiresAt, call.Attempt, call.StartedAt = models.ActionCallStatusRunning, req.WorkerID, &expires, 1, &now
+		}
 	case DispositionDeny:
 		call.Status = models.ActionCallStatusDenied
 		call.Error = decision.Reason
