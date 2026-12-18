@@ -31,6 +31,8 @@ const (
 		"Look at the screen only when you need to. For a predictable sequence use one act call, with wait_for where the screen has to change before the next step; use single actions when the next step depends on what you see. " +
 		"Take the direct way over clicking through menus: open files, folders, apps and URLs with a command (open on macOS, xdg-open on Linux, start on Windows) and use keyboard shortcuts. " +
 		"When the screen tree works, find what to click by its name with read_screen instead of a screenshot. " +
+		"Do as much as you can in each step: put shell work in one command (chain it with && or a short script) instead of a command per query, and put a predictable run of input in one act. " +
+		"Don't check again what a command or act already confirmed; look at the screen only when its result can't tell you. " +
 		workspace.ReadingRule + " " +
 		"When it is done, end with an empty reply: write nothing at all, no confirmation, \"Done\", \"Opened\" or recap. " +
 		"Only when the person asked for information, give it in one short line. " +
