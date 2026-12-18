@@ -206,6 +206,15 @@ static void ax_walk(ax_tree *tree, AXUIElementRef element, int depth) {
 	CFRelease(children);
 }
 
+// ax_expose asks app to build its accessibility tree. Apps built on
+// Chromium, Electron's among them, build it only for assistive technology
+// that asks: VoiceOver, or a client setting AXManualAccessibility, which
+// unlike AXEnhancedUserInterface changes nothing else about the app. Other
+// apps refuse the attribute, which is fine.
+static void ax_expose(AXUIElementRef app) {
+	AXUIElementSetAttributeValue(app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
+}
+
 // ax_read reads the focused window, or every app with a window on screen
 // (from the window list, front to back). It returns 0, or 2 when nothing
 // has focus.
@@ -219,6 +228,7 @@ static int ax_read(int screen, int limit, ax_tree *tree, char **app_name, char *
 		CFTypeRef app = ax_copy(system, kAXFocusedApplicationAttribute);
 		CFRelease(system);
 		if (!app) return 2;
+		ax_expose((AXUIElementRef)app);
 		*app_name = ax_string((AXUIElementRef)app, kAXTitleAttribute);
 		CFTypeRef window = ax_copy((AXUIElementRef)app, kAXFocusedWindowAttribute);
 		CFRelease(app);
@@ -247,6 +257,7 @@ static int ax_read(int screen, int limit, ax_tree *tree, char **app_name, char *
 		if (known || seen_count == 64) continue;
 		seen[seen_count++] = pid;
 		AXUIElementRef app = AXUIElementCreateApplication(pid);
+		ax_expose(app);
 		ax_walk(tree, app, 0);
 		CFRelease(app);
 	}
