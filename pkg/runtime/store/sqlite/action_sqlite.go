@@ -303,6 +303,9 @@ func (s *Store) ListActionCalls(ctx context.Context, filter models.ActionFilter)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if filter.WithoutModelMedia {
+		models.DropModelMedia(result)
+	}
 	return pageActionCalls(result, filter.Offset, filter.Limit), nil
 }
 

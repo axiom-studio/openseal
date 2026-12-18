@@ -99,7 +99,7 @@ func LoadGovernedToolViews(ctx context.Context, store models.ActionStore, scope 
 	if store == nil || path == nil || runID == "" {
 		return nil, nil
 	}
-	listed, err := agentrun.ListAllRunActionHistory(ctx, store, scope, runID)
+	listed, err := agentrun.ListRunActionOutcomes(ctx, store, scope, runID)
 	if err != nil {
 		return nil, err
 	}

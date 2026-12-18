@@ -28,12 +28,23 @@ const runActionHistoryPage = 500
 // ListAllRunActionHistory pages through the Run's terminal calls, oldest
 // first, until a short page; Runs are unbounded, so one page is not enough.
 func ListAllRunActionHistory(ctx context.Context, store models.ActionStore, scope models.Scope, runID string) ([]*models.ActionCall, error) {
+	return listRunActionHistory(ctx, store, models.ActionFilter{Scope: scope, RunID: runID})
+}
+
+// ListRunActionOutcomes is ListAllRunActionHistory without the images the
+// calls showed the model (ActionFilter.WithoutModelMedia): what the loop's
+// guards read on every step of a desktop run, whose history is mostly
+// screenshots.
+func ListRunActionOutcomes(ctx context.Context, store models.ActionStore, scope models.Scope, runID string) ([]*models.ActionCall, error) {
+	return listRunActionHistory(ctx, store, models.ActionFilter{Scope: scope, RunID: runID, WithoutModelMedia: true})
+}
+
+func listRunActionHistory(ctx context.Context, store models.ActionStore, filter models.ActionFilter) ([]*models.ActionCall, error) {
 	var all []*models.ActionCall
+	filter.Status, filter.Limit = runActionHistoryStatuses, runActionHistoryPage
 	for offset := 0; ; offset += runActionHistoryPage {
-		page, err := store.ListActionCalls(ctx, models.ActionFilter{
-			Scope: scope, RunID: runID, Status: runActionHistoryStatuses,
-			Limit: runActionHistoryPage, Offset: offset,
-		})
+		filter.Offset = offset
+		page, err := store.ListActionCalls(ctx, filter)
 		if err != nil {
 			return nil, err
 		}

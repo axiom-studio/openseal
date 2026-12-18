@@ -457,6 +457,24 @@ type ActionFilter struct {
 	Status []ActionCallStatus
 	Limit  int
 	Offset int
+	// WithoutModelMedia leaves output.modelMedia (a screenshot's base64
+	// image, most of a desktop call's size) out of each call, for readers
+	// that only need a call's outcome.
+	WithoutModelMedia bool
+}
+
+// ActionOutputModelMedia is the output field of an action call that holds
+// the image the model is shown (workspace.ModelMedia).
+const ActionOutputModelMedia = "modelMedia"
+
+// DropModelMedia removes output.modelMedia from calls, for a store that
+// cannot leave it out of its read (ActionFilter.WithoutModelMedia).
+func DropModelMedia(calls []*ActionCall) {
+	for _, call := range calls {
+		if call != nil && call.Output != nil {
+			delete(call.Output, ActionOutputModelMedia)
+		}
+	}
 }
 
 type ApprovalFilter struct {

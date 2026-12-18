@@ -255,7 +255,13 @@ func (s *Store) ListActionCalls(ctx context.Context, filter models.ActionFilter)
 	if err := filter.Scope.Validate(); err != nil {
 		return nil, err
 	}
-	query := `SELECT payload FROM ` + s.table("action_calls") + ` WHERE scope_kind = $1 AND scope_id = $2`
+	column := `payload`
+	if filter.WithoutModelMedia {
+		// Postgres drops the image before the row leaves the database, so
+		// neither the transfer nor the decode pays for it.
+		column = `payload #- '{output,` + models.ActionOutputModelMedia + `}'`
+	}
+	query := `SELECT ` + column + ` FROM ` + s.table("action_calls") + ` WHERE scope_kind = $1 AND scope_id = $2`
 	args := []interface{}{filter.Scope.Kind, filter.Scope.ID}
 	if filter.RunID != "" {
 		args = append(args, filter.RunID)

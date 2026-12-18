@@ -913,6 +913,9 @@ func (c *KernelHTTPClient) ListActionCalls(ctx context.Context, filter models.Ac
 	if err := c.do(ctx, http.MethodGet, "/api/v1/action-calls?"+query.Encode(), nil, "", &calls); err != nil {
 		return nil, err
 	}
+	if filter.WithoutModelMedia {
+		models.DropModelMedia(calls)
+	}
 	return calls, nil
 }
 
