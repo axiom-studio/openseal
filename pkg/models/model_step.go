@@ -114,10 +114,6 @@ type ModelStepRoutingStep struct {
 	// name ("none"); Automatic then routes only to models that offer it.
 	// "" lets Automatic choose the effort.
 	Effort string `json:"effort,omitempty"`
-	// FixedModelEffort holds Effort on an Agent's fixed model too: the
-	// host runs that model at Effort, or at its lowest effort when it
-	// offers no such one. false leaves a fixed model at its own effort.
-	FixedModelEffort bool `json:"fixedModelEffort,omitempty"`
 	// ServiceTier is the provider processing tier the steps ask for
 	// ("priority": faster first tokens at a higher price); "" keeps the
 	// provider's default.
