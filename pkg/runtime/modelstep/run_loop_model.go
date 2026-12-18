@@ -281,7 +281,7 @@ func (p *Producer) render(ctx context.Context, in agentrun.StepInput, prepared m
 	}
 	rootSessionID := path.RootSessionID()
 	if in.Binding != nil {
-		path = HistoryFrom(path, in.Binding.Prompt.HistoryFromMessageID)
+		path = StepHistory(path, in.Binding.Prompt)
 	}
 	opts := SessionRenderOptions{
 		Artifacts: p.Media.Artifacts, Content: p.Media.Content, Actions: p.sessions,

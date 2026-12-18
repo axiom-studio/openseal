@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/axiom-studio/openseal/pkg/models"
+	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/artifactcatalog"
 )
 
@@ -130,6 +131,13 @@ func HistoryFrom(path *models.AgentSessionPath, messageID string) *models.AgentS
 		}
 	}
 	return path
+}
+
+// StepHistory is the part of path a step's model reads: from the binding's
+// HistoryFromMessageID, and only its last HistoryMessages messages when the
+// binding sets them. The preparer and the producer both send this window.
+func StepHistory(path *models.AgentSessionPath, prompt agentrun.PromptContribution) *models.AgentSessionPath {
+	return HistoryLastMessages(HistoryFrom(path, prompt.HistoryFromMessageID), prompt.HistoryMessages)
 }
 
 // HistoryLastMessages starts path at its n-th newest channel message entry,

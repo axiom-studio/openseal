@@ -146,7 +146,7 @@ func (p *CatalogModelStepPreparer) PrepareModelStep(ctx context.Context, in agen
 		req.Purpose = models.ModelStepPurposeExplanation
 		req.Tools = nil
 	}
-	history := modelstep.HistoryLastMessages(modelstep.HistoryFrom(in.Path, binding.Prompt.HistoryFromMessageID), binding.Prompt.HistoryMessages)
+	history := modelstep.StepHistory(in.Path, binding.Prompt)
 	entries, err := modelstep.ProjectSessionPath(ctx, history, p.config.Render)
 	if err != nil {
 		return models.ModelStepRequest{}, err

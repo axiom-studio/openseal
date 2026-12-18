@@ -286,3 +286,31 @@ func TestModelStepProducerStepIdentityMismatchIsConfigurationError(t *testing.T)
 		t.Fatalf("sessionless step err = %v, host calls %d -> %d", err, calls, len(f.host.requests))
 	}
 }
+
+// A binding that keeps only the last messages (a Reflex Run) gets the same
+// window from the producer's render as from its preparer.
+func TestModelStepProducerSendsTheBindingsHistoryWindow(t *testing.T) {
+	f := newModelProducerFixture(t)
+	render := modelsteptest.NewRenderFixture(t, "lane")
+	first := render.User("run-1", "open the downloads folder")
+	first.User.MessageID = "message-1"
+	render.Assistant("run-1", "step-0")
+	second := render.User("run-1", "now sort it by date")
+	second.User.MessageID = "message-2"
+	f.store.path = render.Path()
+
+	in := f.in
+	in.Path, in.Session = f.store.path, f.store.path.Session
+	in.Binding = &agentrun.TurnRunnerBinding{DefinitionID: "def-1", DefinitionVersion: "1",
+		Prompt: agentrun.PromptContribution{HistoryMessages: 1}}
+	req, _ := f.produce(t, context.Background(), in)
+	if len(req.Entries) != 1 || req.Entries[0].Type != models.SessionEntryUser {
+		t.Fatalf("entries = %v, want only the newest message", modelsteptest.RenderIDs(req.Entries))
+	}
+
+	in.Binding.Prompt.HistoryMessages = 0
+	req, _ = f.produce(t, context.Background(), in)
+	if len(req.Entries) != 3 {
+		t.Fatalf("entries = %v, want the whole path without a window", modelsteptest.RenderIDs(req.Entries))
+	}
+}
