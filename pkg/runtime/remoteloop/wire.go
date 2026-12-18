@@ -57,10 +57,22 @@ type Frame struct {
 	// (RunsWithoutAsking) and hands the rest back before running it.
 	ApprovalMode  models.ConversationApprovalMode `json:"approvalMode,omitempty"`
 	ReviewChanges bool                            `json:"reviewChanges,omitempty"`
+	// Trigger is the message the Run answers, as it was when the host
+	// offered the lease.
+	Trigger Trigger `json:"trigger,omitempty"`
 	// ImageInput reports whether the model takes pictures.
 	ImageInput bool `json:"imageInput"`
 	// MaxSteps bounds the steps the remote runs before it hands back.
 	MaxSteps int `json:"maxSteps"`
+}
+
+// Trigger is the message a Run answers. Provisional says its words were
+// posted before the speaker finished (a call turn sent on a stable
+// partial): what they want may still change, so the remote holds whatever
+// can't be taken back until the turn is confirmed or later words arrive.
+type Trigger struct {
+	MessageID   string `json:"messageId,omitempty"`
+	Provisional bool   `json:"provisional,omitempty"`
 }
 
 // ToolAction is a tool of the frame and the governed action behind it.
@@ -224,6 +236,12 @@ type Messages struct {
 	LeaseID  string                        `json:"leaseId"`
 	Messages []models.AgentRunIntervention `json:"messages"`
 }
+
+// NotRunError is a call the remote's own policy did not run (Calls.Run):
+// the step records it as not run and the model is told Reason.
+type NotRunError struct{ Reason string }
+
+func (e *NotRunError) Error() string { return e.Reason }
 
 // CallResult is one call's outcome as the computer's bridge reports it.
 type CallResult struct {

@@ -12,7 +12,8 @@ import (
 )
 
 // Calls runs one governed action on the remote machine and returns its
-// output as the host would store it, or the failure the model is shown.
+// output as the host would store it, or the failure the model is shown. A
+// *NotRunError says the remote's own policy did not run it.
 type Calls interface {
 	Run(ctx context.Context, runID string, action string, input map[string]interface{}) (map[string]interface{}, error)
 }
@@ -254,6 +255,11 @@ func (d *Driver) run(ctx context.Context, frame *Frame, call models.ModelToolCal
 		return result
 	}
 	output, err := d.Calls.Run(ctx, frame.RunID, action.Action, action.ActionInput(input.Arguments))
+	var notRun *NotRunError
+	if errors.As(err, &notRun) {
+		result.Error, result.NotRun = notRun.Reason, true
+		return result
+	}
 	if err != nil {
 		result.Error = err.Error()
 		return result

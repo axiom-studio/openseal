@@ -85,6 +85,32 @@ func Reads(action string) bool {
 	return action == ListComputers || action == Present || workspace.MachineOpReads(action) || workspace.DesktopOpReads(action)
 }
 
+// Consequential reports whether action with input may do what can't be
+// taken back: a command or a change to files, or a click or key the model
+// marked consequential (it sends, submits, deletes or pays), alone or as a
+// step of act. Seeing the screen, moving, scrolling and typing are not. A
+// computer running a run's steps holds these while the person is still
+// saying what they want.
+func Consequential(action string, input map[string]interface{}) bool {
+	if workspace.MachineOp(action) {
+		return !workspace.MachineOpReads(action)
+	}
+	switch action {
+	case workspace.OpClick, workspace.OpKey:
+		marked, _ := input["consequential"].(bool)
+		return marked
+	case workspace.OpAct:
+		steps, _ := input["steps"].([]interface{})
+		for _, step := range steps {
+			fields, _ := step.(map[string]interface{})
+			if marked, _ := fields["consequential"].(bool); marked {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // BridgeOp reports whether the bridge runs action: every action but
 // list_computers, which the host answers.
 func BridgeOp(action string) bool {

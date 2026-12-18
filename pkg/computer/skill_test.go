@@ -375,3 +375,25 @@ func TestCallTimeoutFollowsTheCommand(t *testing.T) {
 		t.Errorf("present = %v", got)
 	}
 }
+
+func TestConsequentialHoldsOnlyWhatCantBeTakenBack(t *testing.T) {
+	cases := []struct {
+		action string
+		input  map[string]interface{}
+		want   bool
+	}{
+		{workspace.OpScreenshot, nil, false},
+		{workspace.OpType, map[string]interface{}{"text": "hello"}, false},
+		{workspace.OpClick, map[string]interface{}{"x": 1.0, "y": 2.0}, false},
+		{workspace.OpClick, map[string]interface{}{"consequential": true}, true},
+		{workspace.OpKey, map[string]interface{}{"keys": "enter", "consequential": true}, true},
+		{workspace.OpAct, map[string]interface{}{"steps": []interface{}{map[string]interface{}{"op": "type"}, map[string]interface{}{"op": "key", "consequential": true}}}, true},
+		{workspace.OpAct, map[string]interface{}{"steps": []interface{}{map[string]interface{}{"op": "type"}}}, false},
+		{RunCommand, map[string]interface{}{"command": "ls"}, true},
+	}
+	for _, c := range cases {
+		if got := Consequential(c.action, c.input); got != c.want {
+			t.Errorf("Consequential(%s, %v) = %v, want %v", c.action, c.input, got, c.want)
+		}
+	}
+}
