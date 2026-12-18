@@ -52,7 +52,7 @@ func TestDesktopOperationsDescribeCoordinatesForTheModel(t *testing.T) {
 		if operation.InputSchema["additionalProperties"] != false || operation.OutputSchema == nil {
 			t.Errorf("%s must have a closed input and an output schema", operation.Op)
 		}
-		if _, ok := properties["x"]; ok && !strings.Contains(operation.Description, "pixels of the last screenshot") {
+		if _, ok := properties["x"]; ok && !strings.Contains(operation.Description, "pixels of the last full screenshot") {
 			t.Errorf("%s takes x but does not say which pixels", operation.Op)
 		}
 	}
@@ -122,8 +122,33 @@ func TestInputActionsOfferTheScreenshotAfterThem(t *testing.T) {
 		if !offered || !returned || !strings.Contains(operation.Description, "screenshot of the screen after it") {
 			t.Errorf("%s: screenshot offered %v, returned %v, described %q", operation.Op, offered, returned, operation.Description)
 		}
-		if _, ok := output["display"]; !ok {
-			t.Errorf("%s: output lacks display, the key its picture is superseded by", operation.Op)
+		for _, key := range []string{"display", "view"} {
+			if _, ok := output[key]; !ok {
+				t.Errorf("%s: output lacks %s, a key its picture is superseded by", operation.Op, key)
+			}
+		}
+	}
+}
+
+// A zoomed region never becomes the space coordinates are in, and every
+// description that takes coordinates or a region says so.
+func TestRegionsAndCoordinatesStayInTheFullScreenshot(t *testing.T) {
+	operations := DesktopOperations(ComputerTarget("computer", map[string]interface{}{"type": "string"}))
+	screenshot := operations[0]
+	if !strings.Contains(screenshot.Description, "coordinates still refer to the full screenshot") {
+		t.Errorf("screenshot must say a region keeps coordinates in the full screenshot: %q", screenshot.Description)
+	}
+	region := screenshot.InputSchema["properties"].(map[string]interface{})["region"].(map[string]interface{})
+	if description, _ := region["description"].(string); !strings.Contains(description, "last full screenshot") || !strings.Contains(description, "never a zoomed") {
+		t.Errorf("region must be in the full screenshot's pixels: %q", description)
+	}
+	view := screenshot.OutputSchema["properties"].(map[string]interface{})["view"].(map[string]interface{})
+	if values := view["enum"].([]interface{}); len(values) != 2 || values[0] != ViewFull || values[1] != ViewZoom {
+		t.Errorf("view = %v", values)
+	}
+	for _, operation := range operations {
+		if strings.Contains(operation.Description, "last screenshot") {
+			t.Errorf("%s still names the last screenshot, which may be a zoom: %q", operation.Op, operation.Description)
 		}
 	}
 }

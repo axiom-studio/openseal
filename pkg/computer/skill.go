@@ -248,16 +248,19 @@ func SkillDefinition() *skill.Definition {
 		// The same change again is a next step, as on the secure VM: a
 		// second click on the same spot is no duplicate.
 		action.Repeatable = operation.Repeatable
-		// Only the newest picture of a display stays an image in the
+		// Only the newest full picture of a display stays an image in the
 		// model's view, whether a screenshot or an input action took it;
 		// older ones become a one-line note. Coordinates are in the newest
 		// one anyway, and each picture is most of a step's input. An input
-		// action's result keeps what it did; only its picture goes.
+		// action's result keeps what it did; only its picture goes. The
+		// view is part of the key: a zoomed region replaces only the zoom
+		// before it, so the full picture coordinates refer to stays.
+		keys := []string{"display", "view"}
 		switch {
 		case operation.Op == Screenshot:
-			action.Supersedes = &skill.ResultSupersession{KeyFields: []string{"display"}, Group: ScreenGroup}
+			action.Supersedes = &skill.ResultSupersession{KeyFields: keys, Group: ScreenGroup}
 		case workspace.DesktopOp(operation.Op) && !operation.Reads:
-			action.Supersedes = &skill.ResultSupersession{KeyFields: []string{"display"}, Group: ScreenGroup, ImagesOnly: true}
+			action.Supersedes = &skill.ResultSupersession{KeyFields: keys, Group: ScreenGroup, ImagesOnly: true}
 		}
 		actions[operation.Op] = action
 	}

@@ -221,14 +221,18 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 }
 
 // A screenshot reaches the model as an image (modelMedia), and only the
-// newest picture of a display stays one, whether a screenshot or an input
-// action took it: older screenshots become a one-line note, and older
-// input results keep what they did without their picture.
-func TestScreenshotIsModelMediaSupersededByDisplay(t *testing.T) {
+// newest full picture of a display stays one, whether a screenshot or an
+// input action took it: older screenshots become a one-line note, and
+// older input results keep what they did without their picture. A zoomed
+// region is keyed apart, so it never hides the full picture coordinates
+// refer to.
+func TestScreenshotIsModelMediaSupersededByDisplayAndView(t *testing.T) {
+	keyed := func(s *skill.ResultSupersession) bool {
+		return s != nil && len(s.KeyFields) == 2 && s.KeyFields[0] == "display" && s.KeyFields[1] == "view"
+	}
 	action := SkillDefinition().Actions[Screenshot]
-	if action.Supersedes == nil || len(action.Supersedes.KeyFields) != 1 || action.Supersedes.KeyFields[0] != "display" ||
-		action.Supersedes.Group != ScreenGroup || action.Supersedes.ImagesOnly {
-		t.Fatalf("screenshot supersedes = %+v, want keyed by display in the screen group", action.Supersedes)
+	if !keyed(action.Supersedes) || action.Supersedes.Group != ScreenGroup || action.Supersedes.ImagesOnly {
+		t.Fatalf("screenshot supersedes = %+v, want keyed by display and view in the screen group", action.Supersedes)
 	}
 	output := asMap(t, workspace.ScreenshotResult{ModelMedia: workspace.ModelMedia{MediaType: "image/png", ContentBase64: "aGk="}, Width: 1, Height: 1, Scale: 1})
 	media, _ := output["modelMedia"].(map[string]interface{})
@@ -240,7 +244,7 @@ func TestScreenshotIsModelMediaSupersededByDisplay(t *testing.T) {
 		switch {
 		case name == Screenshot:
 		case workspace.DesktopOp(name) && !Reads(name):
-			if supersedes == nil || supersedes.Group != ScreenGroup || !supersedes.ImagesOnly || supersedes.KeyFields[0] != "display" {
+			if !keyed(supersedes) || supersedes.Group != ScreenGroup || !supersedes.ImagesOnly {
 				t.Errorf("%s supersedes = %+v, want only its picture, in the screen group", name, supersedes)
 			}
 		case supersedes != nil:

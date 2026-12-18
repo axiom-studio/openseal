@@ -97,8 +97,9 @@ type Desktop struct {
 // screenControl runs the desktop operations (workspace.DesktopOps) on this
 // computer's screen, one at a time: there is one pointer. It opens the
 // desktop on first use, and again after a failed open (the person may log
-// in to the desktop later), and keeps the last screenshot's view, so the x
-// and y of later calls are read in that screenshot's pixels.
+// in to the desktop later), and keeps the last full screenshot's view, so
+// the x and y of later calls are read in that screenshot's pixels. A
+// region screenshot is only a zoomed picture: it leaves the view alone.
 type screenControl struct {
 	open    func() (Desktop, error)
 	confirm Confirmer
@@ -106,7 +107,9 @@ type screenControl struct {
 	mu      sync.Mutex
 	opened  bool
 	desktop Desktop
-	view    *view
+	// view is the last full screenshot's; region screenshots never
+	// replace it.
+	view *view
 	// shotSize is the maxWidth and maxHeight the last whole-display
 	// screenshot asked for (0 for the default); the screenshot after an
 	// input action is taken at the same size.
@@ -156,7 +159,7 @@ func (v view) scale() float64 { return float64(v.area.Dx()) / float64(v.width) }
 // centre of the area that pixel shows.
 func (v view) toScreen(x, y int) (image.Point, error) {
 	if x < 0 || y < 0 || x >= v.width || y >= v.height {
-		return image.Point{}, callError(bridge.ErrorFailed, fmt.Sprintf("%d,%d is outside the last screenshot, which is %d×%d pixels; x must be 0–%d and y 0–%d.",
+		return image.Point{}, callError(bridge.ErrorFailed, fmt.Sprintf("%d,%d is outside the full screenshot, which is %d×%d pixels; x must be 0–%d and y 0–%d (coordinates are never in a zoomed region's pixels).",
 			x, y, v.width, v.height, v.width-1, v.height-1))
 	}
 	return image.Pt(
@@ -180,8 +183,8 @@ func fit(size image.Point, maxWidth, maxHeight int) (int, int) {
 	return max(1, int(math.Round(float64(size.X)*ratio))), max(1, int(math.Round(float64(size.Y)*ratio)))
 }
 
-// current is the last screenshot's view; before any, the one a default
-// screenshot of the primary display has.
+// current is the last full screenshot's view; before any, the one a
+// default screenshot of the primary display has.
 func (s *screenControl) current(ctx context.Context) (view, error) {
 	if s.view != nil {
 		return *s.view, nil
@@ -397,19 +400,19 @@ func (s *screenControl) screenshot(ctx context.Context, in workspace.ScreenshotI
 		return workspace.ScreenshotResult{}, errors.New("this computer reports no display")
 	}
 	var area image.Rectangle
+	var full view
 	index := 0
 	switch {
 	case in.Region != nil && in.Display != nil:
-		return workspace.ScreenshotResult{}, callError(bridge.ErrorFailed, "Give display or region, not both: a region is part of the last screenshot, on its display.")
+		return workspace.ScreenshotResult{}, callError(bridge.ErrorFailed, "Give display or region, not both: a region is part of the last full screenshot, on its display.")
 	case in.Region != nil:
-		last, err := s.current(ctx)
-		if err != nil {
+		if full, err = s.current(ctx); err != nil {
 			return workspace.ScreenshotResult{}, err
 		}
-		if area, err = last.region(*in.Region); err != nil {
+		if area, err = full.region(*in.Region); err != nil {
 			return workspace.ScreenshotResult{}, err
 		}
-		index = last.display
+		index = full.display
 	default:
 		if in.Display != nil {
 			index = *in.Display
@@ -434,7 +437,6 @@ func (s *screenControl) screenshot(ctx context.Context, in workspace.ScreenshotI
 		return workspace.ScreenshotResult{}, err
 	}
 	shown := view{area: area, width: width, height: height, display: index}
-	s.view = &shown
 	result := workspace.ScreenshotResult{
 		ModelMedia: workspace.ModelMedia{MediaType: mediaType, ContentBase64: base64.StdEncoding.EncodeToString(data)},
 		Width:      width,
@@ -442,12 +444,32 @@ func (s *screenControl) screenshot(ctx context.Context, in workspace.ScreenshotI
 		Scale:      math.Round(shown.scale()*1000) / 1000,
 		Display:    index,
 		Displays:   make([]workspace.Display, len(displays)),
-		Note:       fmt.Sprintf("click, move, drag and scroll take x 0–%d and y 0–%d in this screenshot's pixels until the next screenshot.", width-1, height-1),
+		View:       workspace.ViewFull,
+		Note:       fullNote(width, height),
+	}
+	if in.Region != nil {
+		region := *in.Region
+		result.View, result.Region, result.Note = workspace.ViewZoom, &region, zoomNote(region, full)
+	} else {
+		s.view = &shown
 	}
 	for i, display := range displays {
 		result.Displays[i] = workspace.Display{Index: i, Width: display.Bounds.Dx(), Height: display.Bounds.Dy(), Primary: display.Primary}
 	}
 	return result, nil
+}
+
+// fullNote says what a full screenshot's pixels are for.
+func fullNote(width, height int) string {
+	return fmt.Sprintf("click, move, drag, scroll, act steps and screenshot regions take x 0–%d and y 0–%d in this screenshot's pixels until the next full screenshot.", width-1, height-1)
+}
+
+// zoomNote says a region screenshot is only a closer look: coordinates
+// stay in the full screenshot it was taken from.
+func zoomNote(region workspace.Region, full view) string {
+	return fmt.Sprintf("Zoomed view of x %d–%d, y %d–%d of the full screenshot; coordinates still refer to the full screen (%d×%d): "+
+		"click, move, drag, scroll, act steps and regions use the full screenshot's pixels, not this picture's.",
+		region.X, region.X+region.Width-1, region.Y, region.Y+region.Height-1, full.width, full.height)
 }
 
 // scaleTo is picture at width × height. A picture already that size is
@@ -501,10 +523,10 @@ func boxShrink(picture *image.RGBA, factor int) *image.RGBA {
 	return out
 }
 
-// region is the screen area a region of this screenshot shows.
+// region is the screen area a region of this full screenshot shows.
 func (v view) region(r workspace.Region) (image.Rectangle, error) {
 	if r.Width < 1 || r.Height < 1 || r.X < 0 || r.Y < 0 || r.X+r.Width > v.width || r.Y+r.Height > v.height {
-		return image.Rectangle{}, callError(bridge.ErrorFailed, fmt.Sprintf("The region must lie inside the last screenshot, which is %d×%d pixels.", v.width, v.height))
+		return image.Rectangle{}, callError(bridge.ErrorFailed, fmt.Sprintf("The region must lie inside the full screenshot, which is %d×%d pixels; regions are always in its pixels, never a zoomed picture's.", v.width, v.height))
 	}
 	at := func(x, y int) image.Point {
 		return image.Pt(

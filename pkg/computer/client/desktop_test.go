@@ -111,12 +111,14 @@ func TestScreenshotStatesItsScaleAndClicksUseItsPixels(t *testing.T) {
 		"key shift false", "key cmd false")
 
 	result = desktopCall(t, s, workspace.OpClick, map[string]any{"x": 1280, "y": 0})
-	if result.OK || !strings.Contains(result.Error.Message, "outside the last screenshot") {
+	if result.OK || !strings.Contains(result.Error.Message, "outside the full screenshot") {
 		t.Fatalf("click outside = %+v", result)
 	}
 }
 
-func TestRegionScreenshotZoomsAndMovesTheCoordinates(t *testing.T) {
+// A region screenshot is a zoomed picture only: clicks, later regions and
+// act steps stay in the full screenshot's pixels, even after two zooms.
+func TestRegionScreenshotZoomsButCoordinatesStayFull(t *testing.T) {
 	s, fake := newFakeScreen()
 	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
 	result := desktopCall(t, s, workspace.OpScreenshot, map[string]any{"region": map[string]any{"x": 100, "y": 100, "width": 200, "height": 100}, "format": "png"})
@@ -131,8 +133,30 @@ func TestRegionScreenshotZoomsAndMovesTheCoordinates(t *testing.T) {
 	if shot.Width != 400 || shot.Height != 200 || shot.Scale != 1 || shot.ModelMedia.MediaType != "image/png" {
 		t.Fatalf("region screenshot = %+v", shot)
 	}
+	if shot.View != workspace.ViewZoom || shot.Region == nil || *shot.Region != (workspace.Region{X: 100, Y: 100, Width: 200, Height: 100}) ||
+		!strings.Contains(shot.Note, "coordinates still refer to the full screen (1280×800)") {
+		t.Fatalf("region screenshot view = %q, region %+v, note %q", shot.View, shot.Region, shot.Note)
+	}
 	desktopCall(t, s, workspace.OpMove, map[string]any{"x": 0, "y": 0})
-	fake.took(t, "move 200,200")
+	fake.took(t, "move 1,1")
+
+	// A second region outside the first zoom's 400×200 but inside the full
+	// 1280×800 screenshot is read in the full screenshot's pixels.
+	result = desktopCall(t, s, workspace.OpScreenshot, map[string]any{"region": map[string]any{"x": 1000, "y": 600, "width": 280, "height": 200}})
+	if !result.OK {
+		t.Fatalf("second region = %+v", result.Error)
+	}
+	if got := fake.captured[len(fake.captured)-1]; got != image.Rect(2000, 1200, 2560, 1600) {
+		t.Fatalf("second region captured %v", got)
+	}
+	result = desktopCall(t, s, workspace.OpAct, map[string]any{"screenshot": false, "steps": []map[string]any{{"op": "click", "x": 1279, "y": 799}}})
+	if !result.OK {
+		t.Fatalf("act after zooms = %+v", result.Error)
+	}
+	result = desktopCall(t, s, workspace.OpScreenshot, map[string]any{"region": map[string]any{"x": 1200, "y": 700, "width": 100, "height": 50}})
+	if result.OK || !strings.Contains(result.Error.Message, "inside the full screenshot, which is 1280×800 pixels") {
+		t.Fatalf("region past the full screenshot = %+v", result)
+	}
 
 	result = desktopCall(t, s, workspace.OpScreenshot, map[string]any{"display": 1, "region": map[string]any{"x": 0, "y": 0, "width": 1, "height": 1}})
 	if result.OK {

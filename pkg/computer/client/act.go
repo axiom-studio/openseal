@@ -17,7 +17,7 @@ import (
 const stepPause = 80 * time.Millisecond
 
 // act runs act's steps in order and returns how many it did. Every step is
-// checked against the last screenshot first, so a mistyped step fails the
+// checked against the last full screenshot first, so a mistyped step fails the
 // call before anything happens. A step that fails while running stops the
 // rest: stopped says which and why, and the call still answers, with the
 // screen where it stopped. A cancelled step, or the call running out of
@@ -69,7 +69,7 @@ func (s *screenControl) step(ctx context.Context, step workspace.ActStep) error 
 }
 
 // checkStep finds what would make a step fail before any step runs: an
-// unknown op, a point outside the last screenshot, a missing or unknown
+// unknown op, a point outside the last full screenshot, a missing or unknown
 // argument.
 func (s *screenControl) checkStep(ctx context.Context, step workspace.ActStep) error {
 	points := func(coordinates ...int) error {

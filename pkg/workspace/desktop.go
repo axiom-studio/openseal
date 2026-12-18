@@ -10,12 +10,16 @@ import (
 // skill, through the bridge); a chat's secure VM has no screen. Like the
 // machine operations they are defined once here: names, inputs, results.
 //
-// Coordinates are always in the pixels of the last screenshot: screenshot
-// states its size and scale, and click, move, drag and scroll take x and y
-// in that picture. read_screen reports where elements are in the same
-// pixels, so the model can act on the tree without a new picture. Every
-// input action answers with a new screenshot of the screen after it, so
-// the model sees what it did without a step of its own.
+// Coordinates are always in the pixels of the last full screenshot (of a
+// whole display): screenshot states its size and scale, and click, move,
+// drag, scroll, act's steps and a screenshot's region take x and y in that
+// picture. A region screenshot is a zoomed picture for reading; it never
+// becomes the space coordinates are in, so a model that zooms twice still
+// clicks where the full screenshot showed. read_screen reports where
+// elements are in the same pixels, so the model can act on the tree
+// without a new picture. Every input action answers with a new full
+// screenshot of the screen after it, so the model sees what it did
+// without a step of its own.
 
 // Desktop operation names, carried bare by the openseal.computer actions and
 // the bridge's calls.
@@ -96,6 +100,13 @@ const (
 	MaximumWaitForMs = 15000
 )
 
+// Screenshot views: the whole display, whose pixels coordinates are in,
+// or a zoomed region of it.
+const (
+	ViewFull = "full"
+	ViewZoom = "zoom"
+)
+
 // Screenshot formats.
 const (
 	FormatPNG  = "png"
@@ -136,7 +147,7 @@ var NamedKeys = []string{
 	"capslock", "printscreen",
 }
 
-// Region is a rectangle in a screenshot's pixels.
+// Region is a rectangle in the full screenshot's pixels.
 type Region struct {
 	X      int `json:"x"`
 	Y      int `json:"y"`
@@ -160,7 +171,7 @@ type ReadScreenInput struct {
 }
 
 // PointerInput is the input of click, move, drag and scroll: a point in the
-// last screenshot's pixels and what to do there. Screenshot false, here
+// last full screenshot's pixels and what to do there. Screenshot false, here
 // and in TypeInput and KeyInput, leaves out the screenshot after it.
 type PointerInput struct {
 	X         int      `json:"x"`
@@ -249,9 +260,11 @@ type Display struct {
 
 // ScreenshotResult answers screenshot. ModelMedia is the picture, in the
 // kernel's modelMedia shape: the run loop turns it into an image the model
-// sees, not text it reads. Width and Height are its pixels, the space every
-// later x and y is in; Scale is how many screen points one of its pixels
-// covers.
+// sees, not text it reads. Width and Height are its pixels and Scale how
+// many screen points one of its pixels covers. View is ViewFull for a
+// whole display, whose pixels are the space every later x and y is in, or
+// ViewZoom for a region, which is not: Region is then the part of the full
+// screenshot it shows, in that screenshot's pixels.
 type ScreenshotResult struct {
 	ModelMedia ModelMedia `json:"modelMedia"`
 	Width      int        `json:"width"`
@@ -259,6 +272,8 @@ type ScreenshotResult struct {
 	Scale      float64    `json:"scale"`
 	Display    int        `json:"display"`
 	Displays   []Display  `json:"displays"`
+	View       string     `json:"view"`
+	Region     *Region    `json:"region,omitempty"`
 	Note       string     `json:"note"`
 }
 
@@ -271,7 +286,7 @@ type ModelMedia struct {
 }
 
 // ScreenNode is one element on screen. X and Y are its centre and Width and
-// Height its size, in the last screenshot's pixels; they are left out when
+// Height its size, in the last full screenshot's pixels; they are left out when
 // the element is not in that screenshot.
 type ScreenNode struct {
 	Depth    int    `json:"depth"`
@@ -288,8 +303,8 @@ type ScreenNode struct {
 
 // ReadScreenResult answers read_screen: the elements in tree order, each
 // with its depth below the window (or screen), at most maxNodes; Truncated
-// says there were more. Width, Height and Scale are the screenshot the
-// positions are in.
+// says there were more. Width, Height and Scale are the full screenshot
+// the positions are in.
 type ReadScreenResult struct {
 	App       string       `json:"app,omitempty"`
 	Window    string       `json:"window,omitempty"`
@@ -347,10 +362,10 @@ func consequentialProperty() map[string]interface{} {
 			"the person then gets a few seconds to cancel it before it happens. Leave it out for every other step."}
 }
 
-const pointSentence = "x and y are pixels of the last screenshot (0,0 is its top-left), so take a screenshot first and use its coordinates, or the centre of an element from read_screen. "
+const pointSentence = "x and y are pixels of the last full screenshot (0,0 is its top-left), never of a zoomed region, so take a screenshot first and use its coordinates, or the centre of an element from read_screen. "
 
 // afterSentence ends every input action's description.
-const afterSentence = " Returns a new screenshot of the screen after it, like screenshot's, whose pixels later coordinates are in; " +
+const afterSentence = " Returns a new full screenshot of the screen after it, like screenshot's, whose pixels later coordinates are in; " +
 	"set screenshot false only when you do several steps in a row and need no picture in between."
 
 // description is text when add is set.
@@ -365,11 +380,12 @@ func desktopDescription(op string) string {
 	switch op {
 	case OpScreenshot:
 		return "See the person's screen: returns a picture of a display, scaled to fit maxWidth × maxHeight, with its width, height and scale. " +
-			"Every later click, move, drag and scroll takes x and y in this picture's pixels, until the next screenshot. " +
-			"To read small text, take a screenshot of a region of the last one: it is captured again in more detail, and later coordinates are in the new picture."
+			"Every later click, move, drag, scroll, act step and region takes x and y in this picture's pixels, until the next full screenshot. " +
+			"To read small text, take a screenshot of a region of the full one: it is captured again in more detail as a zoomed picture (view zoom), " +
+			"but coordinates still refer to the full screenshot, never to the zoomed picture."
 	case OpReadScreen:
 		return "Read what is on the person's screen as text: the elements of the focused window (or every window with scope screen) from the accessibility tree, " +
-			"each with its role, name, value and centre in the last screenshot's pixels. Cheaper than a screenshot for finding buttons, fields and links; " +
+			"each with its role, name, value and centre in the last full screenshot's pixels (no position where the computer cannot place them). Cheaper than a screenshot for finding buttons, fields and links; " +
 			"some apps expose little or no tree, so take a screenshot when the tree does not show what you need. " +
 			"When it fails because the focused app exposes no tree, don't call it again for that app: use screenshots."
 	case OpClick:
@@ -390,7 +406,7 @@ func desktopDescription(op string) string {
 	case OpAct:
 		return fmt.Sprintf("Do several steps on the person's screen in one go, in order: use it for steps you are sure of, such as click a field, type, press enter. "+
 			"It is much faster than a call per step. Calls in the same turn run at the same time, so steps that must happen in order go in one act. "+
-			"Each step has an op (click, move, drag, scroll, type, key, wait or wait_for) and that action's arguments: x and y in the last screenshot's pixels, text, keys and so on; wait pauses ms milliseconds, at most %d. "+
+			"Each step has an op (click, move, drag, scroll, type, key, wait or wait_for) and that action's arguments: x and y in the last full screenshot's pixels, text, keys and so on; wait pauses ms milliseconds, at most %d. "+
 			"wait_for waits until an element whose name or value contains text (and whose role contains role, when given) is on screen, or is gone with gone true, reading the accessibility tree, for at most timeoutMs (default %d, at most %d); "+
 			"without text or role it waits for the screen to change and settle. An app that exposes no accessibility tree (read_screen says so) hides its text from wait_for: "+
 			"for it wait_for without text, then take a screenshot. Use wait_for between steps whose result you can predict, "+
@@ -418,7 +434,7 @@ func desktopInput(op string) map[string]interface{} {
 		return map[string]interface{}{"type": "string", "enum": items}
 	}
 	coordinate := func(axis string) map[string]interface{} {
-		return integer(0, 100000, axis+" in the last screenshot's pixels.")
+		return integer(0, 100000, axis+" in the last full screenshot's pixels.")
 	}
 	var required []interface{}
 	properties := map[string]interface{}{}
@@ -435,7 +451,7 @@ func desktopInput(op string) map[string]interface{} {
 				"x": integer(0, 100000, ""), "y": integer(0, 100000, ""),
 				"width": integer(1, 100000, ""), "height": integer(1, 100000, ""),
 			},
-			"description": "Part of the last screenshot, in its pixels, to capture again in more detail. Leave out for the whole display."}
+			"description": "Part of the last full screenshot, in its pixels (never a zoomed picture's), to capture again in more detail. The zoomed picture does not change what later coordinates refer to. Leave out for the whole display."}
 		properties["maxWidth"] = map[string]interface{}{"type": "integer", "minimum": MinimumScreenshotEdge, "maximum": MaximumScreenshotEdge, "default": DefaultScreenshotWidth}
 		properties["maxHeight"] = map[string]interface{}{"type": "integer", "minimum": MinimumScreenshotEdge, "maximum": MaximumScreenshotEdge, "default": DefaultScreenshotHeight}
 		format := enum(FormatJPEG, FormatPNG)
@@ -531,11 +547,13 @@ func desktopOutputSchema(op string) map[string]interface{} {
 	}
 	switch op {
 	case OpScreenshot:
-		return object([]interface{}{"modelMedia", "width", "height", "scale", "display", "displays"}, map[string]interface{}{
+		return object([]interface{}{"modelMedia", "width", "height", "scale", "display", "displays", "view"}, map[string]interface{}{
 			"modelMedia": object([]interface{}{"mediaType", "contentBase64"}, map[string]interface{}{
 				"mediaType": map[string]interface{}{"type": "string", "enum": []interface{}{"image/jpeg", "image/png"}}, "contentBase64": str,
 			}),
 			"width": integer, "height": integer, "scale": number, "display": integer, "note": str,
+			"view":   map[string]interface{}{"type": "string", "enum": []interface{}{ViewFull, ViewZoom}},
+			"region": object([]interface{}{"x", "y", "width", "height"}, map[string]interface{}{"x": integer, "y": integer, "width": integer, "height": integer}),
 			"displays": map[string]interface{}{"type": "array", "items": object([]interface{}{"index", "width", "height", "primary"}, map[string]interface{}{
 				"index": integer, "width": integer, "height": integer, "primary": boolean,
 			})},
