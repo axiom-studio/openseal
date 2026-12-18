@@ -12,6 +12,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/activity"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/skillbinding"
+	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 	"github.com/axiom-studio/openseal/pkg/skill"
 	"github.com/google/uuid"
 )
@@ -235,7 +236,9 @@ func (c *Coordinator) Propose(ctx context.Context, req ProposeActionRequest) (*m
 	if req.BindingID != "" || req.BindingRevision != 0 {
 		selection = append(selection, skill.BindingReference{ID: req.BindingID, Revision: req.BindingRevision})
 	}
+	resolveStart := time.Now()
 	bound, err := c.catalog.Resolve(skill.WithRunActor(ctx, models.RunSkillActor(run)), skill.ScopeReference{Kind: req.Scope.Kind, ID: req.Scope.ID}, req.DeploymentID, req.SkillID, req.SkillVersion, req.Action, selection...)
+	steptiming.Since(ctx, "action_resolve", resolveStart)
 	if err != nil {
 		// Maintenance may have started while the catalog was being read. Return
 		// its durable continuation instead of a transient stale-version error.
@@ -330,10 +333,12 @@ func (c *Coordinator) Propose(ctx context.Context, req ProposeActionRequest) (*m
 	if err != nil {
 		return nil, fmt.Errorf("resolve routine grant: %w", err)
 	}
+	policyStart := time.Now()
 	decision, err := c.policy.EvaluateAction(ctx, PolicyInput{
 		Run: models.CloneAgentRun(run), Bound: bound, Arguments: maps.Clone(arguments), ExternalOperation: req.ExternalOperation, Actor: req.Actor, Summary: req.Summary,
 		ConversationID: conversationID, ApprovalMode: approvalMode, RoutineGrant: routineGrant,
 	})
+	steptiming.Since(ctx, "action_policy", policyStart)
 	if err != nil {
 		return nil, fmt.Errorf("evaluate action policy: %w", err)
 	}

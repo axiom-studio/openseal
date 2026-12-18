@@ -12,6 +12,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/capability"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
+	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 )
 
 // Producer is the StepProducer of every model-driven Run: it builds
@@ -139,18 +140,26 @@ func (p *Producer) Produce(ctx context.Context, in agentrun.StepInput) (agentrun
 		prepared = cached.(models.ModelStepRequest)
 	} else {
 		var err error
+		start := time.Now()
 		if prepared, err = p.prepare(ctx, in); err != nil {
 			return agentrun.StepOutput{}, err
 		}
+		steptiming.Since(ctx, "prepare", start)
 	}
+	start := time.Now()
 	if err := p.ensureCapabilityNote(ctx, in); err != nil {
 		return agentrun.StepOutput{}, err
 	}
+	steptiming.Since(ctx, "capability_note", start)
+	start = time.Now()
 	req, err := p.request(ctx, in, prepared, modelStepReservedOutput(in))
 	if err != nil {
 		return agentrun.StepOutput{}, err
 	}
+	steptiming.Since(ctx, "render", start)
+	start = time.Now()
 	result, err := p.host.ExecuteModelStep(ctx, req)
+	steptiming.Since(ctx, "model_call", start)
 	if err != nil {
 		return agentrun.StepOutput{}, err
 	}

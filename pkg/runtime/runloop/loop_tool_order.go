@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/control"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
+	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 )
 
 // Execution order inside a step (SPEC §5.2) and the four LoopToolExecutor
@@ -85,12 +87,16 @@ func (x *ClaimToolExecutor) ExecuteStepTools(ctx context.Context, in agentrun.St
 	if err := awaitHold(ctx, in.Binding); err != nil {
 		return agentrun.StepToolsOutcome{}, err
 	}
+	start := time.Now()
 	if err := r.precheck(ctx); err != nil {
 		return agentrun.StepToolsOutcome{}, err
 	}
+	steptiming.Since(ctx, "tool_precheck", start)
+	start = time.Now()
 	if err := r.startGuard(ctx); err != nil {
 		return agentrun.StepToolsOutcome{}, err
 	}
+	steptiming.Since(ctx, "tool_guard", start)
 	var indexes []int
 	for i := range r.entries {
 		if r.dispatchable(i) {

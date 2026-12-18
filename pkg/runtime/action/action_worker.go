@@ -13,6 +13,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/skillbinding"
+	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 	"github.com/axiom-studio/openseal/pkg/skill"
 	"github.com/axiom-studio/openseal/pkg/skillerror"
 	"github.com/google/uuid"
@@ -236,7 +237,9 @@ func (w *Worker) ExecuteOwnLoopCall(ctx context.Context, scope models.Scope, act
 	if lease <= 0 {
 		lease = models.LoopActionLease
 	}
+	claimStart := time.Now()
 	claimed, err := w.store.ClaimNextAction(ctx, models.ActionClaim{Scope: scope, WorkerID: workerID, Now: w.now().UTC(), LeaseDuration: lease, OwnActionID: actionCallID})
+	steptiming.Since(ctx, "action_claim", claimStart)
 	if err != nil {
 		return nil, err
 	}
@@ -315,7 +318,9 @@ func (w *Worker) executeClaimed(ctx context.Context, call *models.ActionCall, wo
 	if call.BindingID != "" || call.BindingRevision != 0 {
 		selection = append(selection, skill.BindingReference{ID: call.BindingID, Revision: call.BindingRevision})
 	}
+	resolveStart := time.Now()
 	bound, executionErr := w.catalog.Resolve(skill.WithRunActor(executionCtx, models.RunSkillActor(sourceRun)), skill.ScopeReference{Kind: call.Scope.Kind, ID: call.Scope.ID}, call.DeploymentID, call.SkillID, call.SkillVersion, call.Action, selection...)
+	steptiming.Since(ctx, "action_resolve", resolveStart)
 	if executionErr == nil {
 		executionErr = w.catalog.ValidateInput(executionCtx, bound, call.Arguments)
 	}
@@ -385,10 +390,12 @@ func (w *Worker) executeClaimed(ctx context.Context, call *models.ActionCall, wo
 			dispatchCtx, cancel = context.WithTimeout(executionCtx, timeout)
 		}
 		dispatched = true
+		dispatchStart := time.Now()
 		output, executionErr = w.dispatcher.DispatchAction(dispatchCtx, agentrun.ActionDispatchInput{
 			Call: models.CloneActionCall(call), Run: models.CloneAgentRun(sourceRun), Bound: bound, Arguments: maps.Clone(call.Arguments), Credentials: credentials,
 			CredentialLease: credentialLease, CredentialReferences: credentialReferences,
 		})
+		steptiming.Since(ctx, "action_dispatch", dispatchStart)
 		cancel()
 	}
 	if dispatched && executionErr == nil {
@@ -404,6 +411,7 @@ func (w *Worker) executeClaimed(ctx context.Context, call *models.ActionCall, wo
 	if !dispatched && errors.Is(executionErr, models.ErrSkillRuntimeMaintenance) {
 		return w.persistMaintenanceOutcome(ctx, call, executionErr, workerID)
 	}
+	defer steptiming.Since(ctx, "action_persist", time.Now())
 	return w.persistOutcome(ctx, call, bound, credentials, output, executionErr, workerID, dispatched)
 }
 

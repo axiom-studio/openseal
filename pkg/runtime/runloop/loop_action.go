@@ -14,6 +14,7 @@ import (
 	runtimeaction "github.com/axiom-studio/openseal/pkg/runtime/action"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
+	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 	"go.uber.org/zap"
 )
 
@@ -311,6 +312,7 @@ func (x *GovernedToolExecutor) propose(ctx context.Context, call GovernedToolCal
 		Origin: models.ActionOriginLoop, Execution: models.ActionExecutionLoop, CausationID: call.Step.ID,
 	}
 	var proposal *models.ActionProposalResult
+	proposeStart := time.Now()
 	for attempt := 0; attempt < governedProposeAttempts; attempt++ {
 		proposal, err = x.actions.Propose(ctx, req)
 		if !errors.Is(err, models.ErrRevisionConflict) {
@@ -320,6 +322,7 @@ func (x *GovernedToolExecutor) propose(ctx context.Context, call GovernedToolCal
 			return GovernedToolOutcome{}, ctx.Err()
 		}
 	}
+	steptiming.Since(ctx, "action_propose", proposeStart)
 	if err != nil {
 		var rejection *runtimeaction.ProposalRejection
 		var maintenance *models.SkillRuntimeMaintenanceError
@@ -446,7 +449,9 @@ func (x *GovernedToolExecutor) settle(ctx context.Context, call GovernedToolCall
 // executeInline claims the call for the Run's lease owner and executes it in
 // this replica.
 func (x *GovernedToolExecutor) executeInline(ctx context.Context, call GovernedToolCall, current *models.ActionCall, settled []models.AgentRunIntervention, retried bool) (GovernedToolOutcome, error) {
+	executeStart := time.Now()
 	result, err := x.worker.ExecuteOwnLoopCall(ctx, call.Run.Scope, current.ID, call.WorkerID)
+	steptiming.Since(ctx, "action_execute", executeStart)
 	var maintenance *runtimeaction.LoopActionMaintenanceError
 	switch {
 	case errors.As(err, &maintenance):

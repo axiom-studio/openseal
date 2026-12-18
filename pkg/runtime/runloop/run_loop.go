@@ -176,6 +176,8 @@ type drive struct {
 	session  *models.AgentSession // current session (moves on promotion)
 	workerID string
 	steps    int
+	// lastStepEnd is when this claim's previous step returned (step timing).
+	lastStepEnd time.Time
 }
 
 // Drive runs the claim's loop until it exits. ctx is the claim context the

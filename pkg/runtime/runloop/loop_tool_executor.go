@@ -15,6 +15,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/control"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
+	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 	"github.com/axiom-studio/openseal/pkg/skill"
 	"github.com/axiom-studio/openseal/pkg/workspace"
 	"go.uber.org/zap"
@@ -467,7 +468,9 @@ func (r *stepToolRun) transition(ctx context.Context, i int, to models.ToolEntry
 	if executed {
 		req = withRepeatKernelFields(req)
 	}
+	start := time.Now()
 	transitioned, err := r.x.cfg.Sessions.TransitionToolEntry(ctx, req)
+	steptiming.Since(ctx, "tool_transition", start)
 	if err != nil {
 		return fmt.Errorf("transition tool entry %s %s -> %s: %w", entry.ToolCallID, entry.State, to, err)
 	}
@@ -482,9 +485,11 @@ func (r *stepToolRun) adopted(ctx context.Context, i int, entry *models.SessionE
 	}
 	prev := r.entry(i)
 	r.setEntry(i, entry)
+	start := time.Now()
 	if err := r.reportToolStep(ctx, i, prev, entry); err != nil {
 		return err
 	}
+	steptiming.Since(ctx, "tool_progress", start)
 	return r.afterTool(ctx, entry)
 }
 

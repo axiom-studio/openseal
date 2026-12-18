@@ -13,6 +13,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/control"
 	"github.com/axiom-studio/openseal/pkg/runtime/conversation"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
+	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 )
 
 // One step of the loop (SPEC §3.1 phases 0-11).
@@ -84,15 +85,20 @@ func (st *stepState) current() *models.AgentTurn {
 // runStep
 
 // runStep runs one step: a new row, or the running row reconcile claimed.
-func (d *drive) runStep(ctx context.Context, resumed *resumedStep) stepResult {
+func (d *drive) runStep(ctx context.Context, resumed *resumedStep) (res stepResult) {
+	timings := steptiming.New()
+	ctx = steptiming.With(ctx, timings)
+	began := time.Now()
+	var step *models.AgentTurn
+	defer func() { d.logStepTiming(step, res, timings, began) }()
 	mode := agentrun.StepModeNormal
 	if conversation.RunExplainingFailure(d.run) {
 		mode = agentrun.StepModeExplainFailure
 	}
-	var step *models.AgentTurn
 	if resumed != nil {
 		step = resumed.step
 	} else {
+		beginStart := time.Now()
 		begun, err := d.l.turns.BeginTurn(ctx, activity.BeginAgentTurnRequest{
 			Scope: d.run.Scope, RunID: d.run.ID, SessionID: d.sessionID(), Producer: d.binding.Producer.Kind(),
 			DefinitionID: d.binding.DefinitionID, DefinitionVersion: d.binding.DefinitionVersion,
@@ -104,6 +110,7 @@ func (d *drive) runStep(ctx context.Context, resumed *resumedStep) stepResult {
 			// error. The Run stays running; its lease expiry recovers it.
 			return exitResultPtr(d.writeErrorExit(err))
 		}
+		timings.Add("begin", time.Since(beginStart))
 		step = begun
 	}
 	st := &stepState{lease: &stepLease{turn: step}, step: step, mode: mode, started: d.l.now()}
@@ -119,9 +126,36 @@ func (d *drive) runStep(ctx context.Context, resumed *resumedStep) stepResult {
 	stepCtx = d.observeStepProgress(stepCtx, st)
 	stepCtx = d.observeStepPreview(stepCtx, st)
 	st.stepCtx = stepCtx
-	res := d.stepPhases(ctx, st, resumed)
+	res = d.stepPhases(ctx, st, resumed)
 	res.produced = st.called
 	return res
+}
+
+// logStepTiming writes the step's one timing line: where its server time
+// went, phase by phase (steptiming), and the time since the claim's previous
+// step ended. The model call is the producer's "model_call" phase; the rest
+// of total is the kernel's own overhead.
+func (d *drive) logStepTiming(step *models.AgentTurn, res stepResult, timings *steptiming.Timings, began time.Time) {
+	ended := time.Now()
+	fields := []interface{}{"run", d.run.ID, "total_ms", ended.Sub(began).Milliseconds(), "outcome", stepOutcomeName(res)}
+	if step != nil {
+		fields = append(fields, "step", step.ID, "sequence", step.Sequence)
+	}
+	if !d.lastStepEnd.IsZero() {
+		fields = append(fields, "since_last_step_ms", began.Sub(d.lastStepEnd).Milliseconds())
+	}
+	d.lastStepEnd = ended
+	d.l.logger.Infow("run step timing", append(fields, timings.Fields()...)...)
+}
+
+func stepOutcomeName(res stepResult) string {
+	switch res.kind {
+	case stepNext:
+		return "next"
+	case stepFinalRejected:
+		return "final_rejected"
+	}
+	return string(res.exit.Reason)
 }
 
 func (d *drive) sessionID() string {
@@ -205,6 +239,7 @@ func (d *drive) stepPhases(ctx context.Context, st *stepState, resumed *resumedS
 	// Phase 4: compaction.
 	if st.mode == agentrun.StepModeNormal && d.binding.Compactor != nil {
 		if d.binding.Compactor.Due(d.stepInput(st, 0)) {
+			compactStart := time.Now()
 			usage, err := d.binding.Compactor.CompactIfNeeded(st.durCtx, d.stepInput(st, 0))
 			st.addCompaction(usage)
 			if err != nil {
@@ -213,6 +248,7 @@ func (d *drive) stepPhases(ctx context.Context, st *stepState, resumed *resumedS
 			if err := d.afterCompaction(ctx, st); err != nil {
 				return d.stepError(ctx, st, err, StepFailureProducerFailed)
 			}
+			steptiming.Since(ctx, "compaction", compactStart)
 		}
 	}
 	// Phase 5: produce.
@@ -231,6 +267,7 @@ func (d *drive) stepPhases(ctx context.Context, st *stepState, resumed *resumedS
 }
 
 func (d *drive) loadPath(ctx context.Context, st *stepState) error {
+	defer steptiming.Since(ctx, "load_path", time.Now())
 	if d.session == nil {
 		st.path = nil
 		return nil
@@ -252,6 +289,7 @@ func (d *drive) reserveBudget(ctx context.Context, st *stepState) (stepResult, b
 	if d.run.Budget == nil {
 		return stepResult{}, false
 	}
+	defer steptiming.Since(ctx, "budget", time.Now())
 	for attempt := 0; ; attempt++ {
 		run, admission, err := reserveStepBudget(st.durCtx, d.l.activity, d.l.now(), d.run, st.current(), d.binding, d.stepInput(st, 0), d.workerID)
 		if errors.Is(err, models.ErrRevisionConflict) && attempt < maximumRunWriteAttempts {
@@ -308,6 +346,7 @@ func (d *drive) resumeOpenTools(ctx context.Context, st *stepState) (stepResult,
 	if d.binding.Tools == nil {
 		return stepResult{}, false
 	}
+	defer steptiming.Since(ctx, "resume_tools", time.Now())
 	open, err := d.l.sessions.ListAgentSessionEntries(ctx, models.SessionEntryFilter{
 		Scope: d.run.Scope, RunID: d.run.ID, States: models.OpenToolEntryStateValues(), Limit: openToolEntryPage,
 	})
@@ -388,6 +427,7 @@ func (d *drive) appendContext(ctx context.Context, st *stepState) (*agentrun.Loo
 	if d.session == nil {
 		return nil, nil
 	}
+	defer steptiming.Since(ctx, "context", time.Now())
 	preparers := d.binding.Preparers
 	if st.mode == agentrun.StepModeExplainFailure {
 		note := conversation.FailureExplanationNote(d.session.ID, d.run.ID, st.step.ID, d.run.FailureExplanation)
@@ -467,7 +507,9 @@ func (d *drive) produce(ctx context.Context, st *stepState) (agentrun.StepOutput
 	var err error
 	for attempt := 0; ; attempt++ {
 		st.called = true
+		produceStart := time.Now()
 		out, err = d.binding.Producer.Produce(st.durCtx, d.stepInput(st, attempt))
+		steptiming.Since(ctx, "produce", produceStart)
 		var failure *modelstep.TurnHostFailure
 		if err == nil || !errors.As(err, &failure) || failure.Code != modelstep.TurnHostContextExceeded {
 			break
@@ -531,6 +573,7 @@ func outputCutoffFailure(err error) (*modelstep.TurnHostFailure, bool) {
 // checkRunAfterProduce re-reads the Run (phase 6). A terminal Run discards
 // the step's output; a Run that is no longer this claim's loses the lease.
 func (d *drive) checkRunAfterProduce(ctx context.Context, st *stepState) (stepResult, bool) {
+	defer steptiming.Since(ctx, "run_check", time.Now())
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), runLoopCleanupTimeout)
 	defer cancel()
 	run, err := d.l.store.GetAgentRun(cleanup, d.run.Scope, d.run.ID)
@@ -570,6 +613,7 @@ func (d *drive) endStep(ctx context.Context, st *stepState) {
 // recordModelStep appends [assistant, tool(pending)×N] in one append, then
 // records the step's model output on its row (narration, turn.narration).
 func (d *drive) recordModelStep(ctx context.Context, st *stepState, out agentrun.StepOutput) error {
+	defer steptiming.Since(ctx, "record", time.Now())
 	a := out.Assistant
 	st.output = a
 	if d.session == nil {
@@ -761,7 +805,9 @@ func (d *drive) executeTools(ctx context.Context, st *stepState) stepResult {
 			Message: "The agent called tools, but this run has no tool executor.",
 		}, nil, StepFailureHostConfiguration)
 	}
+	toolsStart := time.Now()
 	out, err := d.binding.Tools.ExecuteStepTools(st.durCtx, d.toolsInput(st, st.entries))
+	steptiming.Since(ctx, "tools", toolsStart)
 	if res, done := d.toolOutcome(ctx, st, out, err); done {
 		return res
 	}

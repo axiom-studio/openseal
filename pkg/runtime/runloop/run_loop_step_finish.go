@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/activity"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/conversation"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
+	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 )
 
 // finishAndSettle is phases 9-11 after an inline phase that did not end the
@@ -22,6 +24,7 @@ func (d *drive) finishAndSettle(ctx context.Context, st *stepState) stepResult {
 			return d.stepError(ctx, st, err, "")
 		}
 	}
+	finishStart := time.Now()
 	if err := d.finishCompleted(ctx, st); err != nil {
 		return exitResultPtr(d.writeErrorExit(err))
 	}
@@ -29,6 +32,7 @@ func (d *drive) finishAndSettle(ctx context.Context, st *stepState) stepResult {
 	if err != nil {
 		return exitResultPtr(d.writeErrorExit(err))
 	}
+	steptiming.Since(ctx, "finish", finishStart)
 	if run.Status != models.AgentRunStatusRunning {
 		return exitResultPtr(d.statusExit(run))
 	}
