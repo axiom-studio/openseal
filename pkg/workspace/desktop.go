@@ -181,12 +181,14 @@ type ScreenshotInput struct {
 	Format    string  `json:"format,omitempty"`
 	// Purpose is PurposeAct (the default) or PurposeRead.
 	Purpose string `json:"purpose,omitempty"`
+	// Text also returns the text recognized in the picture (OCR).
+	Text bool `json:"text,omitempty"`
 }
 
-// Reading reports whether the screenshot is taken to read text: captured
-// at full resolution unless maxWidth or maxHeight say otherwise, and
-// encoded at a higher quality.
-func (in ScreenshotInput) Reading() bool { return in.Purpose == PurposeRead }
+// Reading reports whether the screenshot is taken to read text, with
+// purpose read or text: captured at full resolution unless maxWidth or
+// maxHeight say otherwise, and encoded at a higher quality.
+func (in ScreenshotInput) Reading() bool { return in.Purpose == PurposeRead || in.Text }
 
 // ReadScreenInput is read_screen's input.
 type ReadScreenInput struct {
@@ -313,6 +315,22 @@ type ScreenshotResult struct {
 	View       string     `json:"view"`
 	Region     *Region    `json:"region,omitempty"`
 	Note       string     `json:"note"`
+	// Lines are the text recognized in the picture, for a screenshot
+	// taken with text, in reading order and at most ScreenTextLimit bytes
+	// of text; TextNote says when they were cut or none were found.
+	Lines    []ScreenTextLine `json:"lines,omitempty"`
+	TextNote string           `json:"textNote,omitempty"`
+}
+
+// ScreenTextLine is a line of text recognized in a screenshot. X and Y are
+// its centre and Width and Height its size, in the last full screenshot's
+// pixels, like a ScreenNode's.
+type ScreenTextLine struct {
+	Text   string `json:"text"`
+	X      int    `json:"x"`
+	Y      int    `json:"y"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
 }
 
 // ModelMedia is an image an action result hands the model: the output's
@@ -452,7 +470,7 @@ func desktopDescription(op string) string {
 			"nodes are the elements to act on (buttons, links, fields, items), each with its role, name, value and centre (no position where the computer cannot place them). " +
 			"This is how to read messages, chats, pages and documents: read_screen, then scroll and read_screen again for more; don't zoom in strip by strip. " +
 			"It is also cheaper than a screenshot for finding buttons, fields and links. " +
-			"Some apps expose little or no tree: when it fails because the focused app exposes no tree, don't call it again for that app: use screenshots."
+			"Some apps expose little or no tree: when it fails because the focused app exposes no tree, don't call it again for that app: use screenshots, with text true to read them."
 	case OpClick:
 		return "Click on the person's screen: an element by what it says with target, or a point with x and y. " + targetSentence +
 			"Otherwise " + pointSentence + "Set clicks to 2 for a double click and 3 to select a line; hold modifiers such as cmd or shift while clicking."
@@ -522,6 +540,9 @@ func desktopInput(op string) map[string]interface{} {
 		purpose["default"] = PurposeAct
 		purpose["description"] = "act for a quick picture to see where things are and click. read to read the text on screen: the whole display at its full resolution and sharper, so text is legible without zooming in, but a larger picture."
 		properties["purpose"] = purpose
+		properties["text"] = map[string]interface{}{"type": "boolean", "default": false,
+			"description": "Also recognize the text in the picture (OCR) and return it as lines, each with its text and centre x, y in the full screenshot's pixels. " +
+				"Use it to read an app whose text read_screen can't get, such as one that exposes no accessibility tree. It takes the picture as purpose read does."}
 		properties["maxWidth"] = map[string]interface{}{"type": "integer", "minimum": MinimumScreenshotEdge, "maximum": MaximumScreenshotEdge,
 			"description": fmt.Sprintf("%d when left out, the screen's own width with purpose read.", DefaultScreenshotWidth)}
 		properties["maxHeight"] = map[string]interface{}{"type": "integer", "minimum": MinimumScreenshotEdge, "maximum": MaximumScreenshotEdge,
@@ -635,7 +656,10 @@ func desktopOutputSchema(op string) map[string]interface{} {
 			"modelMedia": object([]interface{}{"mediaType", "contentBase64"}, map[string]interface{}{
 				"mediaType": map[string]interface{}{"type": "string", "enum": []interface{}{"image/jpeg", "image/png"}}, "contentBase64": str,
 			}),
-			"width": integer, "height": integer, "scale": number, "display": integer, "note": str,
+			"width": integer, "height": integer, "scale": number, "display": integer, "note": str, "textNote": str,
+			"lines": map[string]interface{}{"type": "array", "items": object([]interface{}{"text", "x", "y", "width", "height"}, map[string]interface{}{
+				"text": str, "x": integer, "y": integer, "width": integer, "height": integer,
+			})},
 			"view":   map[string]interface{}{"type": "string", "enum": []interface{}{ViewFull, ViewZoom}},
 			"region": object([]interface{}{"x", "y", "width", "height"}, map[string]interface{}{"x": integer, "y": integer, "width": integer, "height": integer}),
 			"displays": map[string]interface{}{"type": "array", "items": object([]interface{}{"index", "width", "height", "primary"}, map[string]interface{}{

@@ -151,7 +151,7 @@ func screenNote(tree desktop.Tree, lines int, cut bool) string {
 			len(tree.Nodes), workspace.MaximumScreenNodes))
 	}
 	if lines == 0 {
-		notes = append(notes, "The window shows no text in its accessibility tree: take a screenshot to see it.")
+		notes = append(notes, "The window shows no text in its accessibility tree: take a screenshot with text true to read it.")
 	}
 	return strings.Join(notes, " ")
 }

@@ -12,5 +12,5 @@ func openDesktop() (client.Desktop, error) {
 	if err != nil {
 		return client.Desktop{}, err
 	}
-	return client.Desktop{Screen: d, Input: d, Reader: d, Closer: d}, nil
+	return client.Desktop{Screen: d, Input: d, Reader: d, Text: d, Closer: d}, nil
 }

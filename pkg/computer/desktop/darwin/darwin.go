@@ -480,7 +480,7 @@ func (d *Desktop) Tree(ctx context.Context, screen bool, maxNodes int) (desktop.
 	status := C.ax_read(boolInt(screen), C.int(maxNodes), &raw, &app, &window)
 	defer C.ax_free(&raw, app, window)
 	if status != 0 {
-		return desktop.Tree{}, errors.New("no window has focus, or its app does not expose its accessibility tree; take a screenshot instead")
+		return desktop.Tree{}, errors.New("no window has focus, or its app does not expose its accessibility tree; take a screenshot with text true to read its text instead")
 	}
 	tree := desktop.Tree{App: goString(app), Window: goString(window), Truncated: raw.truncated != 0, Nodes: make([]desktop.Node, 0, int(raw.count))}
 	if raw.count == 0 {

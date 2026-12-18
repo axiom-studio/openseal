@@ -5,8 +5,9 @@
 // needs, and each backend package implements them for one platform:
 //
 //   - darwin (cgo): ScreenCaptureKit or CoreGraphics capture, CGEvent input,
-//     the AX API.
-//   - windows: GDI capture, SendInput, UI Automation through PowerShell.
+//     the AX API, Vision text recognition.
+//   - windows: GDI capture, SendInput, UI Automation and Windows.Media.Ocr
+//     through PowerShell.
 //   - x11: XShm capture and XTest input over the X protocol.
 //   - wayland: the xdg-desktop-portal Screenshot and RemoteDesktop portals.
 //   - wlrinput: input only, through the virtual pointer and keyboard of
@@ -15,6 +16,7 @@
 //     compositors, much faster than the portal's.
 //   - hyprland: the tree with positions on Hyprland, whose IPC says where
 //     each window is.
+//   - tesseract: text recognition on Linux, with the tesseract command.
 //
 // x11, wayland and hyprland read the tree with atspi; x11, wayland and wlrinput
 // press keys by keysym. The binary picks and opens the backends and hands
@@ -88,3 +90,14 @@ type Tree struct {
 	Nodes     []Node
 	Truncated bool
 }
+
+// TextLine is one line of text recognized in a picture (OCR). Bounds are
+// in the picture's pixels.
+type TextLine struct {
+	Text   string
+	Bounds image.Rectangle
+}
+
+// ErrNoOCR means this computer cannot recognize text in a picture: its
+// platform has no text recognition, or what it needs is not installed.
+var ErrNoOCR = errors.New("OCR isn't available on this computer")

@@ -59,6 +59,12 @@ type ScreenReader interface {
 	Tree(ctx context.Context, screen bool, maxNodes int) (desktop.Tree, error)
 }
 
+// TextReader recognizes the text in a picture of the screen (OCR). It
+// returns an error wrapping desktop.ErrNoOCR when this computer cannot.
+type TextReader interface {
+	ReadText(ctx context.Context, picture image.Image) ([]desktop.TextLine, error)
+}
+
 // Confirmer gives the person a moment to stop a step the model marked
 // consequential (it sends, submits, deletes or pays), such as a countdown
 // with a Cancel button. How long it waits is the Confirmer's own; the
@@ -91,6 +97,8 @@ type Desktop struct {
 	Screen Screen
 	Input  Input
 	Reader ScreenReader
+	// Text, when set, recognizes text in screenshots taken with text.
+	Text   TextReader
 	Closer io.Closer
 	// Overlays, when set, are the screen areas (screen coordinates) the
 	// app itself draws over the screen now, such as the agent's own
@@ -466,6 +474,9 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 	if in.Purpose != "" && in.Purpose != workspace.PurposeAct && in.Purpose != workspace.PurposeRead {
 		return workspace.ScreenshotResult{}, fingerprint{}, callError(bridge.ErrorFailed, "purpose must be act or read.")
 	}
+	if in.Text && s.desktop.Text == nil {
+		return workspace.ScreenshotResult{}, fingerprint{}, noOCR()
+	}
 	// A picture to read is as sharp as the screen; the screenshots after
 	// input actions keep the size of the last one taken to act.
 	defaultWidth, defaultHeight := workspace.DefaultScreenshotWidth, workspace.DefaultScreenshotHeight
@@ -520,7 +531,12 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 		region := *in.Region
 		result.View, result.Region, result.Note = workspace.ViewZoom, &region, zoomNote(region, full)
 	} else {
-		s.view = &shown
+		s.view, full = &shown, shown
+	}
+	if in.Text {
+		if result.Lines, result.TextNote, err = s.recognize(ctx, scaled, area, full); err != nil {
+			return workspace.ScreenshotResult{}, fingerprint{}, err
+		}
 	}
 	for i, display := range displays {
 		result.Displays[i] = workspace.Display{Index: i, Width: display.Bounds.Dx(), Height: display.Bounds.Dy(), Primary: display.Primary}

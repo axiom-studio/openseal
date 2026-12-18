@@ -506,3 +506,64 @@ func TestReadingScreenshotIsFullResolutionAndActionsStaySmall(t *testing.T) {
 		t.Fatalf("unknown purpose = %+v", bad)
 	}
 }
+
+// fakeOCR recognizes the same lines in any picture, in its pixels.
+type fakeOCR struct {
+	lines []desktop.TextLine
+	sizes []image.Point
+	err   error
+}
+
+func (f *fakeOCR) ReadText(_ context.Context, picture image.Image) ([]desktop.TextLine, error) {
+	f.sizes = append(f.sizes, picture.Bounds().Size())
+	return f.lines, f.err
+}
+
+func newFakeScreenWithOCR(ocr *fakeOCR) *screenControl {
+	fake := &fakeDesktop{displays: []desktop.Display{{Bounds: image.Rect(0, 0, 2048, 1280), Primary: true}}}
+	return newScreenControl(func() (Desktop, error) {
+		return Desktop{Screen: fake, Input: fake, Reader: fake, Text: ocr}, nil
+	}, nil)
+}
+
+// A screenshot with text recognizes the full-resolution picture and places
+// each line in the full screenshot's pixels, for a region too.
+func TestScreenshotWithTextReturnsLinesInFullScreenshotPixels(t *testing.T) {
+	ocr := &fakeOCR{lines: []desktop.TextLine{{Text: "Ranjan: prod is down", Bounds: image.Rect(200, 100, 600, 140)}}}
+	s := newFakeScreenWithOCR(ocr)
+	result := desktopCall(t, s, workspace.OpScreenshot, map[string]any{"text": true})
+	if !result.OK {
+		t.Fatalf("screenshot = %+v", result.Error)
+	}
+	var shot workspace.ScreenshotResult
+	_ = json.Unmarshal(result.Result, &shot)
+	if ocr.sizes[0] != image.Pt(2048, 1280) || shot.Width != 2048 {
+		t.Fatalf("recognized %v, picture %dx%d; want the full resolution", ocr.sizes, shot.Width, shot.Height)
+	}
+	if len(shot.Lines) != 1 || shot.Lines[0] != (workspace.ScreenTextLine{Text: "Ranjan: prod is down", X: 400, Y: 120, Width: 400, Height: 40}) {
+		t.Fatalf("lines = %+v", shot.Lines)
+	}
+	// A 1024-wide screenshot, then a region of it: the region's picture
+	// shows 400×200 screen pixels at its own size, and lines land in the
+	// 1024-wide screenshot's pixels.
+	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	ocr.lines = []desktop.TextLine{{Text: "hello", Bounds: image.Rect(0, 0, 100, 20)}}
+	result = desktopCall(t, s, workspace.OpScreenshot, map[string]any{"text": true, "region": map[string]any{"x": 100, "y": 50, "width": 200, "height": 100}})
+	_ = json.Unmarshal(result.Result, &shot)
+	if !result.OK || len(shot.Lines) != 1 || shot.Lines[0] != (workspace.ScreenTextLine{Text: "hello", X: 125, Y: 55, Width: 50, Height: 10}) {
+		t.Fatalf("region lines = %s", result.Result)
+	}
+}
+
+func TestScreenshotWithTextSaysWhenOCRIsMissing(t *testing.T) {
+	s, _ := newFakeScreen()
+	result := desktopCall(t, s, workspace.OpScreenshot, map[string]any{"text": true})
+	if result.OK || !strings.Contains(result.Error.Message, "OCR isn't available on this computer") {
+		t.Fatalf("without OCR = %+v", result)
+	}
+	missing := newFakeScreenWithOCR(&fakeOCR{err: fmt.Errorf("%w: install Tesseract", desktop.ErrNoOCR)})
+	result = desktopCall(t, missing, workspace.OpScreenshot, map[string]any{"text": true})
+	if result.OK || !strings.Contains(result.Error.Message, "OCR isn't available on this computer: install Tesseract") {
+		t.Fatalf("tesseract missing = %+v", result)
+	}
+}

@@ -146,7 +146,7 @@ func Read(ctx context.Context, screen bool, maxNodes int, placer Placer) (deskto
 // ErrNoTree is a read of the focused window that found none: no window has
 // focus, or its app exposes no accessibility tree. Chromium and Electron
 // apps build theirs only when accessibility was on as they started.
-var ErrNoTree = errors.New("the focused app exposes no accessibility tree (an app such as Chrome started before accessibility was on shows none until it restarts); take a screenshot instead")
+var ErrNoTree = errors.New("the focused app exposes no accessibility tree (an app such as Chrome started before accessibility was on shows none until it restarts); take a screenshot with text true to read its text instead")
 
 // place sets how the elements of app's window titled title are placed.
 func (r *reader) place(app object, title string) {
