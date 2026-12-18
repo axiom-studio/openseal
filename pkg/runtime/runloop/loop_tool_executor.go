@@ -221,6 +221,23 @@ func (x *ClaimToolExecutor) resolveLoopTool(binding *agentrun.TurnRunnerBinding,
 			Subject: RepeatSubject{Identity: "unknown:" + name, Arguments: args, Effect: RepeatEffectControl},
 		}, nil
 	}
+	return resolveGovernedTool(action, arguments, directive), nil
+}
+
+func kernelToolSideEffect(effect RepeatEffect) models.ToolSideEffect {
+	switch effect {
+	case RepeatEffectRead:
+		return models.ToolSideEffectRead
+	case RepeatEffectControl:
+		return models.ToolSideEffectNone
+	}
+	return models.ToolSideEffectWrite
+}
+
+// resolveGovernedTool is the plan of a call of governed action: its side
+// effect and the subject its repeat fields are stamped from.
+func resolveGovernedTool(action *capability.ModelAction, arguments json.RawMessage, directive *agentrun.ToolCallDirective) resolvedLoopTool {
+	args := decodeLoopToolArguments(arguments)
 	subject := RepeatSubject{
 		Identity:  repeatGovernedIdentity(action.SkillID, action.Action, action.BindingID),
 		Arguments: args,
@@ -240,17 +257,7 @@ func (x *ClaimToolExecutor) resolveLoopTool(binding *agentrun.TurnRunnerBinding,
 	case capability.SideEffectRead:
 		side = models.ToolSideEffectRead
 	}
-	return resolvedLoopTool{Route: loopRouteGoverned, Action: action, SideEffect: side, Subject: subject}, nil
-}
-
-func kernelToolSideEffect(effect RepeatEffect) models.ToolSideEffect {
-	switch effect {
-	case RepeatEffectRead:
-		return models.ToolSideEffectRead
-	case RepeatEffectControl:
-		return models.ToolSideEffectNone
-	}
-	return models.ToolSideEffectWrite
+	return resolvedLoopTool{Route: loopRouteGoverned, Action: action, SideEffect: side, Subject: subject}
 }
 
 // decodeLoopToolArguments decodes a call's JSON object arguments; anything
