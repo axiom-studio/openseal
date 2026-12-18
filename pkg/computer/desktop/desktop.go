@@ -13,8 +13,10 @@
 //     wlroots-family compositors whose portal has no RemoteDesktop.
 //   - wlrscreen: screenshots only, through wlr-screencopy on wlroots-family
 //     compositors, much faster than the portal's.
+//   - hyprland: the tree with positions on Hyprland, whose IPC says where
+//     each window is.
 //
-// x11 and wayland read the tree with atspi; x11, wayland and wlrinput
+// x11, wayland and hyprland read the tree with atspi; x11, wayland and wlrinput
 // press keys by keysym. The binary picks and opens the backends and hands
 // them to the bridge.
 package desktop

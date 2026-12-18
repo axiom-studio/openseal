@@ -330,6 +330,16 @@ func (s *Screen) Displays(ctx context.Context) ([]desktop.Display, error) {
 	return []desktop.Display{{Bounds: image.Rectangle{Max: size}, Primary: true}}, nil
 }
 
+// FromLayout maps a rectangle of the compositor's layout (logical
+// coordinates, as its IPC places windows) to the coordinates Displays
+// gives, by the monitors as the last Displays or Capture saw them.
+func (s *Screen) FromLayout(r image.Rectangle) image.Rectangle {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, layout := s.described()
+	return layout.place(r)
+}
+
 // pending is one monitor's frame while the compositor fills it.
 type pending struct {
 	out     *output

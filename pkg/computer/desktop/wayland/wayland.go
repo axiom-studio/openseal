@@ -345,8 +345,9 @@ func (w *Desktop) Type(ctx context.Context, text string) error {
 	return nil
 }
 
-// Tree reads AT-SPI without positions: on Wayland it cannot place windows
-// on the screen.
+// Tree reads AT-SPI without positions: on Wayland apps can't place their
+// windows on the screen, and the portal can't either. On a compositor
+// whose IPC can, the binary reads through a Placer instead (hyprland).
 func (w *Desktop) Tree(ctx context.Context, screen bool, maxNodes int) (desktop.Tree, error) {
-	return atspi.Read(ctx, screen, maxNodes, false)
+	return atspi.Read(ctx, screen, maxNodes, nil)
 }

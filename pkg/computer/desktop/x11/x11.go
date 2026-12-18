@@ -292,5 +292,5 @@ func (x *Desktop) Type(ctx context.Context, text string) error {
 }
 
 func (x *Desktop) Tree(ctx context.Context, screen bool, maxNodes int) (desktop.Tree, error) {
-	return atspi.Read(ctx, screen, maxNodes, true)
+	return atspi.Read(ctx, screen, maxNodes, atspi.OnScreen)
 }

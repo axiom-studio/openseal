@@ -36,6 +36,39 @@ const (
 	stateShowing   = 25
 )
 
+// AT-SPI coordinate types (AtspiCoordType) of GetExtents.
+const (
+	coordScreen = 0
+	coordWindow = 1
+)
+
+// Placer says where AT-SPI's elements are on the screen.
+type Placer interface {
+	// Place maps rectangles relative to window (AT-SPI's window
+	// coordinates) to the screen coordinates input uses; ok is false
+	// when it cannot tell where the window is, and its elements then have
+	// no position.
+	Place(window Window) (toScreen func(image.Rectangle) image.Rectangle, ok bool)
+}
+
+// Window is a top-level window as AT-SPI names it: its title and the
+// process of its app, 0 when the bus doesn't say.
+type Window struct {
+	Title string
+	PID   int
+}
+
+// OnScreen places elements where AT-SPI says they are on the screen,
+// which it knows on X11. On Wayland apps can't know where their windows
+// are, so there a Placer that asks the compositor places them.
+var OnScreen Placer = onScreen{}
+
+type onScreen struct{}
+
+func (onScreen) Place(Window) (func(image.Rectangle) image.Rectangle, bool) {
+	return func(r image.Rectangle) image.Rectangle { return r }, true
+}
+
 // object is an accessible object: the bus name of its app and its path.
 type object struct {
 	Name string
@@ -43,17 +76,22 @@ type object struct {
 }
 
 type reader struct {
-	ctx       context.Context
-	conn      *dbus.Conn
-	positions bool
-	limit     int
-	tree      desktop.Tree
+	ctx    context.Context
+	conn   *dbus.Conn
+	placer Placer
+	limit  int
+	tree   desktop.Tree
+	// coord and toScreen place the elements of the window being walked;
+	// toScreen is nil when that window can't be placed.
+	coord    uint32
+	toScreen func(image.Rectangle) image.Rectangle
 }
 
 // Read reads the focused window's tree (every window's when screen is
-// set). positions is false where AT-SPI cannot say where things are on the
-// screen (Wayland), so no node claims a position it does not have.
-func Read(ctx context.Context, screen bool, maxNodes int, positions bool) (desktop.Tree, error) {
+// set). placer places elements on the screen: OnScreen on X11, one that
+// asks the compositor on Wayland, nil where nothing can, so no node
+// claims a position it does not have.
+func Read(ctx context.Context, screen bool, maxNodes int, placer Placer) (desktop.Tree, error) {
 	session, err := dbus.ConnectSessionBus()
 	if err != nil {
 		return desktop.Tree{}, fmt.Errorf("connect to the session bus: %w", err)
@@ -69,7 +107,7 @@ func Read(ctx context.Context, screen bool, maxNodes int, positions bool) (deskt
 		return desktop.Tree{}, fmt.Errorf("connect to the accessibility bus: %w", err)
 	}
 	defer conn.Close()
-	r := &reader{ctx: ctx, conn: conn, positions: positions, limit: maxNodes, tree: desktop.Tree{Nodes: []desktop.Node{}}}
+	r := &reader{ctx: ctx, conn: conn, placer: placer, limit: maxNodes, tree: desktop.Tree{Nodes: []desktop.Node{}}}
 	apps, err := r.children(object{Name: "org.a11y.atspi.Registry", Path: "/org/a11y/atspi/accessible/root"})
 	if err != nil {
 		return desktop.Tree{}, fmt.Errorf("read the accessibility tree: %w", err)
@@ -84,10 +122,12 @@ func Read(ctx context.Context, screen bool, maxNodes int, positions bool) (deskt
 			if !states[stateShowing] || (!screen && !states[stateActive]) {
 				continue
 			}
+			title := r.name(window)
 			if !screen {
 				r.tree.App = r.name(app)
-				r.tree.Window = r.name(window)
+				r.tree.Window = title
 			}
+			r.place(app, title)
 			if !r.walk(window, 0) {
 				return r.tree, nil
 			}
@@ -106,6 +146,22 @@ func Read(ctx context.Context, screen bool, maxNodes int, positions bool) (deskt
 // focus, or its app exposes no accessibility tree. Chromium and Electron
 // apps build theirs only when accessibility was on as they started.
 var ErrNoTree = errors.New("the focused app exposes no accessibility tree (an app such as Chrome started before accessibility was on shows none until it restarts); take a screenshot instead")
+
+// place sets how the elements of app's window titled title are placed.
+func (r *reader) place(app object, title string) {
+	r.coord, r.toScreen = coordScreen, nil
+	switch {
+	case r.placer == nil:
+	case r.placer == OnScreen:
+		r.toScreen, _ = OnScreen.Place(Window{})
+	default:
+		var pid uint32
+		_ = r.conn.BusObject().CallWithContext(r.ctx, "org.freedesktop.DBus.GetConnectionUnixProcessID", 0, app.Name).Store(&pid)
+		if toScreen, ok := r.placer.Place(Window{Title: title, PID: int(pid)}); ok {
+			r.coord, r.toScreen = coordWindow, toScreen
+		}
+	}
+}
 
 func (r *reader) call(ref object, method string, args ...interface{}) *dbus.Call {
 	ctx, cancel := context.WithTimeout(r.ctx, callTimeout)
@@ -169,11 +225,10 @@ func (r *reader) walk(ref object, depth int) bool {
 			node.Value = text
 		}
 	}
-	if r.positions {
+	if r.toScreen != nil {
 		var rect struct{ X, Y, Width, Height int32 }
-		// Coordinate type 0 is the screen's.
-		if r.call(ref, ifaceComponent+".GetExtents", uint32(0)).Store(&rect) == nil && rect.Width > 0 && rect.Height > 0 {
-			node.Bounds = image.Rect(int(rect.X), int(rect.Y), int(rect.X+rect.Width), int(rect.Y+rect.Height))
+		if r.call(ref, ifaceComponent+".GetExtents", r.coord).Store(&rect) == nil && rect.Width > 0 && rect.Height > 0 {
+			node.Bounds = r.toScreen(image.Rect(int(rect.X), int(rect.Y), int(rect.X+rect.Width), int(rect.Y+rect.Height)))
 		}
 	}
 	r.tree.Nodes = append(r.tree.Nodes, node)
