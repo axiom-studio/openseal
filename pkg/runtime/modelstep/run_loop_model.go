@@ -249,8 +249,19 @@ func modelStepCacheKey(in agentrun.StepInput) string {
 	return in.Step.ID + ":" + strconv.Itoa(in.Attempt) + ":" + string(in.Mode)
 }
 
+// modelStepFramePreparer is a preparer that can leave the entries out of the
+// request. The producer always renders them itself (render), so it asks
+// for the frame and skips a render it would replace.
+type modelStepFramePreparer interface {
+	PrepareModelStepFrame(ctx context.Context, in agentrun.StepInput) (models.ModelStepRequest, error)
+}
+
 func (p *Producer) prepare(ctx context.Context, in agentrun.StepInput) (models.ModelStepRequest, error) {
-	req, err := p.preparer.PrepareModelStep(ctx, in)
+	prepare := p.preparer.PrepareModelStep
+	if framer, ok := p.preparer.(modelStepFramePreparer); ok {
+		prepare = framer.PrepareModelStepFrame
+	}
+	req, err := prepare(ctx, in)
 	if err != nil {
 		return models.ModelStepRequest{}, fmt.Errorf("prepare model step: %w", err)
 	}

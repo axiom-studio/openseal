@@ -331,3 +331,35 @@ func TestModelStepProducerRendersTheLoopsPath(t *testing.T) {
 		t.Fatalf("path loads = %d, want 1 without one", f.store.loads)
 	}
 }
+
+// framePreparer can build the request without rendering the path.
+type framePreparer struct {
+	modelProducerTestPreparer
+	frames int
+}
+
+func (p *framePreparer) PrepareModelStepFrame(context.Context, agentrun.StepInput) (models.ModelStepRequest, error) {
+	p.frames++
+	return p.req, nil
+}
+
+// The producer renders the entries itself, so it asks a preparer that can
+// for the request without them, on a step and on a budget plan.
+func TestModelStepProducerPreparesOnlyTheFrame(t *testing.T) {
+	f := newModelProducerFixture(t)
+	preparer := &framePreparer{modelProducerTestPreparer: modelProducerTestPreparer{req: f.preparer.req}}
+	producer, err := modelstep.NewProducer(f.host, preparer, f.store)
+	if err != nil {
+		t.Fatalf("NewProducer: %v", err)
+	}
+	if _, err := producer.Produce(context.Background(), f.in); err != nil {
+		t.Fatalf("Produce: %v", err)
+	}
+	if preparer.frames != 1 || preparer.calls != 0 {
+		t.Fatalf("frames = %d, full prepares = %d; want the frame only", preparer.frames, preparer.calls)
+	}
+	req := f.host.requests[len(f.host.requests)-1]
+	if len(req.Entries) != 3 {
+		t.Fatalf("entries = %v, want the producer's render", modelsteptest.RenderIDs(req.Entries))
+	}
+}

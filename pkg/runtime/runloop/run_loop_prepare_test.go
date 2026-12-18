@@ -440,3 +440,31 @@ func TestPrepareDefaultTierWithoutHostTier(t *testing.T) {
 		t.Fatalf("routing after a click without a host tier = %+v, want none", req.Routing)
 	}
 }
+
+// The frame is the full request less its entries: same system, tools and
+// routing, so the producer's render completes it.
+func TestPrepareFrameIsTheRequestWithoutEntries(t *testing.T) {
+	f := newPrepareFixture(t, fullPrepareAuthority())
+	f.render.Assistant("run-1", "step-1", "c1")
+	f.render.Tool("run-1", "step-1", "c1", models.ToolEntryCompleted)
+	full := f.prepare("step-2")
+	path := f.render.Path()
+	frame, err := f.preparer.PrepareModelStepFrame(context.Background(), agentrun.StepInput{
+		Run: f.run, Step: &models.AgentTurn{ID: "step-2", RunID: f.run.ID}, Session: path.Session, Path: path,
+		Binding: f.binding, Mode: agentrun.StepModeNormal,
+	})
+	if err != nil {
+		t.Fatalf("PrepareModelStepFrame: %v", err)
+	}
+	if len(frame.Entries) != 0 || len(full.Entries) == 0 {
+		t.Fatalf("frame entries = %d, full entries = %d", len(frame.Entries), len(full.Entries))
+	}
+	a, _ := json.Marshal([]interface{}{full.System, full.Routing, full.Model})
+	b, _ := json.Marshal([]interface{}{frame.System, frame.Routing, frame.Model})
+	if string(a) != string(b) {
+		t.Fatalf("frame differs from the full request:\n%s\n%s", b, a)
+	}
+	if got, want := toolNames(modelstep.ApplySurfaces(frame.Tools, path, full.Entries)), toolNames(full.Tools); !reflect.DeepEqual(got, want) {
+		t.Fatalf("surfaced frame tools = %v, want %v", got, want)
+	}
+}

@@ -106,9 +106,37 @@ func (p *CatalogModelStepPreparer) CapabilitySet(in agentrun.StepInput) *modelst
 	return modelstep.NewPathCapabilitySet(catalog, in.Path, config)
 }
 
+// PrepareModelStep is the step's request with the session path rendered
+// into its entries (what compaction plans on).
 func (p *CatalogModelStepPreparer) PrepareModelStep(ctx context.Context, in agentrun.StepInput) (models.ModelStepRequest, error) {
+	req, history, err := p.prepareFrame(ctx, in)
+	if err != nil {
+		return models.ModelStepRequest{}, err
+	}
+	entries, err := modelstep.ProjectSessionPath(ctx, history, p.config.Render)
+	if err != nil {
+		return models.ModelStepRequest{}, err
+	}
+	req.Entries = entries
+	req.PromptSessionID = in.Path.RootSessionID()
+	if len(req.Tools) > 0 {
+		req.Tools = modelstep.ApplySurfaces(req.Tools, history, req.Entries)
+	}
+	return req, nil
+}
+
+// PrepareModelStepFrame is the step's request without its entries: the
+// system, the tools and the routing. The producer renders the entries
+// itself, so it asks for this and skips a render of the whole path (with
+// its image reads) that it would throw away.
+func (p *CatalogModelStepPreparer) PrepareModelStepFrame(ctx context.Context, in agentrun.StepInput) (models.ModelStepRequest, error) {
+	req, _, err := p.prepareFrame(ctx, in)
+	return req, err
+}
+
+func (p *CatalogModelStepPreparer) prepareFrame(ctx context.Context, in agentrun.StepInput) (models.ModelStepRequest, *models.AgentSessionPath, error) {
 	if in.Run == nil || in.Step == nil || in.Binding == nil {
-		return models.ModelStepRequest{}, errors.New("prepare model step: run, step and binding are required")
+		return models.ModelStepRequest{}, nil, errors.New("prepare model step: run, step and binding are required")
 	}
 	binding := in.Binding
 	set := p.CapabilitySet(in)
@@ -147,19 +175,10 @@ func (p *CatalogModelStepPreparer) PrepareModelStep(ctx context.Context, in agen
 		req.Tools = nil
 	}
 	history := modelstep.StepHistory(in.Path, binding.Prompt)
-	entries, err := modelstep.ProjectSessionPath(ctx, history, p.config.Render)
-	if err != nil {
-		return models.ModelStepRequest{}, err
-	}
-	req.Entries = entries
 	if tier := models.RunServiceTier(in.Run); tier != "" && runCalledLatencySensitive(history, in.Run.ID, binding.ModelActions) {
 		req.Routing = latencySensitiveRouting(req.Routing, tier)
 	}
-	req.PromptSessionID = in.Path.RootSessionID()
-	if len(req.Tools) > 0 {
-		req.Tools = modelstep.ApplySurfaces(req.Tools, history, req.Entries)
-	}
-	return req, nil
+	return req, history, nil
 }
 
 // runCalledLatencySensitive reports whether any assistant entry of run on
