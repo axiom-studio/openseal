@@ -252,14 +252,27 @@ func (s *Scheduler) applyMessageToWait(ctx context.Context, run *models.AgentRun
 	return s.endWaitForMessage(ctx, run, message)
 }
 
-// endWaitForMessage ends run's wait when it ends on a message (a subagent
-// wait): the Run is requeued and its wait_subagents call returns that a new
-// message arrived, while the subagents keep running and still report their
-// end. Only a wait the Run started before the message ends.
+// endWaitForMessage ends run's wait when it ends on a message: the Run is
+// requeued to read it. A subagent wait's call returns that a new message
+// arrived while the subagents keep running and still report their end; any
+// other such wait (the steps a person's computer runs) is simply left, and
+// whatever the Run waited on learns it from the Run. Only a wait the Run
+// started before the message ends.
 func (s *Scheduler) endWaitForMessage(ctx context.Context, run *models.AgentRun, message *models.ChannelMessage) (*models.AgentRun, error) {
-	if run == nil || message == nil || !conversationRunHasFollowUp(run, message.ID) || run.Status != models.AgentRunStatusWaitingForDependency ||
+	if run == nil || message == nil || !conversationRunHasFollowUp(run, message.ID) || !models.IsWaitingRunStatus(run.Status) ||
 		run.WakeCondition == nil || !run.WakeCondition.EndsOnMessage {
 		return run, nil
+	}
+	if run.Status != models.AgentRunStatusWaitingForDependency {
+		requeued, _, err := s.runs.TransitionRun(ctx, run.Scope, run.ID, activity.RunTransitionRequest{
+			ExpectedRevision: run.Revision, Status: models.AgentRunStatusQueued, EventType: "run.woken",
+			Summary: "Woken by a new message", CorrelationID: message.ID, Visibility: models.ActivityVisibilityPrivate,
+			Actor: models.ActivityActor{Type: "user", ID: message.Sender.ID},
+		})
+		if errors.Is(err, models.ErrRevisionConflict) {
+			return s.runStore.GetAgentRun(ctx, run.Scope, run.ID)
+		}
+		return requeued, err
 	}
 	if s.forks == nil {
 		return nil, fmt.Errorf("run %s waits on a dependency group, but the run store keeps none", run.ID)
