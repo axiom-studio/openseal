@@ -394,7 +394,8 @@ func TestInputActionsReturnTheScreenAfterThem(t *testing.T) {
 		if !out.Success || out.ScreenshotResult == nil || out.ModelMedia.MediaType != "image/jpeg" || out.Width != 640 || out.Display != 0 {
 			t.Fatalf("%s result = %s", op, result.Result)
 		}
-		if len(fake.captured) != before+1 || fake.captured[before] != image.Rect(0, 0, 2048, 1280) {
+		// It waits for the screen to hold still: at least two frames.
+		if len(fake.captured) < before+2 || fake.captured[len(fake.captured)-1] != image.Rect(0, 0, 2048, 1280) {
 			t.Fatalf("%s captured %v", op, fake.captured[before:])
 		}
 	}

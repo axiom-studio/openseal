@@ -333,7 +333,15 @@ type DesktopActionResult struct {
 	Error string `json:"error,omitempty"`
 	*ScreenshotResult
 	ScreenshotError string `json:"screenshotError,omitempty"`
+	// ScreenNote is ScreenUnchanged when the screen after the action
+	// looks as in the last picture this run was shown; no picture is sent
+	// then, and that last picture still shows the screen.
+	ScreenNote string `json:"screenNote,omitempty"`
 }
+
+// ScreenUnchanged is an input action's ScreenNote when the screen looks
+// as before: for a click, it had no visible effect.
+const ScreenUnchanged = "The screen did not change."
 
 // DesktopOperations are the desktop operations a computer offers, in
 // DesktopOps order; target's Arguments (the computer argument) are added to
@@ -369,8 +377,9 @@ func consequentialProperty() map[string]interface{} {
 const pointSentence = "x and y are pixels of the last full screenshot (0,0 is its top-left), never of a zoomed region, so take a screenshot first and use its coordinates, or the centre of an element from read_screen. "
 
 // afterSentence ends every input action's description.
-const afterSentence = " Returns a new full screenshot of the screen after it, like screenshot's, whose pixels later coordinates are in; " +
-	"set screenshot false only when you do several steps in a row and need no picture in between."
+const afterSentence = " Returns a new full screenshot of the screen after it, like screenshot's, whose pixels later coordinates are in, " +
+	"unless the screen looks as in the last picture you were shown: then screenNote says \"" + ScreenUnchanged + "\", no picture comes back and that last picture still shows the screen " +
+	"(after a click, it had no visible effect). Set screenshot false only when you do several steps in a row and need no picture in between."
 
 // description is text when add is set.
 func description(add bool, text string) string {
@@ -572,7 +581,7 @@ func desktopOutputSchema(op string) map[string]interface{} {
 		})
 	}
 	// An input action's result: success, and the screenshot after it.
-	properties := map[string]interface{}{"success": boolean, "screenshotError": str}
+	properties := map[string]interface{}{"success": boolean, "screenshotError": str, "screenNote": str}
 	for name, property := range desktopOutputSchema(OpScreenshot)["properties"].(map[string]interface{}) {
 		properties[name] = property
 	}

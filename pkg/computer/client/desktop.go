@@ -92,6 +92,11 @@ type Desktop struct {
 	Input  Input
 	Reader ScreenReader
 	Closer io.Closer
+	// Overlays, when set, are the screen areas (screen coordinates) the
+	// app itself draws over the screen now, such as the agent's own
+	// pointer. They change without the screen changing, so telling
+	// whether the screen changed leaves them out.
+	Overlays func() []image.Rectangle
 }
 
 // screenControl runs the desktop operations (workspace.DesktopOps) on this
@@ -117,6 +122,11 @@ type screenControl struct {
 	// screenshot asked for (0 for the default); the screenshot after an
 	// input action is taken at the same size.
 	shotSize image.Point
+	// caller is the run of the call running now (bridge.Call.Run), and
+	// sent the fingerprint of the last full picture of each display each
+	// run was sent (settle.go).
+	caller string
+	sent   map[string]map[int]fingerprint
 }
 
 func newScreenControl(open func() (Desktop, error), confirm Confirmer) *screenControl {
@@ -231,6 +241,7 @@ func (s *screenControl) execute(ctx context.Context, call bridge.Call) bridge.Re
 		}
 		s.opened, s.desktop = true, opened
 	}
+	s.caller = call.Run
 	output, err := s.run(ctx, call)
 	if err != nil {
 		return failed(call.ID, screenError(err))
@@ -349,22 +360,16 @@ func (s *screenControl) pointer(ctx context.Context, op string, in workspace.Poi
 	return s.scroll(ctx, in)
 }
 
-// actionSettle is how long after an input action its screenshot is
-// taken: long enough for an app to draw what the click or key changed,
-// short enough not to slow every step.
-const actionSettle = 120 * time.Millisecond
-
 // after is an input action's result: a screenshot of the display the
-// agent works on, taken once the screen has settled and at the size its
-// last screenshot asked for, unless the call asked for none. The action
-// is done either way, so a failed screenshot is reported, not failed.
+// agent works on, taken once the screen has settled (settledFrame) and at
+// the size its last screenshot asked for, unless the call asked for none.
+// When the run was last shown this very screen, the picture is left out
+// and ScreenNote says so: the model keeps that picture, and learns its
+// step changed nothing it can see. The action is done either way, so a
+// failed screenshot is reported, not failed.
 func (s *screenControl) after(ctx context.Context, screenshot *bool) workspace.DesktopActionResult {
 	result := workspace.DesktopActionResult{Success: true}
 	if !workspace.WantsScreenshot(screenshot) || s.desktop.Screen == nil {
-		return result
-	}
-	if err := settle(ctx, actionSettle); err != nil {
-		result.ScreenshotError = screenError(err).Message
 		return result
 	}
 	shown, err := s.current(ctx)
@@ -373,11 +378,16 @@ func (s *screenControl) after(ctx context.Context, screenshot *bool) workspace.D
 		return result
 	}
 	display := shown.display
-	shot, err := s.screenshot(ctx, workspace.ScreenshotInput{Display: &display, MaxWidth: s.shotSize.X, MaxHeight: s.shotSize.Y})
+	shot, fp, err := s.shoot(ctx, workspace.ScreenshotInput{Display: &display, MaxWidth: s.shotSize.X, MaxHeight: s.shotSize.Y}, true)
 	if err != nil {
 		result.ScreenshotError = screenError(err).Message
 		return result
 	}
+	if last, ok := s.shown(display); ok && last.same(fp) {
+		result.ScreenNote = workspace.ScreenUnchanged
+		return result
+	}
+	s.remember(display, fp)
 	result.ScreenshotResult = &shot
 	return result
 }
@@ -391,29 +401,41 @@ func bounded(value, fallback, minimum, maximum int) int {
 	return min(max(value, minimum), maximum)
 }
 
+// screenshot answers the screenshot op: always a picture, which the run
+// is then known to have.
 func (s *screenControl) screenshot(ctx context.Context, in workspace.ScreenshotInput) (workspace.ScreenshotResult, error) {
+	shot, fp, err := s.shoot(ctx, in, false)
+	if err == nil && shot.View == workspace.ViewFull {
+		s.remember(shot.Display, fp)
+	}
+	return shot, err
+}
+
+// shoot takes a screenshot, once the screen holds still when settled is
+// set (after an input action), with the fingerprint of its picture.
+func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput, settled bool) (workspace.ScreenshotResult, fingerprint, error) {
 	if s.desktop.Screen == nil {
-		return workspace.ScreenshotResult{}, unsupported("no screen capture")
+		return workspace.ScreenshotResult{}, fingerprint{}, unsupported("no screen capture")
 	}
 	displays, err := s.desktop.Screen.Displays(ctx)
 	if err != nil {
-		return workspace.ScreenshotResult{}, err
+		return workspace.ScreenshotResult{}, fingerprint{}, err
 	}
 	if len(displays) == 0 {
-		return workspace.ScreenshotResult{}, errors.New("this computer reports no display")
+		return workspace.ScreenshotResult{}, fingerprint{}, errors.New("this computer reports no display")
 	}
 	var area image.Rectangle
 	var full view
 	index := 0
 	switch {
 	case in.Region != nil && in.Display != nil:
-		return workspace.ScreenshotResult{}, callError(bridge.ErrorFailed, "Give display or region, not both: a region is part of the last full screenshot, on its display.")
+		return workspace.ScreenshotResult{}, fingerprint{}, callError(bridge.ErrorFailed, "Give display or region, not both: a region is part of the last full screenshot, on its display.")
 	case in.Region != nil:
 		if full, err = s.current(ctx); err != nil {
-			return workspace.ScreenshotResult{}, err
+			return workspace.ScreenshotResult{}, fingerprint{}, err
 		}
 		if area, err = full.region(*in.Region); err != nil {
-			return workspace.ScreenshotResult{}, err
+			return workspace.ScreenshotResult{}, fingerprint{}, err
 		}
 		index = full.display
 	default:
@@ -421,7 +443,7 @@ func (s *screenControl) screenshot(ctx context.Context, in workspace.ScreenshotI
 			index = *in.Display
 		}
 		if index < 0 || index >= len(displays) {
-			return workspace.ScreenshotResult{}, callError(bridge.ErrorFailed, fmt.Sprintf("This computer has %d display(s), numbered 0–%d.", len(displays), len(displays)-1))
+			return workspace.ScreenshotResult{}, fingerprint{}, callError(bridge.ErrorFailed, fmt.Sprintf("This computer has %d display(s), numbered 0–%d.", len(displays), len(displays)-1))
 		}
 		area = displays[index].Bounds
 	}
@@ -432,26 +454,32 @@ func (s *screenControl) screenshot(ctx context.Context, in workspace.ScreenshotI
 	maxHeight := bounded(in.MaxHeight, workspace.DefaultScreenshotHeight, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
 	width, height := fit(area.Size(), maxWidth, maxHeight)
 	started := time.Now()
-	picture, err := s.desktop.Screen.Capture(ctx, area, image.Pt(width, height))
+	var (
+		scaled *image.RGBA
+		fp     fingerprint
+		frames = 1
+	)
+	if settled {
+		scaled, fp, frames, err = s.settledFrame(ctx, area, width, height)
+	} else {
+		scaled, fp, err = s.frame(ctx, area, width, height)
+	}
 	if err != nil {
-		return workspace.ScreenshotResult{}, err
+		return workspace.ScreenshotResult{}, fingerprint{}, err
 	}
 	captured := time.Now()
-	scaled := scaleTo(picture, width, height)
-	resized := time.Now()
 	qualities := screenshotQualities
 	if in.Region != nil {
 		qualities = zoomQualities
 	}
 	data, mediaType, err := encodeScreenshot(scaled, in.Format, qualities)
 	if err != nil {
-		return workspace.ScreenshotResult{}, err
+		return workspace.ScreenshotResult{}, fingerprint{}, err
 	}
 	if s.log != nil {
 		// Sending the result is timed by Serve's line for the call.
-		fmt.Fprintf(s.log, "screenshot: capture %s, scale %s, encode %s, %d×%d %s %d KB\n",
-			captured.Sub(started).Round(time.Millisecond), resized.Sub(captured).Round(time.Millisecond),
-			time.Since(resized).Round(time.Millisecond), width, height, mediaType, len(data)>>10)
+		fmt.Fprintf(s.log, "screenshot: %d frame(s) captured and scaled in %s, encoded in %s, %d×%d %s %d KB\n",
+			frames, captured.Sub(started).Round(time.Millisecond), time.Since(captured).Round(time.Millisecond), width, height, mediaType, len(data)>>10)
 	}
 	shown := view{area: area, width: width, height: height, display: index}
 	result := workspace.ScreenshotResult{
@@ -473,7 +501,7 @@ func (s *screenControl) screenshot(ctx context.Context, in workspace.ScreenshotI
 	for i, display := range displays {
 		result.Displays[i] = workspace.Display{Index: i, Width: display.Bounds.Dx(), Height: display.Bounds.Dy(), Primary: display.Primary}
 	}
-	return result, nil
+	return result, fp, nil
 }
 
 // fullNote says what a full screenshot's pixels are for.

@@ -167,6 +167,11 @@ type Call struct {
 	Args           json.RawMessage `json:"args"`
 	Folders        []Folder        `json:"folders"`
 	DeadlineUnixMs int64           `json:"deadlineUnixMs"`
+	// Run names the run that made the call, an opaque key: the bridge
+	// leaves a picture of the screen out of an input action's result only
+	// when that run was already shown the same screen. Empty from a host
+	// that doesn't send it; every picture is then sent.
+	Run string `json:"run,omitempty"`
 }
 
 // Deadline is when the server stops waiting for this call's result.
