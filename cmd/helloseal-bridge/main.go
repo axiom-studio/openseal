@@ -16,6 +16,7 @@ import (
 
 	"github.com/axiom-studio/openseal/pkg/computer/apps"
 	"github.com/axiom-studio/openseal/pkg/computer/client"
+	"github.com/axiom-studio/openseal/pkg/computer/instance"
 )
 
 // version is stamped by the release build with -ldflags "-X main.version=...".
@@ -85,6 +86,12 @@ func connectCmd(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	// Pairing while another copy serves would swap the connection under it.
+	lock, err := instance.TryAcquire(store.Dir)
+	if err != nil {
+		return failRunning(err)
+	}
+	defer lock.Release()
 	saved, _ := store.Load()
 	computerName := *name
 	if computerName == "" {
@@ -252,11 +259,38 @@ func startCmd(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// The service runs start with --log; it waits for a copy the person
+	// started to quit and takes over. A person at a terminal is told.
+	var lock *instance.Lock
+	if *logPath != "" {
+		if lock, err = instance.TryAcquire(store.Dir); errors.Is(err, instance.ErrRunning) {
+			fmt.Fprintln(out, "The HelloSeal bridge is already running on this computer; this copy takes over when it quits.")
+			lock, err = instance.Acquire(ctx, store.Dir)
+		}
+		if ctx.Err() != nil {
+			return 0
+		}
+	} else {
+		lock, err = instance.TryAcquire(store.Dir)
+	}
+	if err != nil {
+		return failRunning(err)
+	}
+	defer lock.Release()
 	// The service runs start with --log; only a person at a terminal needs the hint.
 	if *logPath == "" {
 		serviceHint(ctx, store, out, false)
 	}
 	return serve(ctx, store, config, out)
+}
+
+// failRunning reports a lock that could not be taken, naming the copy
+// that holds it.
+func failRunning(err error) int {
+	if errors.Is(err, instance.ErrRunning) {
+		return fail(fmt.Errorf("%w (the HelloSeal bridge app, its service or another helloseal-bridge); quit it first", err))
+	}
+	return fail(err)
 }
 
 func serve(ctx context.Context, store client.Store, config client.Config, out io.Writer) int {
