@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -83,6 +84,42 @@ func TestScreenTreeDescriptionsSayWhatToDoWithoutATree(t *testing.T) {
 	}
 }
 
+// click and act's click and wait_for steps name an element by its text,
+// and the descriptions say when to prefer it over coordinates.
+func TestClickNamesAnElementInsteadOfAPoint(t *testing.T) {
+	operations := DesktopOperations(ComputerTarget("computer", map[string]interface{}{"type": "string"}))
+	for _, operation := range operations {
+		properties := operation.InputSchema["properties"].(map[string]interface{})
+		_, hasTarget := properties["target"]
+		if hasTarget != (operation.Op == OpClick) {
+			t.Errorf("%s: target offered = %v", operation.Op, hasTarget)
+		}
+		if operation.Op != OpClick {
+			continue
+		}
+		if _, required := operation.InputSchema["required"]; required {
+			t.Error("click must take x and y or target, so neither is required")
+		}
+		for _, phrase := range []string{"Prefer target", "accessibility tree", "use x and y", "canvases"} {
+			if !strings.Contains(operation.Description, phrase) {
+				t.Errorf("click description lacks %q", phrase)
+			}
+		}
+		target := properties["target"].(map[string]interface{})
+		if fmt.Sprint(target["required"]) != "[text]" || target["additionalProperties"] != false {
+			t.Errorf("target schema = %v", target)
+		}
+	}
+	act := operations[len(operations)-1]
+	step := act.InputSchema["properties"].(map[string]interface{})["steps"].(map[string]interface{})["items"].(map[string]interface{})["properties"].(map[string]interface{})
+	if _, ok := step["target"]; !ok {
+		t.Error("act steps must take a target")
+	}
+	if _, ok := step["role"]; ok {
+		t.Error("wait_for's role moved into target")
+	}
+}
+
 func TestOnlyClickAndKeyCanBeMarkedConsequential(t *testing.T) {
 	for _, operation := range DesktopOperations(ComputerTarget("computer", map[string]interface{}{"type": "string"})) {
 		properties := operation.InputSchema["properties"].(map[string]interface{})
@@ -99,7 +136,8 @@ func TestOnlyClickAndKeyCanBeMarkedConsequential(t *testing.T) {
 		if property["type"] != "boolean" || !strings.Contains(description, "sends a message") || !strings.Contains(description, "cancel") {
 			t.Errorf("%s: consequential must be a boolean that says when to set it and what the person gets: %v", operation.Op, property)
 		}
-		for _, name := range operation.InputSchema["required"].([]interface{}) {
+		required, _ := operation.InputSchema["required"].([]interface{})
+		for _, name := range required {
 			if name == "consequential" {
 				t.Errorf("%s: consequential must be optional", operation.Op)
 			}

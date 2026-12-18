@@ -75,8 +75,8 @@ func TestWaitForWaitsUntilTheElementAppears(t *testing.T) {
 	s := newChangingScreen(screen)
 	out := actResult(t, s,
 		map[string]any{"op": "key", "keys": "cmd+space"},
-		map[string]any{"op": "wait_for", "text": "inbox"},
-		map[string]any{"op": "wait_for", "text": "compose", "role": "button"},
+		map[string]any{"op": "wait_for", "target": map[string]any{"text": "inbox"}},
+		map[string]any{"op": "wait_for", "target": map[string]any{"text": "compose", "role": "button"}},
 		map[string]any{"op": "type", "text": "hi"})
 	if !out.Success || out.Steps != 4 || out.Error != "" {
 		t.Fatalf("act = %+v", out)
@@ -89,7 +89,7 @@ func TestWaitForWaitsUntilTheElementAppears(t *testing.T) {
 func TestWaitForGoneWaitsUntilTheElementGoes(t *testing.T) {
 	dialog := desktop.Tree{Window: "Saving…"}
 	screen := &changingScreen{trees: []desktop.Tree{dialog, dialog, {Window: "Report"}}}
-	out := actResult(t, newChangingScreen(screen), map[string]any{"op": "wait_for", "text": "saving", "gone": true})
+	out := actResult(t, newChangingScreen(screen), map[string]any{"op": "wait_for", "target": map[string]any{"text": "saving"}, "gone": true})
 	if !out.Success || screen.reads != 3 {
 		t.Fatalf("act = %+v after %d reads", out, screen.reads)
 	}
@@ -100,7 +100,7 @@ func TestWaitForTimeoutStopsTheStepsAndShowsTheScreen(t *testing.T) {
 	s := newChangingScreen(screen)
 	out := actResult(t, s,
 		map[string]any{"op": "click", "x": 10, "y": 10},
-		map[string]any{"op": "wait_for", "text": "Inbox", "timeoutMs": 300},
+		map[string]any{"op": "wait_for", "target": map[string]any{"text": "Inbox"}, "timeoutMs": 300},
 		map[string]any{"op": "type", "text": "never typed"})
 	if out.Success || out.Steps != 1 || out.ScreenshotResult == nil {
 		t.Fatalf("act = %+v, want stopped at step 2 with a screenshot", out)
@@ -116,7 +116,7 @@ func TestWaitForTimeoutStopsTheStepsAndShowsTheScreen(t *testing.T) {
 }
 
 func TestWaitForTextNeedsTheTree(t *testing.T) {
-	out := actResult(t, newChangingScreen(&changingScreen{}), map[string]any{"op": "wait_for", "text": "Inbox"})
+	out := actResult(t, newChangingScreen(&changingScreen{}), map[string]any{"op": "wait_for", "target": map[string]any{"text": "Inbox"}})
 	if out.Success || !strings.Contains(out.Error, "Take a screenshot instead") || !strings.Contains(out.Error, "accessibility tree") {
 		t.Fatalf("act = %+v, want a failure that says to take a screenshot", out)
 	}
@@ -129,11 +129,6 @@ func TestWaitForWithoutTextWaitsForTheScreenToSettle(t *testing.T) {
 	if !out.Success {
 		t.Fatalf("act = %+v", out)
 	}
-	// A role alone falls back to the same when there is no tree.
-	screen = &changingScreen{frames: []uint8{0, 90, 90}}
-	if out := actResult(t, newChangingScreen(screen), map[string]any{"op": "wait_for", "role": "window"}); !out.Success {
-		t.Fatalf("role without a tree = %+v", out)
-	}
 	still := &changingScreen{frames: []uint8{40}}
 	out = actResult(t, newChangingScreen(still), map[string]any{"op": "wait_for", "timeoutMs": 400})
 	if out.Success || !strings.Contains(out.Error, "Waited 0.4 s for the screen to change and it didn't.") {
@@ -141,10 +136,19 @@ func TestWaitForWithoutTextWaitsForTheScreenToSettle(t *testing.T) {
 	}
 }
 
+func TestWaitForNamesItsElementInTarget(t *testing.T) {
+	s, fake := newFakeScreen()
+	result := desktopCall(t, s, workspace.OpAct, map[string]any{"steps": []map[string]any{
+		{"op": "key", "keys": "tab"}, {"op": "wait_for", "text": "Inbox"}}})
+	if result.OK || !strings.Contains(result.Error.Message, "wait_for names its element in target") || len(fake.events) != 0 {
+		t.Fatalf("act = %+v, events %v", result.Error, fake.events)
+	}
+}
+
 func TestWaitForChecksItsTimeout(t *testing.T) {
 	s, fake := newFakeScreen()
 	result := desktopCall(t, s, workspace.OpAct, map[string]any{"steps": []map[string]any{
-		{"op": "key", "keys": "tab"}, {"op": "wait_for", "text": "x", "timeoutMs": workspace.MaximumWaitForMs + 1}}})
+		{"op": "key", "keys": "tab"}, {"op": "wait_for", "target": map[string]any{"text": "x"}, "timeoutMs": workspace.MaximumWaitForMs + 1}}})
 	if result.OK || !strings.Contains(result.Error.Message, "No step was done.") || len(fake.events) != 0 {
 		t.Fatalf("act = %+v, events %v", result.Error, fake.events)
 	}

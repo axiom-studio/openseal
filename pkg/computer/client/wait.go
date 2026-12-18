@@ -27,36 +27,34 @@ const (
 	settledBy = 0.5
 )
 
-// waitFor waits until an element matching step's text and role is on
-// screen (or gone, with step.Gone), reading the accessibility tree every
-// waitPoll; no screenshot is taken. Without text or role it waits for the
-// screen to change and settle. When the tree cannot see the screen, a
-// wait for a role alone falls back to the screen changing; a wait for text
-// fails, so the model takes a screenshot instead.
+// waitFor waits until an element matching step's target is on screen (or
+// gone, with step.Gone), reading the accessibility tree every waitPoll; no
+// screenshot is taken. Without a target it waits for the screen to change
+// and settle. When the tree cannot see the screen, the wait fails, so the
+// model takes a screenshot instead.
 func (s *screenControl) waitFor(ctx context.Context, step workspace.ActStep) error {
 	timeout := time.Duration(bounded(step.TimeoutMs, workspace.DefaultWaitForMs, 1, workspace.MaximumWaitForMs)) * time.Millisecond
 	deadline := time.Now().Add(timeout)
-	if step.Text == "" && step.Role == "" {
+	if step.Target == nil {
 		return s.waitForChange(ctx, deadline, timeout)
 	}
+	target := *step.Target
 	for {
 		tree, err := s.readTree(ctx, deadline)
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
 		case err != nil && !time.Now().Before(deadline):
-			return waitedFor(step, timeout)
-		case err != nil && step.Text == "":
-			return s.waitForChange(ctx, deadline, timeout)
+			return waitedFor(target, step.Gone, timeout)
 		case err != nil:
 			reason := strings.TrimSuffix(screenError(err).Message, ".")
-			return callError(bridge.ErrorFailed, fmt.Sprintf("wait_for cannot look for %q: the accessibility tree does not show this screen (%s). Take a screenshot instead.", step.Text, reason))
+			return callError(bridge.ErrorFailed, fmt.Sprintf("wait_for cannot look for %q: the accessibility tree does not show this screen (%s). Take a screenshot instead.", target.Text, reason))
 		}
-		if onScreen(tree, step) != step.Gone {
+		if onScreen(tree, target) != step.Gone {
 			return nil
 		}
 		if !time.Now().Add(waitPoll).Before(deadline) {
-			return waitedFor(step, timeout)
+			return waitedFor(target, step.Gone, timeout)
 		}
 		if err := settle(ctx, waitPoll); err != nil {
 			return err
@@ -75,19 +73,16 @@ func (s *screenControl) readTree(ctx context.Context, deadline time.Time) (deskt
 }
 
 // onScreen reports whether tree has an element whose name or value
-// contains step's text and whose role contains its role, ignoring case.
-// Without a role, the window's title counts too.
-func onScreen(tree desktop.Tree, step workspace.ActStep) bool {
-	text, role := strings.ToLower(step.Text), strings.ToLower(step.Role)
+// contains target's text and whose role matches its role (roleMatches),
+// ignoring case. Without a role, the window's title counts too.
+func onScreen(tree desktop.Tree, target workspace.Target) bool {
+	text := strings.ToLower(strings.TrimSpace(target.Text))
 	has := func(field string) bool { return strings.Contains(strings.ToLower(field), text) }
-	if role == "" && (has(tree.Window) || has(tree.App)) {
+	if target.Role == "" && (has(tree.Window) || has(tree.App)) {
 		return true
 	}
 	for _, node := range tree.Nodes {
-		if role != "" && !strings.Contains(strings.ToLower(node.Role), role) {
-			continue
-		}
-		if text == "" || has(node.Name) || has(node.Value) {
+		if roleMatches(node.Role, target.Role) && (has(node.Name) || has(node.Value)) {
 			return true
 		}
 	}
@@ -95,16 +90,13 @@ func onScreen(tree desktop.Tree, step workspace.ActStep) bool {
 }
 
 // waitedFor is a wait_for that ran out of time, as the model reads it.
-func waitedFor(step workspace.ActStep, timeout time.Duration) error {
-	what := fmt.Sprintf("'%s'", step.Text)
-	switch {
-	case step.Text == "":
-		what = "a " + step.Role
-	case step.Role != "":
-		what += " (" + step.Role + ")"
+func waitedFor(target workspace.Target, gone bool, timeout time.Duration) error {
+	what := fmt.Sprintf("'%s'", target.Text)
+	if target.Role != "" {
+		what += " (" + target.Role + ")"
 	}
 	outcome := "it didn't appear"
-	if step.Gone {
+	if gone {
 		outcome = "it didn't go away"
 	}
 	return callError(bridge.ErrorTimeout, fmt.Sprintf("Waited %g s for %s and %s.", timeout.Seconds(), what, outcome))

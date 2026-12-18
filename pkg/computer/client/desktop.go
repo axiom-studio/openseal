@@ -334,7 +334,19 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 			result.Success, result.Error = false, stopped.Message
 		}
 		return result, nil
-	case workspace.OpClick, workspace.OpMove, workspace.OpDrag, workspace.OpScroll:
+	case workspace.OpClick:
+		var in workspace.PointerInput
+		if err := decodeArgs(call, &in); err != nil {
+			return nil, err
+		}
+		clicked, err := s.click(ctx, in)
+		if err != nil {
+			return nil, err
+		}
+		result := s.after(ctx, in.Screenshot)
+		result.Clicked = clicked
+		return result, nil
+	case workspace.OpMove, workspace.OpDrag, workspace.OpScroll:
 		var in workspace.PointerInput
 		if err := decodeArgs(call, &in); err != nil {
 			return nil, err
@@ -349,9 +361,13 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 
 // pointer runs click, move, drag or scroll.
 func (s *screenControl) pointer(ctx context.Context, op string, in workspace.PointerInput) error {
+	if in.Target != nil && op != workspace.OpClick {
+		return callError(bridge.ErrorFailed, op+" takes x and y; only click and wait_for take a target.")
+	}
 	switch op {
 	case workspace.OpClick:
-		return s.click(ctx, in)
+		_, err := s.click(ctx, in)
+		return err
 	case workspace.OpMove:
 		return s.move(ctx, in)
 	case workspace.OpDrag:
@@ -682,12 +698,16 @@ func settle(ctx context.Context, wait time.Duration) error {
 	}
 }
 
-func (s *screenControl) point(ctx context.Context, x, y int) (image.Point, error) {
+// point is the screen point under x,y of the last full screenshot.
+func (s *screenControl) point(ctx context.Context, x, y *int) (image.Point, error) {
+	if x == nil || y == nil {
+		return image.Point{}, callError(bridge.ErrorFailed, "x and y are required.")
+	}
 	shown, err := s.current(ctx)
 	if err != nil {
 		return image.Point{}, err
 	}
-	return shown.toScreen(x, y)
+	return shown.toScreen(*x, *y)
 }
 
 func button(name string) (desktop.Button, error) {
@@ -721,15 +741,22 @@ func (s *screenControl) hold(ctx context.Context, keys []desktop.Key) (func(), e
 	return release, nil
 }
 
-func (s *screenControl) click(ctx context.Context, in workspace.PointerInput) error {
-	at, err := s.point(ctx, in.X, in.Y)
-	if err != nil {
-		return err
-	}
+// click clicks x,y or the element in.Target names; clicked names that
+// element.
+func (s *screenControl) click(ctx context.Context, in workspace.PointerInput) (clicked string, err error) {
 	which, err := button(in.Button)
 	if err != nil {
-		return err
+		return "", err
 	}
+	at, clicked, err := s.pointOf(ctx, in)
+	if err != nil {
+		return "", err
+	}
+	return clicked, s.press(ctx, in, which, at)
+}
+
+// press moves to at and clicks there as in asks.
+func (s *screenControl) press(ctx context.Context, in workspace.PointerInput, which desktop.Button, at image.Point) error {
 	modifiers := make([]desktop.Key, 0, len(in.Modifiers))
 	for _, name := range in.Modifiers {
 		key, ok := keyNamed(name)
@@ -768,13 +795,21 @@ func (s *screenControl) click(ctx context.Context, in workspace.PointerInput) er
 }
 
 // clickSummary is a click in plain words, such as "Double-clicking at 412,
-// 230 with cmd held".
+// 230 with cmd held" or "Clicking \"Send\"".
 func clickSummary(in workspace.PointerInput, clicks int) string {
 	verb := [...]string{"Clicking", "Double-clicking", "Triple-clicking"}[clicks-1]
 	if in.Button == workspace.ButtonRight || in.Button == workspace.ButtonMiddle {
 		verb = strings.ToUpper(in.Button[:1]) + in.Button[1:] + "-" + strings.ToLower(verb)
 	}
-	summary := fmt.Sprintf("%s at %d, %d", verb, in.X, in.Y)
+	var summary string
+	switch {
+	case in.Target != nil:
+		summary = verb + " " + targetText(*in.Target)
+	case in.X != nil && in.Y != nil:
+		summary = fmt.Sprintf("%s at %d, %d", verb, *in.X, *in.Y)
+	default:
+		summary = verb
+	}
 	if len(in.Modifiers) > 0 {
 		summary += " with " + strings.Join(in.Modifiers, "+") + " held"
 	}
@@ -800,7 +835,7 @@ func (s *screenControl) drag(ctx context.Context, in workspace.PointerInput) (er
 	if err != nil {
 		return err
 	}
-	to, err := s.point(ctx, in.ToX, in.ToY)
+	to, err := s.point(ctx, &in.ToX, &in.ToY)
 	if err != nil {
 		return err
 	}

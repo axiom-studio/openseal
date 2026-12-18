@@ -15,7 +15,9 @@ import (
 // drag, scroll, act's steps and a screenshot's region take x and y in that
 // picture. A region screenshot is a zoomed picture for reading; it never
 // becomes the space coordinates are in, so a model that zooms twice still
-// clicks where the full screenshot showed. read_screen reports where
+// clicks where the full screenshot showed. A click (and act's click
+// steps) may instead name an element by its text (Target), which the
+// computer finds in the accessibility tree. read_screen reports where
 // elements are in the same pixels, so the model can act on the tree
 // without a new picture. Every input action answers with a new full
 // screenshot of the screen after it, so the model sees what it did
@@ -174,12 +176,26 @@ type ReadScreenInput struct {
 	MaxNodes int    `json:"maxNodes,omitempty"`
 }
 
+// Target names an element on screen by what it says, for the computer to
+// find in the accessibility tree instead of x and y: an element whose name
+// or value is Text (exactly before containing it, any case) and whose role
+// contains Role, when given.
+type Target struct {
+	Text string `json:"text"`
+	Role string `json:"role,omitempty"`
+}
+
+// MaximumTargetRole bounds a Target's role.
+const MaximumTargetRole = 64
+
 // PointerInput is the input of click, move, drag and scroll: a point in the
-// last full screenshot's pixels and what to do there. Screenshot false, here
-// and in TypeInput and KeyInput, leaves out the screenshot after it.
+// last full screenshot's pixels, or for click an element Target, and what
+// to do there. Screenshot false, here and in TypeInput and KeyInput, leaves
+// out the screenshot after it.
 type PointerInput struct {
-	X         int      `json:"x"`
-	Y         int      `json:"y"`
+	X         *int     `json:"x,omitempty"`
+	Y         *int     `json:"y,omitempty"`
+	Target    *Target  `json:"target,omitempty"`
 	ToX       int      `json:"toX"`
 	ToY       int      `json:"toY"`
 	Button    string   `json:"button,omitempty"`
@@ -210,8 +226,9 @@ type KeyInput struct {
 // op (Ms for a wait).
 type ActStep struct {
 	Op            string   `json:"op"`
-	X             int      `json:"x"`
-	Y             int      `json:"y"`
+	X             *int     `json:"x,omitempty"`
+	Y             *int     `json:"y,omitempty"`
+	Target        *Target  `json:"target,omitempty"`
 	ToX           int      `json:"toX"`
 	ToY           int      `json:"toY"`
 	Button        string   `json:"button,omitempty"`
@@ -224,15 +241,14 @@ type ActStep struct {
 	Repeat        int      `json:"repeat,omitempty"`
 	Consequential bool     `json:"consequential,omitempty"`
 	Ms            int      `json:"ms,omitempty"`
-	// Role, Gone and TimeoutMs are wait_for's, with Text.
-	Role      string `json:"role,omitempty"`
-	Gone      bool   `json:"gone,omitempty"`
-	TimeoutMs int    `json:"timeoutMs,omitempty"`
+	// Gone and TimeoutMs are wait_for's, with Target.
+	Gone      bool `json:"gone,omitempty"`
+	TimeoutMs int  `json:"timeoutMs,omitempty"`
 }
 
 // Pointer is the step as click, move, drag or scroll take it.
 func (s ActStep) Pointer() PointerInput {
-	return PointerInput{X: s.X, Y: s.Y, ToX: s.ToX, ToY: s.ToY, Button: s.Button, Clicks: s.Clicks, Modifiers: s.Modifiers,
+	return PointerInput{X: s.X, Y: s.Y, Target: s.Target, ToX: s.ToX, ToY: s.ToY, Button: s.Button, Clicks: s.Clicks, Modifiers: s.Modifiers,
 		Direction: s.Direction, Amount: s.Amount, Consequential: s.Consequential}
 }
 
@@ -331,6 +347,9 @@ type DesktopActionResult struct {
 	// were done. Success is then false, and the screenshot shows where it
 	// stopped.
 	Error string `json:"error,omitempty"`
+	// Clicked is the element a click by target landed on, such as
+	// link "Followers" at 412, 230 (in the last full screenshot's pixels).
+	Clicked string `json:"clicked,omitempty"`
 	*ScreenshotResult
 	ScreenshotError string `json:"screenshotError,omitempty"`
 	// ScreenNote is ScreenUnchanged when the screen after the action
@@ -374,6 +393,12 @@ func consequentialProperty() map[string]interface{} {
 			"the person then gets a few seconds to cancel it before it happens. Leave it out for every other step."}
 }
 
+// targetSentence says when to name an element instead of a point.
+const targetSentence = "Prefer target when the app exposes its accessibility tree (read_screen or wait_for works for it): target {\"text\": \"Followers\", \"role\": \"link\"} " +
+	"clicks the centre of the element on screen whose name or value is that text (an exact match before one that contains it, the focused window first; role, such as button, link, textbox, checkbox or menuitem, narrows it), " +
+	"needs no screenshot coordinates and is not thrown off when the page moved. When several elements match, it fails and lists them: add role or more text, or use x and y. " +
+	"When the computer cannot read the tree, it fails and says so: then use x and y, as for canvases, images, maps and anything without text. "
+
 const pointSentence = "x and y are pixels of the last full screenshot (0,0 is its top-left), never of a zoomed region, so take a screenshot first and use its coordinates, or the centre of an element from read_screen. "
 
 // afterSentence ends every input action's description.
@@ -402,7 +427,8 @@ func desktopDescription(op string) string {
 			"some apps expose little or no tree, so take a screenshot when the tree does not show what you need. " +
 			"When it fails because the focused app exposes no tree, don't call it again for that app: use screenshots."
 	case OpClick:
-		return "Click at a point on the person's screen. " + pointSentence + "Set clicks to 2 for a double click and 3 to select a line; hold modifiers such as cmd or shift while clicking."
+		return "Click on the person's screen: an element by what it says with target, or a point with x and y. " + targetSentence +
+			"Otherwise " + pointSentence + "Set clicks to 2 for a double click and 3 to select a line; hold modifiers such as cmd or shift while clicking."
 	case OpMove:
 		return "Move the pointer to a point on the person's screen without clicking, such as to open a menu or tooltip that shows on hover. " + pointSentence
 	case OpDrag:
@@ -419,11 +445,11 @@ func desktopDescription(op string) string {
 	case OpAct:
 		return fmt.Sprintf("Do several steps on the person's screen in one go, in order: use it for steps you are sure of, such as click a field, type, press enter. "+
 			"It is much faster than a call per step. Calls in the same turn run at the same time, so steps that must happen in order go in one act. "+
-			"Each step has an op (click, move, drag, scroll, type, key, wait or wait_for) and that action's arguments: x and y in the last full screenshot's pixels, text, keys and so on; wait pauses ms milliseconds, at most %d. "+
-			"wait_for waits until an element whose name or value contains text (and whose role contains role, when given) is on screen, or is gone with gone true, reading the accessibility tree, for at most timeoutMs (default %d, at most %d); "+
-			"without text or role it waits for the screen to change and settle. An app that exposes no accessibility tree (read_screen says so) hides its text from wait_for: "+
-			"for it wait_for without text, then take a screenshot. Use wait_for between steps whose result you can predict, "+
-			"such as open an app, wait_for its window, a keyboard shortcut, type, return, wait_for the page title. "+
+			"Each step has an op (click, move, drag, scroll, type, key, wait or wait_for) and that action's arguments: target or x and y for a click (as click takes them), x and y in the last full screenshot's pixels for the others, text, keys and so on; wait pauses ms milliseconds, at most %d. "+
+			"wait_for waits until an element whose name or value contains target's text (and whose role contains target's role, when given) is on screen, or is gone with gone true, reading the accessibility tree, for at most timeoutMs (default %d, at most %d); "+
+			"without target it waits for the screen to change and settle. An app that exposes no accessibility tree (read_screen says so) hides its text from wait_for and click targets: "+
+			"for it wait_for without target, then take a screenshot and click x and y. Use wait_for between steps whose result you can predict, "+
+			"such as open an app, wait_for its window, a keyboard shortcut, type, return, wait_for the page title, then click the next button by target. "+
 			"Mark a step that sends, submits, deletes or pays consequential, as with click and key. At most %d steps; they stop at the first that fails, "+
 			"and success false with error says which, with the screenshot where they stopped.",
 			MaximumWaitMs, DefaultWaitForMs, MaximumWaitForMs, MaximumActSteps)
@@ -478,8 +504,8 @@ func desktopInput(op string) map[string]interface{} {
 		properties["scope"] = scope
 		properties["maxNodes"] = map[string]interface{}{"type": "integer", "minimum": 1, "maximum": MaximumScreenNodes, "default": DefaultScreenNodes}
 	case OpClick:
-		required = []interface{}{"x", "y"}
-		properties["x"], properties["y"] = coordinate("Horizontal position"), coordinate("Vertical position")
+		properties["x"], properties["y"] = coordinate("Horizontal position; with y, instead of target"), coordinate("Vertical position; with x, instead of target")
+		properties["target"] = targetSchema("The element to click, instead of x and y.")
 		button := enum(ButtonLeft, ButtonRight, ButtonMiddle)
 		button["default"] = ButtonLeft
 		properties["button"] = button
@@ -529,6 +555,7 @@ func actStepSchema(integer func(int, int, string) map[string]interface{}, enum f
 	button["default"] = ButtonLeft
 	properties := map[string]interface{}{
 		"op":            enum(ActStepOps...),
+		"target":        targetSchema("click: the element to click, instead of x and y. wait_for: the element to wait for; leave out to wait for the screen to change and settle."),
 		"x":             coordinate("Horizontal position (start of a drag)"),
 		"y":             coordinate("Vertical position (start of a drag)"),
 		"toX":           coordinate("A drag's horizontal end"),
@@ -538,8 +565,7 @@ func actStepSchema(integer func(int, int, string) map[string]interface{}, enum f
 		"modifiers":     map[string]interface{}{"type": "array", "uniqueItems": true, "maxItems": len(Modifiers), "items": enum(Modifiers...), "description": "click: keys held during the click."},
 		"direction":     enum(ScrollUp, ScrollDown, ScrollLeft, ScrollRight),
 		"amount":        integer(1, MaximumScrollAmount, "scroll: wheel notches."),
-		"text":          map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumTypeText, "description": "type: the text. wait_for: text the element's name or value contains, any case."},
-		"role":          map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 64, "description": "wait_for: text the element's role contains, such as button, window or link."},
+		"text":          map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumTypeText, "description": "type: the text."},
 		"gone":          map[string]interface{}{"type": "boolean", "default": false, "description": "wait_for: wait until no such element is on screen."},
 		"timeoutMs":     integer(1, MaximumWaitForMs, fmt.Sprintf("wait_for: how long to wait at most, in milliseconds; %d when left out.", DefaultWaitForMs)),
 		"keys":          map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 64, "description": "key: a key or combination such as enter or ctrl+c."},
@@ -548,6 +574,18 @@ func actStepSchema(integer func(int, int, string) map[string]interface{}, enum f
 		"ms":            integer(1, MaximumWaitMs, "wait: how long, in milliseconds."),
 	}
 	return map[string]interface{}{"type": "object", "additionalProperties": false, "required": []interface{}{"op"}, "properties": properties}
+}
+
+// targetSchema is a Target's schema.
+func targetSchema(description string) map[string]interface{} {
+	return map[string]interface{}{"type": "object", "additionalProperties": false, "required": []interface{}{"text"},
+		"description": description,
+		"properties": map[string]interface{}{
+			"text": map[string]interface{}{"type": "string", "minLength": 1, "maxLength": ScreenTextBytes,
+				"description": "What the element says: its label or name as shown, such as Followers or Save. Any case."},
+			"role": map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumTargetRole,
+				"description": "The kind of element, such as button, link, textbox, checkbox, menuitem, tab or window; leave out when the text is unique."},
+		}}
 }
 
 func desktopOutputSchema(op string) map[string]interface{} {
@@ -588,6 +626,9 @@ func desktopOutputSchema(op string) map[string]interface{} {
 	if op == OpAct {
 		properties["steps"] = integer
 		properties["error"] = str
+	}
+	if op == OpClick {
+		properties["clicked"] = str
 	}
 	return object([]interface{}{"success"}, properties)
 }

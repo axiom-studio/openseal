@@ -72,13 +72,16 @@ func (s *screenControl) step(ctx context.Context, step workspace.ActStep) error 
 // unknown op, a point outside the last full screenshot, a missing or unknown
 // argument.
 func (s *screenControl) checkStep(ctx context.Context, step workspace.ActStep) error {
-	points := func(coordinates ...int) error {
+	points := func(coordinates ...*int) error {
 		for i := 0; i < len(coordinates); i += 2 {
 			if _, err := s.point(ctx, coordinates[i], coordinates[i+1]); err != nil {
 				return err
 			}
 		}
 		return nil
+	}
+	if step.Target != nil && step.Op != workspace.OpClick && step.Op != workspace.OpWaitFor {
+		return callError(bridge.ErrorFailed, step.Op+" takes no target; only click and wait_for do.")
 	}
 	switch step.Op {
 	case workspace.OpClick:
@@ -90,11 +93,19 @@ func (s *screenControl) checkStep(ctx context.Context, step workspace.ActStep) e
 				return callError(bridge.ErrorFailed, fmt.Sprintf("%q is not a modifier; use %s.", name, strings.Join(workspace.Modifiers, ", ")))
 			}
 		}
+		// A target is found when its step runs: earlier steps change
+		// the screen.
+		if step.Target != nil {
+			if step.X != nil || step.Y != nil {
+				return callError(bridge.ErrorFailed, "Give target or x and y, not both.")
+			}
+			return checkTarget(*step.Target)
+		}
 		return points(step.X, step.Y)
 	case workspace.OpMove:
 		return points(step.X, step.Y)
 	case workspace.OpDrag:
-		return points(step.X, step.Y, step.ToX, step.ToY)
+		return points(step.X, step.Y, &step.ToX, &step.ToY)
 	case workspace.OpScroll:
 		switch step.Direction {
 		case workspace.ScrollUp, workspace.ScrollDown, workspace.ScrollLeft, workspace.ScrollRight:
@@ -122,8 +133,11 @@ func (s *screenControl) checkStep(ctx context.Context, step workspace.ActStep) e
 		if step.TimeoutMs < 0 || step.TimeoutMs > workspace.MaximumWaitForMs {
 			return callError(bridge.ErrorFailed, fmt.Sprintf("timeoutMs must be 1–%d.", workspace.MaximumWaitForMs))
 		}
-		if len(step.Text) > workspace.ScreenTextBytes || len(step.Role) > 64 {
-			return callError(bridge.ErrorFailed, fmt.Sprintf("wait_for's text may be at most %d bytes and its role 64.", workspace.ScreenTextBytes))
+		if step.Text != "" {
+			return callError(bridge.ErrorFailed, `wait_for names its element in target, such as {"op": "wait_for", "target": {"text": "Inbox"}}.`)
+		}
+		if step.Target != nil {
+			return checkTarget(*step.Target)
 		}
 		return nil
 	}

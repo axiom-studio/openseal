@@ -30,7 +30,7 @@ func TestSkillDefinitionRegistersWithPolicies(t *testing.T) {
 	if err := catalog.Register(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
-	if d.ID != "openseal.computer" || d.Version != "1.4.1" || d.Name != "Computers" || d.Icon != "computer" || d.Category != "integrations" ||
+	if d.ID != "openseal.computer" || d.Version != "1.5.0" || d.Name != "Computers" || d.Icon != "computer" || d.Category != "integrations" ||
 		d.Transport.Kind != "tool" || d.Transport.Endpoint != SkillID || d.BindingTools != nil || len(d.Actions) != len(Actions()) || len(Actions()) != 18 {
 		t.Fatalf("definition = %#v", d)
 	}
@@ -143,9 +143,27 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 			map[string]interface{}{"op": "type", "text": "hello"},
 			map[string]interface{}{"op": "wait", "ms": 200},
 			map[string]interface{}{"op": "key", "keys": "enter", "consequential": true},
-			map[string]interface{}{"op": "wait_for", "text": "Sent", "role": "label", "timeoutMs": 8000},
-			map[string]interface{}{"op": "wait_for", "text": "Sending", "gone": true},
+			map[string]interface{}{"op": "wait_for", "target": map[string]interface{}{"text": "Sent", "role": "label"}, "timeoutMs": 8000},
+			map[string]interface{}{"op": "wait_for", "target": map[string]interface{}{"text": "Sending"}, "gone": true},
+			map[string]interface{}{"op": "click", "target": map[string]interface{}{"text": "Followers", "role": "link"}},
 		}},
+	}
+	// A click names an element instead of a point.
+	if err := catalog.ValidateDefinitionInput(t.Context(), d.ID, d.Version, source, Click, map[string]interface{}{"target": map[string]interface{}{"text": "Followers"}, "consequential": true}); err != nil {
+		t.Errorf("click by target: %v", err)
+	}
+	for _, input := range []map[string]interface{}{
+		{"target": map[string]interface{}{"role": "link"}},
+		{"target": map[string]interface{}{"text": "Followers", "near": "top"}},
+		{"steps": []interface{}{map[string]interface{}{"op": "wait_for", "role": "window"}}},
+	} {
+		action := Click
+		if _, ok := input["steps"]; ok {
+			action = Act
+		}
+		if err := catalog.ValidateDefinitionInput(t.Context(), d.ID, d.Version, source, action, input); err == nil {
+			t.Errorf("%s accepted %#v", action, input)
+		}
 	}
 	for action, input := range valid {
 		if err := catalog.ValidateDefinitionInput(t.Context(), d.ID, d.Version, source, action, input); err != nil {
@@ -206,8 +224,8 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 		ReadScreen: workspace.ReadScreenResult{App: "Safari", Window: "Start", Width: 1280, Height: 800, Scale: 1.5,
 			Nodes: []workspace.ScreenNode{{Depth: 0, Role: "window", Name: "Start"}, {Depth: 1, Role: "button", Name: "Back", X: &x, Y: &y, Width: 20, Height: 20, Focused: true}}},
 		Click: workspace.DesktopActionResult{Success: true, ScreenshotResult: &workspace.ScreenshotResult{ModelMedia: workspace.ModelMedia{MediaType: "image/jpeg", ContentBase64: "aGk="},
-			Width: 1280, Height: 800, Scale: 1.5, Displays: []workspace.Display{{Index: 0, Width: 1920, Height: 1200, Primary: true}}, Note: "x and y are this screenshot's pixels."}},
-		Key:  workspace.DesktopActionResult{Success: true},
+			Width: 1280, Height: 800, Scale: 1.5, Displays: []workspace.Display{{Index: 0, Width: 1920, Height: 1200, Primary: true}}, Note: "x and y are this screenshot's pixels."}, Clicked: `link "Followers" at 412, 230`},
+		Key:  workspace.DesktopActionResult{Success: true, ScreenNote: workspace.ScreenUnchanged},
 		Type: workspace.DesktopActionResult{Success: true, ScreenshotError: "The screen did not answer in time."},
 		Act:  workspace.DesktopActionResult{Success: false, Steps: 3, Error: "Step 4 of 5 (wait_for): Waited 5 s for 'Sent' and it didn't appear. Steps 1–3 were done."},
 	}
