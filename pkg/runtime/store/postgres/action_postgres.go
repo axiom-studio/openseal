@@ -180,16 +180,7 @@ func (s *Store) CreateActionProposal(ctx context.Context, proposal models.Action
 	if proposal.Lease != nil && (currentLeaseOwner != proposal.Lease.WorkerID || !currentLeaseExpiry.Valid || !currentLeaseExpiry.Time.After(proposal.Lease.Now)) {
 		return nil, models.ErrLeaseLost
 	}
-	callPayload, err := json.Marshal(call)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO `+s.table("action_calls")+`
-		(id, scope_kind, scope_id, run_id, turn_id, status, idempotency_key, external_operation_digest, approval_id, available_at,
-		 lease_owner, lease_expires_at, revision, created_at, payload, deployment_id, binding_id, binding_revision, skill_id, skill_version)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17,$18,$19,$20)`, call.ID, call.Scope.Kind, call.Scope.ID,
-		call.RunID, call.TurnID, call.Status, call.IdempotencyKey, models.ExternalOperationClaimDigest(call), call.ApprovalID, call.AvailableAt, call.LeaseOwner,
-		call.LeaseExpiresAt, call.Revision, call.CreatedAt, string(callPayload), call.DeploymentID, call.BindingID, call.BindingRevision, call.SkillID, call.SkillVersion); err != nil {
+	if err := s.insertPostgresActionCallTx(ctx, tx, call); err != nil {
 		return nil, err
 	}
 	if proposal.Approval != nil {
@@ -218,6 +209,21 @@ func (s *Store) CreateActionProposal(ctx context.Context, proposal models.Action
 		return nil, err
 	}
 	return &models.ActionProposalResult{Call: models.CloneActionCall(call), Approval: models.CloneApprovalCheckpoint(proposal.Approval), Run: models.CloneAgentRun(proposal.Run), Event: event, Created: true}, nil
+}
+
+// insertPostgresActionCallTx inserts call as it is.
+func (s *Store) insertPostgresActionCallTx(ctx context.Context, tx *sql.Tx, call *models.ActionCall) error {
+	callPayload, err := json.Marshal(call)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO `+s.table("action_calls")+`
+		(id, scope_kind, scope_id, run_id, turn_id, status, idempotency_key, external_operation_digest, approval_id, available_at,
+		 lease_owner, lease_expires_at, revision, created_at, payload, deployment_id, binding_id, binding_revision, skill_id, skill_version)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17,$18,$19,$20)`, call.ID, call.Scope.Kind, call.Scope.ID,
+		call.RunID, call.TurnID, call.Status, call.IdempotencyKey, models.ExternalOperationClaimDigest(call), call.ApprovalID, call.AvailableAt, call.LeaseOwner,
+		call.LeaseExpiresAt, call.Revision, call.CreatedAt, string(callPayload), call.DeploymentID, call.BindingID, call.BindingRevision, call.SkillID, call.SkillVersion)
+	return err
 }
 
 func (s *Store) actionProposalReplayTx(ctx context.Context, tx *sql.Tx, call *models.ActionCall) (*models.ActionProposalResult, error) {

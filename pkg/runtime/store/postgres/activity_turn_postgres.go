@@ -421,21 +421,27 @@ func (s *Store) CreateAgentTurn(ctx context.Context, turn *models.AgentTurn) (*m
 		WHERE scope_kind = $1 AND scope_id = $2 AND run_id = $3`, turn.Scope.Kind, turn.Scope.ID, turn.RunID).Scan(&persisted.Sequence); err != nil {
 		return nil, err
 	}
-	payload, err := json.Marshal(persisted)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO `+s.table("agent_turns")+`
-		(id, scope_kind, scope_id, run_id, sequence, status, revision, lease_owner, lease_expires_at, created_at, payload)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)`, persisted.ID, persisted.Scope.Kind,
-		persisted.Scope.ID, persisted.RunID, persisted.Sequence, persisted.Status, persisted.Revision, persisted.LeaseOwner,
-		persisted.LeaseExpiresAt, persisted.CreatedAt, string(payload)); err != nil {
+	if err := s.insertPostgresAgentTurnTx(ctx, tx, persisted); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return models.CloneAgentTurn(persisted), nil
+}
+
+// insertPostgresAgentTurnTx inserts turn as it is, sequence included.
+func (s *Store) insertPostgresAgentTurnTx(ctx context.Context, tx *sql.Tx, turn *models.AgentTurn) error {
+	payload, err := json.Marshal(turn)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO `+s.table("agent_turns")+`
+		(id, scope_kind, scope_id, run_id, sequence, status, revision, lease_owner, lease_expires_at, created_at, payload)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)`, turn.ID, turn.Scope.Kind,
+		turn.Scope.ID, turn.RunID, turn.Sequence, turn.Status, turn.Revision, turn.LeaseOwner,
+		turn.LeaseExpiresAt, turn.CreatedAt, string(payload))
+	return err
 }
 
 func (s *Store) GetAgentTurn(ctx context.Context, scope models.Scope, turnID string) (*models.AgentTurn, error) {
