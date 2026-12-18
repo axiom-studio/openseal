@@ -154,6 +154,14 @@ func renderGovernedResult(call *models.ActionCall, approval *models.ApprovalChec
 	return "", nil
 }
 
+// RenderActionCallResult is the tool entry state and result of a finished
+// action call that had no approval, as the loop records it. A host that ran
+// a step's calls elsewhere builds the step's tool entries with it, so they
+// match what the server records for the same calls.
+func RenderActionCallResult(call *models.ActionCall) (models.ToolEntryState, *models.ToolResult) {
+	return renderGovernedResult(call, nil, "")
+}
+
 // renderGovernedDenial renders a denied call by its approval outcome; a
 // denial without a decided approval is a policy or budget denial.
 func renderGovernedDenial(call *models.ActionCall, approval *models.ApprovalCheckpoint) (models.ToolEntryState, *models.ToolResult) {
