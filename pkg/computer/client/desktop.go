@@ -20,6 +20,7 @@ import (
 
 	xdraw "golang.org/x/image/draw"
 
+	"github.com/axiom-studio/openseal/pkg/capability"
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
 	"github.com/axiom-studio/openseal/pkg/workspace"
@@ -135,6 +136,9 @@ type screenControl struct {
 	// run was sent (settle.go).
 	caller string
 	sent   map[string]map[int]fingerprint
+	// read is a digest of the text each run's last read_screen returned,
+	// to tell when it read the same again.
+	read map[string]uint64
 }
 
 func newScreenControl(open func() (Desktop, error), confirm Confirmer) *screenControl {
@@ -253,6 +257,10 @@ func (s *screenControl) execute(ctx context.Context, call bridge.Call) bridge.Re
 	output, err := s.run(ctx, call)
 	if err != nil {
 		return failed(call.ID, screenError(err))
+	}
+	if result, ok := output.(workspace.DesktopActionResult); ok {
+		result.Progress = inputProgress(call, result)
+		output = result
 	}
 	encoded, err := json.Marshal(output)
 	if err != nil {
@@ -427,12 +435,22 @@ func bounded(value, fallback, minimum, maximum int) int {
 
 // screenshot answers the screenshot op: always a picture, which the run
 // is then known to have.
+// A closer look at part of the screen, or a picture of the screen the run
+// was last shown, shows nothing new (progress none).
 func (s *screenControl) screenshot(ctx context.Context, in workspace.ScreenshotInput) (workspace.ScreenshotResult, error) {
 	shot, fp, err := s.shoot(ctx, in, false)
-	if err == nil && shot.View == workspace.ViewFull {
-		s.remember(shot.Display, fp)
+	if err != nil {
+		return shot, err
 	}
-	return shot, err
+	if shot.View != workspace.ViewFull {
+		shot.Progress = capability.ResultProgressNone
+		return shot, nil
+	}
+	if last, ok := s.shown(shot.Display); ok && last.same(fp) {
+		shot.Progress = capability.ResultProgressNone
+	}
+	s.remember(shot.Display, fp)
+	return shot, nil
 }
 
 // shoot takes a screenshot, once the screen holds still when settled is
@@ -700,6 +718,9 @@ func (s *screenControl) readScreen(ctx context.Context, in workspace.ReadScreenI
 			}
 		}
 		result.Nodes = append(result.Nodes, node)
+	}
+	if s.readAgain(text) {
+		result.Progress = capability.ResultProgressNone
 	}
 	return result, nil
 }

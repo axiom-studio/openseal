@@ -3,6 +3,8 @@ package workspace
 import (
 	"fmt"
 	"strings"
+
+	"github.com/axiom-studio/openseal/pkg/capability"
 )
 
 // The desktop operations see and drive a person's own computer: its screen,
@@ -320,6 +322,10 @@ type ScreenshotResult struct {
 	// of text; TextNote says when they were cut or none were found.
 	Lines    []ScreenTextLine `json:"lines,omitempty"`
 	TextNote string           `json:"textNote,omitempty"`
+	// Progress is capability.ResultProgressNone when the screenshot shows
+	// nothing new: the screen as the run last saw it, or a closer look at
+	// part of it.
+	Progress string `json:"progress,omitempty"`
 }
 
 // ScreenTextLine is a line of text recognized in a screenshot. X and Y are
@@ -376,6 +382,9 @@ type ReadScreenResult struct {
 	Width     int          `json:"width"`
 	Height    int          `json:"height"`
 	Scale     float64      `json:"scale"`
+	// Progress is capability.ResultProgressNone when the text is what the
+	// run's last read_screen returned.
+	Progress string `json:"progress,omitempty"`
 }
 
 // DesktopActionResult answers click, move, drag, scroll, type and key: the
@@ -399,6 +408,10 @@ type DesktopActionResult struct {
 	// looks as in the last picture this run was shown; no picture is sent
 	// then, and that last picture still shows the screen.
 	ScreenNote string `json:"screenNote,omitempty"`
+	// Progress is capability.ResultProgressNone when the screen did not
+	// change, and capability.ResultProgressMoved when the action only
+	// scrolled it. It is this result's own, never the screenshot's.
+	Progress string `json:"progress,omitempty"`
 }
 
 // ScreenUnchanged is an input action's ScreenNote when the screen looks
@@ -653,6 +666,8 @@ func desktopOutputSchema(op string) map[string]interface{} {
 	integer := map[string]interface{}{"type": "integer"}
 	number := map[string]interface{}{"type": "number"}
 	boolean := map[string]interface{}{"type": "boolean"}
+	progress := map[string]interface{}{"type": "string", "enum": []interface{}{capability.ResultProgressNone, capability.ResultProgressMoved},
+		"description": "none: this call showed or did nothing new. moved: it only scrolled the screen."}
 	object := func(required []interface{}, properties map[string]interface{}) map[string]interface{} {
 		return map[string]interface{}{"type": "object", "required": required, "properties": properties}
 	}
@@ -662,7 +677,7 @@ func desktopOutputSchema(op string) map[string]interface{} {
 			"modelMedia": object([]interface{}{"mediaType", "contentBase64"}, map[string]interface{}{
 				"mediaType": map[string]interface{}{"type": "string", "enum": []interface{}{"image/jpeg", "image/png"}}, "contentBase64": str,
 			}),
-			"width": integer, "height": integer, "scale": number, "display": integer, "note": str, "textNote": str,
+			"width": integer, "height": integer, "scale": number, "display": integer, "note": str, "textNote": str, "progress": progress,
 			"lines": map[string]interface{}{"type": "array", "items": object([]interface{}{"text", "x", "y", "width", "height"}, map[string]interface{}{
 				"text": str, "x": integer, "y": integer, "width": integer, "height": integer,
 			})},
@@ -674,7 +689,7 @@ func desktopOutputSchema(op string) map[string]interface{} {
 		})
 	case OpReadScreen:
 		return object([]interface{}{"text", "nodes", "truncated", "width", "height", "scale"}, map[string]interface{}{
-			"app": str, "window": str, "text": str, "note": str, "truncated": boolean, "width": integer, "height": integer, "scale": number,
+			"app": str, "window": str, "text": str, "note": str, "truncated": boolean, "width": integer, "height": integer, "scale": number, "progress": progress,
 			"nodes": map[string]interface{}{"type": "array", "items": object([]interface{}{"depth", "role"}, map[string]interface{}{
 				"depth": integer, "role": str, "name": str, "value": str, "x": integer, "y": integer,
 				"width": integer, "height": integer, "focused": boolean, "disabled": boolean,

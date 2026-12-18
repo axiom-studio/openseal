@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/axiom-studio/openseal/pkg/capability"
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
 	"github.com/axiom-studio/openseal/pkg/workspace"
@@ -565,5 +566,69 @@ func TestScreenshotWithTextSaysWhenOCRIsMissing(t *testing.T) {
 	result = desktopCall(t, missing, workspace.OpScreenshot, map[string]any{"text": true})
 	if result.OK || !strings.Contains(result.Error.Message, "OCR isn't available on this computer: install Tesseract") {
 		t.Fatalf("tesseract missing = %+v", result)
+	}
+}
+
+func runOutput(t *testing.T, s *screenControl, op string, args any) map[string]any {
+	t.Helper()
+	encoded, _ := json.Marshal(args)
+	result := s.execute(t.Context(), bridge.Call{ID: "c1", Run: "run-1", Op: op, Args: encoded})
+	if !result.OK {
+		t.Fatalf("%s = %+v", op, result.Error)
+	}
+	var out map[string]any
+	_ = json.Unmarshal(result.Result, &out)
+	return out
+}
+
+// The bridge says when a call showed or did nothing new, so the run loop
+// can tell a run that keeps looking without getting anywhere.
+func TestDesktopResultsSayWhenTheyMadeNoProgress(t *testing.T) {
+	s, fake := newFakeScreen()
+	fake.tree = desktop.Tree{Window: "Chat", Nodes: []desktop.Node{{Role: "static", Name: "hello"}}}
+	if out := runOutput(t, s, workspace.OpScreenshot, map[string]any{}); out["progress"] != nil {
+		t.Fatalf("first screenshot progress = %v", out["progress"])
+	}
+	if out := runOutput(t, s, workspace.OpScreenshot, map[string]any{}); out["progress"] != capability.ResultProgressNone {
+		t.Fatalf("same screen again progress = %v", out["progress"])
+	}
+	region := map[string]any{"region": map[string]any{"x": 0, "y": 0, "width": 100, "height": 100}}
+	if out := runOutput(t, s, workspace.OpScreenshot, region); out["progress"] != capability.ResultProgressNone {
+		t.Fatalf("zoom progress = %v", out["progress"])
+	}
+	if out := runOutput(t, s, workspace.OpScroll, map[string]any{"x": 10, "y": 10, "direction": "down"}); out["progress"] != capability.ResultProgressNone {
+		t.Fatalf("scroll that changed nothing = %v", out)
+	}
+	if out := runOutput(t, s, workspace.OpReadScreen, map[string]any{}); out["progress"] != nil {
+		t.Fatalf("first read progress = %v", out["progress"])
+	}
+	if out := runOutput(t, s, workspace.OpReadScreen, map[string]any{}); out["progress"] != capability.ResultProgressNone {
+		t.Fatalf("same text again progress = %v", out["progress"])
+	}
+	fake.tree.Nodes[0].Name = "a new message"
+	if out := runOutput(t, s, workspace.OpReadScreen, map[string]any{}); out["progress"] != nil {
+		t.Fatalf("new text progress = %v", out["progress"])
+	}
+}
+
+// A scroll that changed the screen only moved the view; other input that
+// changed it made progress.
+func TestInputProgressOfAChangedScreen(t *testing.T) {
+	changed := workspace.DesktopActionResult{Success: true}
+	scrolls, _ := json.Marshal(workspace.ActInput{Steps: []workspace.ActStep{{Op: workspace.OpScroll}, {Op: workspace.OpWait, Ms: 100}}})
+	typing, _ := json.Marshal(workspace.ActInput{Steps: []workspace.ActStep{{Op: workspace.OpScroll}, {Op: workspace.OpType, Text: "hi"}}})
+	for call, want := range map[*bridge.Call]string{
+		{Op: workspace.OpScroll}:             capability.ResultProgressMoved,
+		{Op: workspace.OpAct, Args: scrolls}: capability.ResultProgressMoved,
+		{Op: workspace.OpAct, Args: typing}:  "",
+		{Op: workspace.OpClick}:              "",
+	} {
+		if got := inputProgress(*call, changed); got != want {
+			t.Errorf("%s %s = %q, want %q", call.Op, call.Args, got, want)
+		}
+	}
+	unchanged := workspace.DesktopActionResult{Success: true, ScreenNote: workspace.ScreenUnchanged}
+	if got := inputProgress(bridge.Call{Op: workspace.OpClick}, unchanged); got != capability.ResultProgressNone {
+		t.Errorf("unchanged click = %q", got)
 	}
 }

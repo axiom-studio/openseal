@@ -2,9 +2,15 @@ package client
 
 import (
 	"context"
+	"encoding/json"
+	"hash/fnv"
 	"image"
 	"math"
 	"time"
+
+	"github.com/axiom-studio/openseal/pkg/capability"
+	"github.com/axiom-studio/openseal/pkg/computer/bridge"
+	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
 // An input action's screenshot is taken once the screen holds still: the
@@ -187,4 +193,47 @@ func (s *screenControl) remember(display int, fp fingerprint) {
 		s.sent[s.caller] = map[int]fingerprint{}
 	}
 	s.sent[s.caller][display] = fp
+}
+
+// readAgain reports whether the current call's run last read this very
+// text with read_screen, and remembers it as that run's last.
+func (s *screenControl) readAgain(text string) bool {
+	if s.caller == "" {
+		return false
+	}
+	digest := fnv.New64a()
+	_, _ = digest.Write([]byte(text))
+	sum := digest.Sum64()
+	if s.read == nil || len(s.read) >= maxRunsRemembered && s.read[s.caller] == 0 {
+		s.read = map[string]uint64{}
+	}
+	again := s.read[s.caller] == sum
+	s.read[s.caller] = sum
+	return again
+}
+
+// inputProgress is an input action's progress: none when the screen did
+// not change, moved when it only scrolled (a scroll, or an act of scroll
+// steps), and "" when it changed the screen otherwise or took no picture
+// to tell.
+func inputProgress(call bridge.Call, result workspace.DesktopActionResult) string {
+	if result.ScreenNote == workspace.ScreenUnchanged {
+		return capability.ResultProgressNone
+	}
+	switch call.Op {
+	case workspace.OpScroll:
+		return capability.ResultProgressMoved
+	case workspace.OpAct:
+		var in workspace.ActInput
+		if json.Unmarshal(call.Args, &in) != nil || len(in.Steps) == 0 {
+			return ""
+		}
+		for _, step := range in.Steps {
+			if step.Op != workspace.OpScroll && step.Op != workspace.OpWait && step.Op != workspace.OpWaitFor {
+				return ""
+			}
+		}
+		return capability.ResultProgressMoved
+	}
+	return ""
 }
