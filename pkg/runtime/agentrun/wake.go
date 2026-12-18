@@ -95,6 +95,36 @@ func (s *WakeService) Wake(ctx context.Context, signal WakeSignal) (*WakeResult,
 	return result, nil
 }
 
+// WakeRun wakes run runID when it waits on signal: Wake for one Run the
+// caller knows, read by id instead of listing every waiting Run of the
+// scope. nil when the Run does not wait on signal (woken already, or ended).
+func (s *WakeService) WakeRun(ctx context.Context, runID string, signal WakeSignal) (*models.AgentRun, error) {
+	if s == nil || s.portfolio == nil || s.activity == nil {
+		return nil, errors.New("agent run wake service is not configured")
+	}
+	if err := signal.Scope.Validate(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(signal.ID) == "" || strings.TrimSpace(signal.Type) == "" {
+		return nil, errors.New("wake signal id and type are required")
+	}
+	if signal.At.IsZero() {
+		signal.At = s.now()
+	}
+	if signal.Actor.Type == "" {
+		signal.Actor = models.ActivityActor{Type: "event", ID: signal.Type}
+	}
+	run, err := s.portfolio.GetAgentRun(ctx, signal.Scope, runID)
+	if err != nil || run == nil {
+		return nil, err
+	}
+	if !models.IsWaitingRunStatus(run.Status) || run.LastWakeSignalID == signal.ID || !wakeConditionMatches(run.WakeCondition, signal) {
+		return nil, nil
+	}
+	woken, _, err := s.wakeOne(ctx, run, signal)
+	return woken, err
+}
+
 func (s *WakeService) WakeDueTimers(ctx context.Context, scope models.Scope, at time.Time) (*WakeResult, error) {
 	if s == nil || s.portfolio == nil || s.activity == nil {
 		return nil, errors.New("agent run wake service is not configured")

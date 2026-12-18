@@ -186,3 +186,45 @@ func TestWakeSignalSurvivesSQLiteRestart(t *testing.T) {
 		t.Fatalf("sleeping run was not woken after restart: %#v", result)
 	}
 }
+
+func TestWakeRunWakesOnlyTheRunWaitingOnTheSignal(t *testing.T) {
+	store, err := sqlite.New(filepath.Join(t.TempDir(), "wake-run.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+	scope := models.Scope{Kind: "local", ID: "test"}
+	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
+	run, err := portfolio.NewService(store, models.WithClock(func() time.Time { return now })).CreateAgentRun(ctx, models.CreateAgentRunRequest{
+		Scope: scope, Owner: models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "agent"}, AssignedAgentID: "agent",
+		Goal: "act on the computer", Source: models.RunSourceEvent,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := store.ClaimNextAgentRun(ctx, models.AgentRunClaim{Scope: scope, WorkerID: "worker", Now: now, LeaseDuration: time.Minute, AgingInterval: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runActivity := activity.NewRunActivityService(store, store, models.WithClock(func() time.Time { return now.Add(time.Second) }))
+	if _, _, err := runActivity.TransitionRun(ctx, scope, run.ID, activity.RunTransitionRequest{
+		ExpectedRevision: claimed.Revision, Status: models.AgentRunStatusWaitingForEvent, LeaseOwner: "worker",
+		WakeCondition: &models.WakeCondition{Type: models.RemoteStepsWakeType, Reference: "lease-1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wake := NewWakeService(store, store)
+	other, err := wake.WakeRun(ctx, run.ID, WakeSignal{ID: "remote_steps:lease-2", Scope: scope, Type: models.RemoteStepsWakeType, Reference: "lease-2"})
+	if err != nil || other != nil {
+		t.Fatalf("another lease woke the run: %v %v", other, err)
+	}
+	woken, err := wake.WakeRun(ctx, run.ID, WakeSignal{ID: "remote_steps:lease-1", Scope: scope, Type: models.RemoteStepsWakeType, Reference: "lease-1"})
+	if err != nil || woken == nil || woken.Status != models.AgentRunStatusQueued {
+		t.Fatalf("the run's own lease did not wake it: %v %v", woken, err)
+	}
+	again, err := wake.WakeRun(ctx, run.ID, WakeSignal{ID: "remote_steps:lease-1", Scope: scope, Type: models.RemoteStepsWakeType, Reference: "lease-1"})
+	if err != nil || again != nil {
+		t.Fatalf("the same signal woke the run twice: %v %v", again, err)
+	}
+}

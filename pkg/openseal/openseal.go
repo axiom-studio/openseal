@@ -4491,6 +4491,17 @@ func (e *Engine) WakeAgentRuns(ctx context.Context, signal agentrun.WakeSignal) 
 	return e.wake.Wake(ctx, signal)
 }
 
+// WakeAgentRun wakes one Run that waits on signal and lets the workers of
+// its scope know; false when it did not wait on it.
+func (e *Engine) WakeAgentRun(ctx context.Context, runID string, signal agentrun.WakeSignal) (bool, error) {
+	woken, err := e.wake.WakeRun(ctx, runID, signal)
+	if err != nil || woken == nil {
+		return false, err
+	}
+	e.wakeAgentWorkersForScope(signal.Scope)
+	return true, nil
+}
+
 func (e *Engine) WakeDueAgentRuns(ctx context.Context, scope models.Scope, at time.Time) (*agentrun.WakeResult, error) {
 	return e.wake.WakeDueTimers(ctx, scope, at)
 }
