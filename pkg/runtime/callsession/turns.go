@@ -152,7 +152,7 @@ func (s *Service) postReplacement(ctx context.Context, provisional *models.Chann
 		result, err := s.conversations.PostChannelMessage(ctx, conversation.PostChannelMessageRequest{
 			Scope: provisional.Scope, ConversationID: provisional.ConversationID, ExpectedRevision: current.Revision,
 			Sender: provisional.Sender, SenderDisplayName: provisional.SenderDisplayName, Intent: provisional.Intent, Content: content,
-			ResponseMode: spokenResponseMode, ServiceTier: provisional.ServiceTier, SentFromComputerID: provisional.SentFromComputerID, Audience: provisional.Audience, Mentions: provisional.Mentions, References: provisional.References,
+			ResponseMode: spokenResponseMode, ServiceTier: provisional.ServiceTier, SentFromComputerID: provisional.SentFromComputerID, RunMode: provisional.RunMode, Audience: provisional.Audience, Mentions: provisional.Mentions, References: provisional.References,
 			RequiresResponse: provisional.RequiresResponse, CallSessionID: provisional.CallSessionID,
 			IdempotencyKey: replacementKey(provisional.IdempotencyKey),
 		})

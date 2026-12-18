@@ -925,7 +925,13 @@ var (
 	// RunSentFromComputer is the person's computer a Run's work was asked
 	// from (ChannelMessage.SentFromComputerID), "" when none.
 	RunSentFromComputer = models.RunSentFromComputer
+	// ValidRunMode reports whether a person's message may ask for a run
+	// mode (ChannelMessage.RunMode).
+	ValidRunMode = models.ValidRunMode
 )
+
+// RunModeReflex is the run mode for quick work on the person's computer.
+const RunModeReflex = models.RunModeReflex
 
 const (
 	ConversationTaskContextKey          = models.ConversationTaskContextKey

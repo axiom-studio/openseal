@@ -359,6 +359,10 @@ type ChannelMessage struct {
 	// verified session, never from client input; it tells the Agent which
 	// computer the person is at.
 	SentFromComputerID string `json:"sentFromComputerId,omitempty"`
+	// RunMode is how the person asked the Runs this message starts to work
+	// ("" = standard, RunModeReflex). The person's client picks it; a mode
+	// only narrows what a Run gets, so it needs no authority of its own.
+	RunMode string `json:"runMode,omitempty"`
 	// ContributionKey is a privacy-safe, normalized semantic claim identifier
 	// used to suppress paraphrased pile-ons (for example rollout-owner:agent-37).
 	// It is user-visible metadata, never hidden reasoning.
@@ -763,6 +767,14 @@ func (m *ChannelMessage) Validate() error {
 		}
 		if !IsValidOpaqueIdentifier(m.SentFromComputerID, 128) {
 			return fmt.Errorf("%w: the computer a message was sent from must be a portable id", ErrInvalidConversation)
+		}
+	}
+	if m.RunMode != "" {
+		if m.Sender.Type != ConversationParticipantUser {
+			return fmt.Errorf("%w: only a person's message can ask for a run mode", ErrInvalidConversation)
+		}
+		if !ValidRunMode(m.RunMode) {
+			return fmt.Errorf("%w: run mode must be empty or %q", ErrInvalidConversation, RunModeReflex)
 		}
 	}
 	if m.BuilderParameters != nil {

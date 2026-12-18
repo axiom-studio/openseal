@@ -58,7 +58,27 @@ const (
 	// message was sent from (ChannelMessage.SentFromComputerID). Every
 	// subagent of the Run inherits it (InheritSentFromComputer).
 	SentFromComputerContextKey = "sentFromComputerId"
+	// RunModeContextKey is the run mode the Run's trigger message asked for
+	// (ChannelMessage.RunMode).
+	RunModeContextKey = "runMode"
 )
+
+// RunModeReflex is the run mode for quick work on the person's computer:
+// the Run gets the computer's actions, a short prompt, recent history only
+// and the fastest routing.
+const RunModeReflex = "reflex"
+
+// ValidRunMode reports whether mode is a run mode a message may ask for.
+func ValidRunMode(mode string) bool { return mode == "" || mode == RunModeReflex }
+
+// RunMode is the run mode the work was asked in, "" for standard.
+func RunMode(run *AgentRun) string {
+	if run == nil {
+		return ""
+	}
+	mode, _ := run.Context[RunModeContextKey].(string)
+	return strings.TrimSpace(mode)
+}
 
 // RunServiceTier is the provider service tier the host asked for on run, or
 // "" for the provider's default.

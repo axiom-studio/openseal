@@ -59,6 +59,9 @@ func AgentRunRequest(conversation *models.Conversation, message *models.ChannelM
 	if computer := strings.TrimSpace(message.SentFromComputerID); computer != "" {
 		request.Context[models.SentFromComputerContextKey] = computer
 	}
+	if mode := strings.TrimSpace(message.RunMode); mode != "" {
+		request.Context[models.RunModeContextKey] = mode
+	}
 	if models.VoiceCallStartedMessage(message) {
 		request.Context["voiceCallStarted"] = true
 	}
