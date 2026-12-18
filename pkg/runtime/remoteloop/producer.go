@@ -70,6 +70,17 @@ var _ agentrun.StepProducer = (*Producer)(nil)
 
 func (p *Producer) Kind() models.StepProducerKind { return models.StepProducerModel }
 
+var _ modelstep.StepBudgetPlanner = (*Producer)(nil)
+
+// PlanStepBudget plans the step as Inner does: a remote step is a model
+// call too, paid like one, so the Run's budget holds it the same way.
+func (p *Producer) PlanStepBudget(ctx context.Context, in agentrun.StepInput) (models.BudgetUsage, error) {
+	if planner, ok := p.Inner.(modelstep.StepBudgetPlanner); ok {
+		return planner.PlanStepBudget(ctx, in)
+	}
+	return models.BudgetUsage{}, nil
+}
+
 func (p *Producer) Produce(ctx context.Context, in agentrun.StepInput) (agentrun.StepOutput, error) {
 	if p.Inner == nil || p.Source == nil || p.Framer == nil {
 		return agentrun.StepOutput{}, errors.New("remote step producer is not configured")

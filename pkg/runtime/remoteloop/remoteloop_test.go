@@ -222,3 +222,19 @@ func TestProducerRunsTheStepItselfWhenNoRemoteTakesTheOffer(t *testing.T) {
 		t.Fatalf("inner ran %d times, want once", inner.calls)
 	}
 }
+
+type plannedProducer struct{ *innerProducer }
+
+func (plannedProducer) PlanStepBudget(context.Context, agentrun.StepInput) (models.BudgetUsage, error) {
+	return models.BudgetUsage{InputTokens: 42}, nil
+}
+
+func TestProducerPlansTheStepBudgetAsItsInnerDoes(t *testing.T) {
+	planned, err := (&Producer{Inner: plannedProducer{&innerProducer{}}}).PlanStepBudget(t.Context(), agentrun.StepInput{})
+	if err != nil || planned.InputTokens != 42 {
+		t.Fatalf("planned = %+v, %v; want the inner plan", planned, err)
+	}
+	if planned, _ := (&Producer{Inner: &innerProducer{}}).PlanStepBudget(t.Context(), agentrun.StepInput{}); planned != (models.BudgetUsage{}) {
+		t.Fatalf("planned = %+v without an inner planner", planned)
+	}
+}
