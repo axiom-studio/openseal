@@ -43,9 +43,11 @@ func (s *Store) RecordRemoteSteps(ctx context.Context, req models.RecordRemoteSt
 			if !errors.Is(err, models.ErrSessionEntryNotFound) {
 				return err
 			}
-			if err := s.writeRemoteStepTx(ctx, tx, req, step, now); err != nil {
+			sequence, err := s.writeRemoteStepTx(ctx, tx, req, step, now)
+			if err != nil {
 				return err
 			}
+			result.SessionSequence = sequence
 			result.Written = append(result.Written, step.Turn.Sequence)
 		}
 		return nil
@@ -56,32 +58,34 @@ func (s *Store) RecordRemoteSteps(ctx context.Context, req models.RecordRemoteSt
 	return result, nil
 }
 
-func (s *Store) writeRemoteStepTx(ctx context.Context, tx *sql.Tx, req models.RecordRemoteStepsRequest, step models.RemoteStepWrite, now time.Time) error {
+// writeRemoteStepTx writes one step and returns the sequence of its last
+// session entry.
+func (s *Store) writeRemoteStepTx(ctx context.Context, tx *sql.Tx, req models.RecordRemoteStepsRequest, step models.RemoteStepWrite, now time.Time) (int64, error) {
 	if step.ExpectedRevision > 0 {
 		if err := s.replaceRemoteStepRowTx(ctx, tx, step.Turn, step.ExpectedRevision, now); err != nil {
-			return err
+			return 0, err
 		}
 	} else if err := s.insertRemoteStepRowTx(ctx, tx, step.Turn); err != nil {
-		return err
+		return 0, err
 	}
-	_, err := s.appendAgentSessionEntriesTx(ctx, tx, models.AppendAgentSessionEntriesRequest{
+	appended, err := s.appendAgentSessionEntriesTx(ctx, tx, models.AppendAgentSessionEntriesRequest{
 		Scope: req.Scope, SessionID: req.SessionID, RunID: req.RunID,
 		Lease: &models.AgentRunLeaseGuard{WorkerID: "remote:" + req.LeaseID, Now: now}, Entries: step.Entries, Now: now,
 	})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	for _, call := range step.Calls {
 		if err := s.insertPostgresActionCallTx(ctx, tx, call); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	for _, event := range step.Events {
 		if _, err := s.insertPostgresActivityTx(ctx, tx, event); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	return nil
+	return appended.Session.NextSequence - 1, nil
 }
 
 // replaceRemoteStepRowTx writes the step row the remote took over: it must

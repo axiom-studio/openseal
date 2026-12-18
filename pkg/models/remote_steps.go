@@ -61,10 +61,12 @@ type RemoteStepWrite struct {
 	Events           []*ActivityEvent
 }
 
-// RecordRemoteStepsResult names the step sequences written and skipped.
+// RecordRemoteStepsResult names the step sequences written and skipped,
+// and the sequence of the last session entry written (0 when none was).
 type RecordRemoteStepsResult struct {
-	Written []int64
-	Skipped []int64
+	Written         []int64
+	Skipped         []int64
+	SessionSequence int64
 }
 
 // Validate checks the request before any row is read.
