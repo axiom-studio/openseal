@@ -480,3 +480,29 @@ func TestScreenshotAfterARegionShowsTheWholeDisplay(t *testing.T) {
 		t.Fatalf("after a region click: %s, captured %v", result.Result, fake.captured)
 	}
 }
+
+// A screenshot taken to read is the display at its full resolution; the
+// screenshots after input actions stay at the size of the last one taken
+// to act.
+func TestReadingScreenshotIsFullResolutionAndActionsStaySmall(t *testing.T) {
+	s, _ := newFakeScreen()
+	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	result := desktopCall(t, s, workspace.OpScreenshot, map[string]any{"purpose": workspace.PurposeRead})
+	if !result.OK {
+		t.Fatalf("read screenshot = %+v", result.Error)
+	}
+	var shot workspace.ScreenshotResult
+	_ = json.Unmarshal(result.Result, &shot)
+	if shot.Width != 2048 || shot.Height != 1280 || shot.Scale != 1 || shot.View != workspace.ViewFull {
+		t.Fatalf("read screenshot = %dx%d scale %v view %s", shot.Width, shot.Height, shot.Scale, shot.View)
+	}
+	result = desktopCall(t, s, workspace.OpKey, map[string]any{"keys": "pagedown"})
+	var after workspace.DesktopActionResult
+	_ = json.Unmarshal(result.Result, &after)
+	if after.ScreenshotResult == nil || after.Width != workspace.DefaultScreenshotWidth {
+		t.Fatalf("after = %s", result.Result)
+	}
+	if bad := desktopCall(t, s, workspace.OpScreenshot, map[string]any{"purpose": "look"}); bad.OK || !strings.Contains(bad.Error.Message, "purpose") {
+		t.Fatalf("unknown purpose = %+v", bad)
+	}
+}

@@ -463,11 +463,19 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 		}
 		area = displays[index].Bounds
 	}
-	if in.Region == nil {
+	if in.Purpose != "" && in.Purpose != workspace.PurposeAct && in.Purpose != workspace.PurposeRead {
+		return workspace.ScreenshotResult{}, fingerprint{}, callError(bridge.ErrorFailed, "purpose must be act or read.")
+	}
+	// A picture to read is as sharp as the screen; the screenshots after
+	// input actions keep the size of the last one taken to act.
+	defaultWidth, defaultHeight := workspace.DefaultScreenshotWidth, workspace.DefaultScreenshotHeight
+	if in.Reading() {
+		defaultWidth, defaultHeight = workspace.MaximumScreenshotEdge, workspace.MaximumScreenshotEdge
+	} else if in.Region == nil {
 		s.shotSize = image.Pt(in.MaxWidth, in.MaxHeight)
 	}
-	maxWidth := bounded(in.MaxWidth, workspace.DefaultScreenshotWidth, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
-	maxHeight := bounded(in.MaxHeight, workspace.DefaultScreenshotHeight, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
+	maxWidth := bounded(in.MaxWidth, defaultWidth, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
+	maxHeight := bounded(in.MaxHeight, defaultHeight, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
 	width, height := fit(area.Size(), maxWidth, maxHeight)
 	started := time.Now()
 	var (
@@ -485,8 +493,8 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 	}
 	captured := time.Now()
 	qualities := screenshotQualities
-	if in.Region != nil {
-		qualities = zoomQualities
+	if in.Region != nil || in.Reading() {
+		qualities = readQualities
 	}
 	data, mediaType, err := encodeScreenshot(scaled, in.Format, qualities)
 	if err != nil {
@@ -608,9 +616,10 @@ func (v view) region(r workspace.Region) (image.Rectangle, error) {
 // 80, which mattered mostly for photos, not for screens.
 var screenshotQualities = []int{60, 45, 35}
 
-// zoomQualities are a region screenshot's: a zoom is taken to read small
-// text, so it keeps more detail; it is small anyway.
-var zoomQualities = []int{80, 60, 45}
+// readQualities are those of a screenshot taken to read text, a region or
+// one with purpose read: it keeps more detail, falling back further only
+// when a large screen's picture would not fit.
+var readQualities = []int{80, 60, 45, 35}
 
 func encodeScreenshot(picture image.Image, format string, qualities []int) ([]byte, string, error) {
 	limit := workspace.MaximumScreenshotBytes

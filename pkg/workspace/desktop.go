@@ -117,6 +117,13 @@ const (
 	ViewZoom = "zoom"
 )
 
+// Screenshot purposes: a picture to act on, small and quick, or one to
+// read text in, at the screen's full resolution and sharper.
+const (
+	PurposeAct  = "act"
+	PurposeRead = "read"
+)
+
 // Screenshot formats.
 const (
 	FormatPNG  = "png"
@@ -172,7 +179,14 @@ type ScreenshotInput struct {
 	MaxWidth  int     `json:"maxWidth,omitempty"`
 	MaxHeight int     `json:"maxHeight,omitempty"`
 	Format    string  `json:"format,omitempty"`
+	// Purpose is PurposeAct (the default) or PurposeRead.
+	Purpose string `json:"purpose,omitempty"`
 }
+
+// Reading reports whether the screenshot is taken to read text: captured
+// at full resolution unless maxWidth or maxHeight say otherwise, and
+// encoded at a higher quality.
+func (in ScreenshotInput) Reading() bool { return in.Purpose == PurposeRead }
 
 // ReadScreenInput is read_screen's input.
 type ReadScreenInput struct {
@@ -504,8 +518,14 @@ func desktopInput(op string) map[string]interface{} {
 				"width": integer(1, 100000, ""), "height": integer(1, 100000, ""),
 			},
 			"description": "Part of the last full screenshot, in its pixels (never a zoomed picture's), to capture again in more detail. The zoomed picture does not change what later coordinates refer to. Leave out for the whole display."}
-		properties["maxWidth"] = map[string]interface{}{"type": "integer", "minimum": MinimumScreenshotEdge, "maximum": MaximumScreenshotEdge, "default": DefaultScreenshotWidth}
-		properties["maxHeight"] = map[string]interface{}{"type": "integer", "minimum": MinimumScreenshotEdge, "maximum": MaximumScreenshotEdge, "default": DefaultScreenshotHeight}
+		purpose := enum(PurposeAct, PurposeRead)
+		purpose["default"] = PurposeAct
+		purpose["description"] = "act for a quick picture to see where things are and click. read to read the text on screen: the whole display at its full resolution and sharper, so text is legible without zooming in, but a larger picture."
+		properties["purpose"] = purpose
+		properties["maxWidth"] = map[string]interface{}{"type": "integer", "minimum": MinimumScreenshotEdge, "maximum": MaximumScreenshotEdge,
+			"description": fmt.Sprintf("%d when left out, the screen's own width with purpose read.", DefaultScreenshotWidth)}
+		properties["maxHeight"] = map[string]interface{}{"type": "integer", "minimum": MinimumScreenshotEdge, "maximum": MaximumScreenshotEdge,
+			"description": fmt.Sprintf("%d when left out, the screen's own height with purpose read.", DefaultScreenshotHeight)}
 		format := enum(FormatJPEG, FormatPNG)
 		format["default"] = FormatJPEG
 		format["description"] = "Leave it jpeg: it is much smaller and faster. png only when you must read tiny text exactly, and then for a region."
