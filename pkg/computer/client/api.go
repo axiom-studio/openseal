@@ -55,11 +55,17 @@ var _ Transport = (*API)(nil)
 // header is only accurate to the second.
 const clockTolerance = 2 * time.Second
 
+// pollTimeout bounds one request: the host holds a poll for at most
+// bridge.LongPollSeconds, and a poll still unanswered a few seconds later
+// is on a connection that died, so the bridge gives up on it and polls
+// again rather than waiting much longer.
+const pollTimeout = (bridge.LongPollSeconds + 5) * time.Second
+
 // NewAPI is an API for server, signing as computerID when key is set.
 func NewAPI(server, computerID string, key ed25519.PrivateKey) *API {
 	return &API{
 		Base:       server + APIPath,
-		HTTP:       &http.Client{Timeout: time.Duration(bridge.LongPollSeconds+20) * time.Second},
+		HTTP:       &http.Client{Timeout: pollTimeout},
 		ComputerID: computerID,
 		Key:        key,
 	}
