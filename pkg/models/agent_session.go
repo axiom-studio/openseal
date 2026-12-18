@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -164,6 +165,15 @@ var agentSessionEntryNS = uuid.NewSHA1(uuid.NameSpaceOID, []byte("openseal.agent
 // another id, so a forked or promoted session never collides with its parent.
 func SessionEntryID(sessionID, logicalKey string) string {
 	return uuid.NewSHA1(agentSessionEntryNS, []byte(sessionID+"\x00"+logicalKey)).String()
+}
+
+var loopActionCallNS = uuid.NewSHA1(uuid.NameSpaceOID, []byte("openseal.loop-action-call"))
+
+// LoopActionCallID is the action call id of model tool call toolCallID of
+// a run's step at sequence step. Any host that ran that step derives the
+// same id.
+func LoopActionCallID(runID string, step int64, toolCallID string) string {
+	return uuid.NewSHA1(loopActionCallNS, []byte(runID+"\x00"+strconv.FormatInt(step, 10)+"\x00"+toolCallID)).String()
 }
 
 // Logical keys of the SPEC §2.1 table. The ones that are dedupe keys go in

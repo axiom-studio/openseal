@@ -165,6 +165,18 @@ func loopIdempotencyKey(stepID, toolCallID string, directive *agentrun.ToolCallD
 	return "loop:" + stepID + ":" + toolCallID
 }
 
+// loopActionCallID is the id of a model tool call's action call: derived
+// from the Run, the step's sequence and the tool call id, so a host that ran
+// the step on the person's computer renders the same evidence reference and
+// the model's prompt stays the same on both sides. Producer directives keep
+// a new id.
+func loopActionCallID(call GovernedToolCall) string {
+	if call.Directive != nil || call.Step == nil {
+		return ""
+	}
+	return models.LoopActionCallID(call.Run.ID, call.Step.Sequence, call.ToolCallID)
+}
+
 // governedDirective is the governance part of a producer directive.
 func governedDirective(directive *agentrun.ToolCallDirective) *modelstep.GovernedInputDirective {
 	if directive == nil {
@@ -303,6 +315,7 @@ func (x *GovernedToolExecutor) propose(ctx context.Context, call GovernedToolCal
 		summary = modelstep.NarrationSummary(call.Narration)
 	}
 	req := runtimeaction.ProposeActionRequest{
+		ID:    loopActionCallID(call),
 		Scope: call.Run.Scope, RunID: call.Run.ID, TurnID: call.Step.ID, WorkerID: call.WorkerID,
 		DeploymentID: runtimeaction.DeploymentForSelection(call.Binding, action),
 		BindingID:    action.BindingID, BindingRevision: action.BindingRevision,

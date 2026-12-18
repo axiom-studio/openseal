@@ -97,6 +97,10 @@ type ProposalArgumentResolver interface {
 type ProposeActionRequest struct {
 	Scope models.Scope
 	RunID string
+	// ID is the call's id when the proposer derives it (a run loop's
+	// governed tool call, so a host that ran the step elsewhere names the
+	// same call); "" gets a new id.
+	ID string
 	// TurnID is the step that proposes the call (its agent_turns row).
 	TurnID string
 	// WorkerID is the Run lease owner.
@@ -396,7 +400,10 @@ func (c *Coordinator) Propose(ctx context.Context, req ProposeActionRequest) (*m
 		return nil, &ProposalRejection{Code: ProposalRejectionReviewSummaryRequired, Message: proposalRejectionReviewSummaryRequiredMessage}
 	}
 
-	callID := c.newID()
+	callID := strings.TrimSpace(req.ID)
+	if callID == "" {
+		callID = c.newID()
+	}
 	call := &models.ActionCall{
 		ID: callID, Scope: req.Scope, RunID: run.ID, TurnID: req.TurnID, DeploymentID: req.DeploymentID,
 		BindingID: bound.Binding.ID, BindingRevision: bound.Binding.Revision,
