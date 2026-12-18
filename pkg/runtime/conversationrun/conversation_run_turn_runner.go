@@ -13,6 +13,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/presentation"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	runtimeconversation "github.com/axiom-studio/openseal/pkg/runtime/conversation"
+	"github.com/axiom-studio/openseal/pkg/runtime/reflexturn"
 	"github.com/axiom-studio/openseal/pkg/runtime/skillbinding"
 	"github.com/axiom-studio/openseal/pkg/runtime/spokenturn"
 )
@@ -126,7 +127,9 @@ func NewTurnRunner(
 	runner := &TurnRunner{
 		conversations: runtimeconversation.NewService(conversationStore, opts...), conversationStore: conversationStore, coordinator: coordinator,
 		config: normalized, agentTurns: normalized.AgentTurns, now: models.ClockFrom(opts),
-		modules: []TurnModule{spokenturn.New(spokenturn.DefaultConfig())},
+		// Reflex follows the spoken turn: it narrows a Reflex call turn's
+		// voice further.
+		modules: []TurnModule{spokenturn.New(spokenturn.DefaultConfig()), reflexturn.New(reflexturn.DefaultConfig())},
 	}
 	if runs, ok := conversationStore.(models.RunCommandStore); ok {
 		runner.runs = agentrun.NewRunCommandService(runs, opts...)
