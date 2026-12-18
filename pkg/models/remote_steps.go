@@ -1,0 +1,100 @@
+package models
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+)
+
+// RemoteStepsWakeType is the wait of a Run whose steps a remote (a
+// person's own computer) runs under a lease: Reference is the lease id. The
+// Run waits while the remote stores its steps in the Run's session log and
+// is woken when the lease ends.
+const RemoteStepsWakeType = "remote_steps"
+
+// ErrRemoteStepsClosed is a remote step write for a Run that no longer
+// waits on that lease (woken, stopped or ended).
+var ErrRemoteStepsClosed = errors.New("the run no longer waits on this remote")
+
+// RemoteStepStore stores the steps a remote ran.
+type RemoteStepStore interface {
+	// RecordRemoteSteps writes req's steps in one transaction, fenced by
+	// the Run waiting on req.LeaseID. A step whose assistant entry is
+	// already stored is skipped, so a retried write changes nothing.
+	RecordRemoteSteps(ctx context.Context, req RecordRemoteStepsRequest) (*RecordRemoteStepsResult, error)
+}
+
+// RecordRemoteStepsRequest is the steps of one write, in order.
+type RecordRemoteStepsRequest struct {
+	Scope     Scope
+	RunID     string
+	SessionID string
+	LeaseID   string
+	Steps     []RemoteStepWrite
+	Now       time.Time
+}
+
+// RemoteStepWrite is one step a remote ran: its row as it is after the
+// write, its entries (the assistant entry first) and the action calls and
+// activity events stored with it.
+type RemoteStepWrite struct {
+	Turn *AgentTurn
+	// ExpectedRevision > 0 replaces the Run's step row the remote took
+	// over, which must be running, unleased and at this revision; 0
+	// inserts Turn.
+	ExpectedRevision int64
+	Entries          []*SessionEntry
+	Calls            []*ActionCall
+	Events           []*ActivityEvent
+}
+
+// RecordRemoteStepsResult names the step sequences written and skipped.
+type RecordRemoteStepsResult struct {
+	Written []int64
+	Skipped []int64
+}
+
+// Validate checks the request before any row is read.
+func (r RecordRemoteStepsRequest) Validate() error {
+	if err := r.Scope.Validate(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(r.RunID) == "" || strings.TrimSpace(r.SessionID) == "" || strings.TrimSpace(r.LeaseID) == "" {
+		return errors.New("remote steps need their run, session and lease")
+	}
+	for i, step := range r.Steps {
+		if step.Turn == nil || step.Turn.RunID != r.RunID || step.Turn.Scope != r.Scope {
+			return errors.New("a remote step's row must be of its run")
+		}
+		if err := step.Turn.Validate(); err != nil {
+			return err
+		}
+		if i > 0 && step.Turn.Sequence != r.Steps[i-1].Turn.Sequence+1 {
+			return errors.New("remote steps must follow each other")
+		}
+		if len(step.Entries) == 0 || step.Entries[0].Type != SessionEntryAssistant || step.Entries[0].StepID != step.Turn.ID {
+			return errors.New("a remote step starts with its assistant entry")
+		}
+		for _, call := range step.Calls {
+			if err := call.Validate(); err != nil {
+				return err
+			}
+			if call.RunID != r.RunID || call.TurnID != step.Turn.ID {
+				return errors.New("a remote step's action call must be of its step")
+			}
+		}
+		for _, event := range step.Events {
+			if event.Scope != r.Scope || event.RunID != r.RunID {
+				return ErrInvalidScope
+			}
+		}
+	}
+	return nil
+}
+
+// WaitsOnRemote reports whether run waits on the remote holding lease.
+func WaitsOnRemote(run *AgentRun, lease string) bool {
+	return run != nil && run.Status == AgentRunStatusWaitingForEvent && run.WakeCondition != nil &&
+		run.WakeCondition.Type == RemoteStepsWakeType && run.WakeCondition.Reference == lease
+}
