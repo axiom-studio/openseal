@@ -134,15 +134,16 @@ func (x *ClaimToolExecutor) planEntry(binding *agentrun.TurnRunnerBinding, entry
 		return err
 	}
 	tool.SideEffect = resolved.SideEffect
-	tool.Supersession = toolSupersession(resolved.Action)
+	tool.Supersession = ToolSupersession(resolved.Action)
 	return stampRepeatFields(tool, resolved.Subject)
 }
 
-// toolSupersession copies a governed action's Supersedes declaration onto its
-// tool entry. The group is the action, or the group it declared, on its
+// ToolSupersession copies a governed action's Supersedes declaration onto its
+// tool entry. A host that plans a step's tool entries away from the server
+// stamps them with it, so its model view supersedes the same results. The group is the action, or the group it declared, on its
 // binding, and a binding tool adds its name, since each binding tool is its
 // own operation.
-func toolSupersession(action *capability.ModelAction) *models.ToolSupersession {
+func ToolSupersession(action *capability.ModelAction) *models.ToolSupersession {
 	if action == nil || action.Supersedes == nil {
 		return nil
 	}

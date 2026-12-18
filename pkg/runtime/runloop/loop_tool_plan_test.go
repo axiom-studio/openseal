@@ -42,10 +42,10 @@ func TestToolSupersessionGroupsBindingToolsApart(t *testing.T) {
 		Supersedes:  &capability.ResultSupersession{KeyFields: []string{"id"}},
 		BindingTool: &capability.ModelActionBindingTool{Name: "get_page"},
 	}
-	if got := toolSupersession(action); got == nil || got.Group != "api.api-read/get_page@b1" {
+	if got := ToolSupersession(action); got == nil || got.Group != "api.api-read/get_page@b1" {
 		t.Fatalf("binding tool supersession = %#v", got)
 	}
-	if toolSupersession(nil) != nil || toolSupersession(&capability.ModelAction{SkillID: "api"}) != nil {
+	if ToolSupersession(nil) != nil || ToolSupersession(&capability.ModelAction{SkillID: "api"}) != nil {
 		t.Fatal("an action without supersedes was stamped")
 	}
 }
@@ -55,7 +55,7 @@ func TestToolSupersessionSharesADeclaredGroup(t *testing.T) {
 		Supersedes: &capability.ResultSupersession{KeyFields: []string{"display"}, Group: "screen"}}
 	click := &capability.ModelAction{SkillID: "openseal.computer", Action: "click", BindingID: "b1",
 		Supersedes: &capability.ResultSupersession{KeyFields: []string{"display"}, Group: "screen", ImagesOnly: true}}
-	shot, clicked := toolSupersession(screenshot), toolSupersession(click)
+	shot, clicked := ToolSupersession(screenshot), ToolSupersession(click)
 	if shot.Group != "openseal.computer:screen@b1" || clicked.Group != shot.Group {
 		t.Fatalf("groups = %q, %q; want one shared group", shot.Group, clicked.Group)
 	}
