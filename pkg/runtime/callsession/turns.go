@@ -42,7 +42,7 @@ func (s *Service) PostTurn(ctx context.Context, req TurnRequest) (*models.Channe
 	}
 	message := req.Message
 	message.CallSessionID, message.ResponseMode, message.Provisional = session.ID, spokenResponseMode, req.Provisional
-	message.ServiceTier, message.SentFromComputerID = session.ServiceTier, session.SentFromComputerID
+	message.SentFromComputerID = session.SentFromComputerID
 	if req.Provisional {
 		// The turn record exists before the message, so the Run the message
 		// starts always finds what to wait on.

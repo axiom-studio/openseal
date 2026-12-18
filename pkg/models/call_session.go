@@ -74,8 +74,9 @@ type CallSession struct {
 	Title    string `json:"title,omitempty"`
 	Platform string `json:"platform,omitempty"`
 	// ServiceTier is the provider service tier the host asks for on the
-	// session's Runs ("" = the provider's default), e.g. for a client where
-	// latency matters most. Every turn carries it (ChannelMessage.ServiceTier).
+	// session's opening line ("" = the provider's default). Each turn names
+	// its own (ChannelMessage.ServiceTier), so the caller can change it
+	// mid-call.
 	ServiceTier string `json:"serviceTier,omitempty"`
 	// SentFromComputerID is the person's own computer whose app placed the
 	// call, set by the host from the caller's verified session. Every turn

@@ -75,9 +75,8 @@ type StartRequest struct {
 	// Title and Platform name a meeting ("Courses", "Google Meet").
 	Title    string
 	Platform string
-	// ServiceTier is the provider tier the host asks for on the session's
-	// Runs ("" = the provider's default), e.g. for a client where latency
-	// matters most. The call line and every turn carry it.
+	// ServiceTier is the provider tier the host asks for on the call line
+	// ("" = the provider's default). Each turn names its own.
 	ServiceTier string
 	// SentFromComputerID is the person's computer whose app placed the
 	// call; the host sets it only after checking the computer is theirs.
