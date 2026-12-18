@@ -39,6 +39,9 @@ func testFrame() *Frame {
 		Actions: []ToolAction{{Tool: "computer_key", Action: capability.ModelAction{
 			Name: "key", DeploymentID: "agent-1", SkillID: "openseal.computer", Version: "1.0.0", Action: "key", InputSchema: schema,
 			Risk: capability.RiskLevelWrite, SideEffect: capability.SideEffectWrite,
+		}, Here: true}, {Tool: "run_command", Action: capability.ModelAction{
+			Name: "run_command", DeploymentID: "agent-1", SkillID: "openseal.computer", Version: "1.0.0", Action: "run_command",
+			InputSchema: map[string]interface{}{"type": "object"}, Risk: capability.RiskLevelWrite, SideEffect: capability.SideEffectWrite,
 		}}},
 		Self:         Self{Argument: "computer", Names: []string{"Desk", "computer-1"}},
 		ApprovalMode: models.ConversationApprovalAuto,
@@ -151,7 +154,8 @@ func TestDriverHandsBackBeforeRunningAStepThatIsTheHosts(t *testing.T) {
 		recorded bool
 	}{
 		"control tool": {call: models.ModelToolCall{ID: "c", Name: "ask_user", Arguments: json.RawMessage(`{}`)}, recorded: true},
-		"unknown tool": {call: models.ModelToolCall{ID: "c", Name: "run_command", Arguments: json.RawMessage(`{}`)}},
+		"unknown tool": {call: models.ModelToolCall{ID: "c", Name: "browse_web", Arguments: json.RawMessage(`{}`)}},
+		"action of the host": {call: models.ModelToolCall{ID: "c", Name: "run_command", Arguments: json.RawMessage(`{}`)}, recorded: true},
 		"other computer": {
 			call: models.ModelToolCall{ID: "c", Name: "computer_key", Arguments: json.RawMessage(`{"keys":"a","computer":"Laptop"}`)}, recorded: true,
 		},
@@ -407,7 +411,7 @@ func TestKeeperRefusesStepsOfARunNoLongerWaitingOnTheRemote(t *testing.T) {
 	if _, err := (&Keeper{Store: store}).Keep(context.Background(), testFrame(), []Step{step}); !errors.Is(err, models.ErrRemoteStepsClosed) {
 		t.Fatalf("err %v; want the lease closed", err)
 	}
-	bad := Step{Index: 0, Assistant: models.AssistantEntry{ToolCalls: []models.ModelToolCall{{ID: "x", Name: "run_command"}}},
+	bad := Step{Index: 0, Assistant: models.AssistantEntry{ToolCalls: []models.ModelToolCall{{ID: "x", Name: "run_command", Arguments: json.RawMessage(`{}`)}}},
 		Results: []CallResult{{ToolCallID: "x", Output: map[string]interface{}{}}}}
 	var refused *RefusedError
 	if _, err := (&Keeper{Store: newKeeperStore()}).Keep(context.Background(), testFrame(), []Step{bad}); !errors.As(err, &refused) {

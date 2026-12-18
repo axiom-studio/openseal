@@ -74,8 +74,9 @@ type Producer struct {
 	// SkillID is the Skill whose actions the remote runs itself.
 	SkillID string
 	// Runs narrows SkillID's actions to those the remote runs itself (by
-	// action name); nil runs them all. The rest are the host's. An action
-	// whose manifest always asks must not run there.
+	// action name); nil runs them all. The rest are the host's: the frame
+	// carries them so a step calling one is kept for the host to run. An
+	// action whose manifest always asks must not run there.
 	Runs func(action string) bool
 	// MaxSteps bounds the remote's steps; 0 = none.
 	MaxSteps int
@@ -159,14 +160,14 @@ func (p *Producer) offer(ctx context.Context, in agentrun.StepInput) (*Offered, 
 		if err != nil {
 			return nil, err
 		}
-		if action != nil && action.SkillID == p.SkillID && (p.Runs == nil || p.Runs(action.Action)) {
+		if action != nil && action.SkillID == p.SkillID {
 			selected := *action
 			// The call records name the deployment the host would.
 			selected.DeploymentID = runtimeaction.DeploymentForSelection(in.Binding, action)
-			frame.Actions = append(frame.Actions, ToolAction{Tool: tool.Name, Action: selected})
+			frame.Actions = append(frame.Actions, ToolAction{Tool: tool.Name, Action: selected, Here: p.Runs == nil || p.Runs(action.Action)})
 		}
 	}
-	if len(frame.Actions) == 0 || path == nil || path.Session == nil {
+	if path == nil || path.Session == nil || !runsAny(frame.Actions) {
 		return nil, nil
 	}
 	if p.ImageInput != nil {
@@ -181,6 +182,16 @@ func (p *Producer) offer(ctx context.Context, in agentrun.StepInput) (*Offered, 
 		return nil, err
 	}
 	return p.Source.Offer(ctx, in.Run, frame)
+}
+
+// runsAny reports whether the remote runs any of actions itself.
+func runsAny(actions []ToolAction) bool {
+	for _, a := range actions {
+		if a.Here {
+			return true
+		}
+	}
+	return false
 }
 
 // pictureCalls are the action calls whose pictures path shows, so the

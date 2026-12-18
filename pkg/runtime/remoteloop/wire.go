@@ -37,9 +37,10 @@ type Frame struct {
 	HistoryMessages      int    `json:"historyMessages,omitempty"`
 	// ActionCalls are the host's calls whose pictures Path shows.
 	ActionCalls []*models.ActionCall `json:"actionCalls,omitempty"`
-	// Actions are the tools the remote runs itself. A step calling any
-	// other tool is the host's: the remote hands the Run back before
-	// running anything of it.
+	// Actions are the tools of the remote's Skill: the ones marked Here
+	// it runs itself, the others it hands back for the host to run. A step
+	// calling a tool it does not run is the host's: the remote hands the
+	// Run back before running anything of it.
 	Actions []ToolAction `json:"actions"`
 	// Self names the remote among the host's machines; a call naming
 	// another one is the host's.
@@ -60,6 +61,8 @@ type Frame struct {
 type ToolAction struct {
 	Tool   string                 `json:"tool"`
 	Action capability.ModelAction `json:"action"`
+	// Here says the remote runs the action itself.
+	Here bool `json:"here,omitempty"`
 }
 
 // Self is how a call names the machine it runs on: Argument is the action
@@ -92,12 +95,19 @@ func (p Path) SessionPath() *models.AgentSessionPath {
 	return &models.AgentSessionPath{Session: p.Session, Chain: p.Chain, Compaction: p.Compaction, Entries: p.Entries, Tokens: p.Tokens}
 }
 
-// Action is the governed action behind tool, nil when the remote may not run
-// it.
+// Action is the governed action behind tool, nil when tool is not one of
+// the frame's.
 func (f *Frame) Action(tool string) *capability.ModelAction {
+	if a := f.toolAction(tool); a != nil {
+		return &a.Action
+	}
+	return nil
+}
+
+func (f *Frame) toolAction(tool string) *ToolAction {
 	for i := range f.Actions {
 		if f.Actions[i].Tool == tool {
-			return &f.Actions[i].Action
+			return &f.Actions[i]
 		}
 	}
 	return nil
@@ -114,10 +124,13 @@ func (f *Frame) Validate() error {
 		return errors.New("remote loop frame needs the session path")
 	case f.FirstStep < 1 || strings.TrimSpace(f.StepID) == "":
 		return errors.New("remote loop frame needs its first step")
-	case len(f.Actions) == 0:
-		return errors.New("remote loop frame has no tools the remote runs")
 	}
-	return nil
+	for _, a := range f.Actions {
+		if a.Here {
+			return nil
+		}
+	}
+	return errors.New("remote loop frame has no tools the remote runs")
 }
 
 // StepIDAt is the id of the host step at sequence that a remote's step
@@ -134,12 +147,12 @@ func (f *Frame) StepIDAt(sequence int64) string {
 // frame, with arguments its action takes, aimed at this remote and allowed
 // without asking. Anything else is the host's.
 func (f *Frame) RunsHere(call models.ModelToolCall) bool {
-	action := f.Action(call.Name)
-	if action == nil || call.ArgumentsError != "" || len(call.Arguments) > models.MaxToolArgumentsBytes {
+	tool := f.toolAction(call.Name)
+	if tool == nil || !tool.Here || call.ArgumentsError != "" || len(call.Arguments) > models.MaxToolArgumentsBytes {
 		return false
 	}
-	input, err := modelstep.ParseGovernedToolInput(*action, call.Arguments, nil)
-	return err == nil && f.aimedHere(input.Arguments) && f.RunsWithoutAsking(*action)
+	input, err := modelstep.ParseGovernedToolInput(tool.Action, call.Arguments, nil)
+	return err == nil && f.aimedHere(input.Arguments) && f.RunsWithoutAsking(tool.Action)
 }
 
 // RunsWithoutAsking is the host policy's verdict on action for this Run
