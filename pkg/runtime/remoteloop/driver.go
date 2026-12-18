@@ -35,6 +35,13 @@ type Recorder interface {
 	Record(step Step)
 }
 
+// Inbox holds the Run's new messages the host sent while its steps run
+// (Messages). Read returns the ones not read yet, in the Run's order, and
+// marks them read; the Driver reads at each step boundary.
+type Inbox interface {
+	Read(runID string) []models.AgentRunIntervention
+}
+
 // Driver runs a Run's steps on the remote machine.
 type Driver struct {
 	// Host makes the model calls: the provider client, the same one the
@@ -43,7 +50,11 @@ type Driver struct {
 	Calls    Calls
 	Journal  Journal
 	Recorder Recorder
-	Now      func() time.Time
+	// Inbox, when set, steers the steps with the Run's new messages: each
+	// step's model call sees the messages that arrived before it, and the
+	// step carries them for the host to keep (Step.Steering).
+	Inbox Inbox
+	Now   func() time.Time
 }
 
 // framePreparer gives every step the frame's prepared request; the producer
@@ -81,10 +92,17 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		return EndFailed, err
 	}
 	index := 0
+	read := map[string]bool{}
 	for i := range saved {
 		step := saved[i]
 		if step.Index != index {
 			return EndFailed, fmt.Errorf("journal of run %s skips step %d", frame.RunID, index)
+		}
+		for _, message := range step.Steering {
+			read[message.ID] = true
+		}
+		if err := local.steer(&step); err != nil {
+			return EndFailed, err
 		}
 		if end, done := d.resume(ctx, frame, local, &step); done {
 			return end, nil
@@ -98,6 +116,10 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		if frame.MaxSteps > 0 && index >= frame.MaxSteps {
 			return EndHandback, nil
 		}
+		step := Step{Index: index, Steering: d.messages(frame.RunID, read)}
+		if err := local.steer(&step); err != nil {
+			return EndFailed, err
+		}
 		out, err := producer.Produce(ctx, local.input(index))
 		if err != nil {
 			if ctx.Err() != nil {
@@ -105,7 +127,7 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 			}
 			return EndFailed, err
 		}
-		step := Step{Index: index, Assistant: *out.Assistant}
+		step.Assistant = *out.Assistant
 		step.Assistant.Limits = nil
 		if err := d.Journal.Save(ctx, frame.RunID, step); err != nil {
 			return EndFailed, err
@@ -114,6 +136,23 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 			return end, nil
 		}
 	}
+}
+
+// messages are the Run's new messages for the next step: the inbox's,
+// without those an earlier step already read (a journal resumed after a
+// restart).
+func (d *Driver) messages(runID string, read map[string]bool) []models.AgentRunIntervention {
+	if d.Inbox == nil {
+		return nil
+	}
+	var fresh []models.AgentRunIntervention
+	for _, message := range d.Inbox.Read(runID) {
+		if !read[message.ID] {
+			read[message.ID] = true
+			fresh = append(fresh, message)
+		}
+	}
+	return fresh
 }
 
 // resume continues a journaled step. One whose calls were not all settled

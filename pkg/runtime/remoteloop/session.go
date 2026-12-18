@@ -8,6 +8,7 @@ import (
 
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
+	"github.com/axiom-studio/openseal/pkg/runtime/runloop"
 )
 
 // session is the remote's copy of the Run's session path: the frame's path
@@ -80,7 +81,8 @@ func (s *session) input(index int) agentrun.StepInput {
 }
 
 // apply appends step's entries as the host records them (record), so the
-// next step renders what the host's would.
+// next step renders what the host's would. Its steering is appended
+// before (steer).
 func (s *session) apply(ctx context.Context, step *Step, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -89,12 +91,45 @@ func (s *session) apply(ctx context.Context, step *Step, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	entries := append([]*models.SessionEntry{rec.assistant}, rec.tools...)
-	for i, entry := range entries {
-		entry.Sequence = current.NextSequence + int64(i)
-	}
 	for _, call := range rec.calls {
 		s.calls[call.ID] = call
+	}
+	return s.appendLocked(append([]*models.SessionEntry{rec.assistant}, rec.tools...))
+}
+
+// steer appends the user entries of the Run's messages step read before
+// its model call, as the host keeps them (runloop.SteeringEntry), so the
+// step's model call sees them as the host's would.
+func (s *session) steer(step *Step) error {
+	if len(step.Steering) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current := s.path.Session
+	var entries []*models.SessionEntry
+	for _, message := range step.Steering {
+		entry, err := runloop.SteeringEntry(message, current.ID, s.sequence(step.Index))
+		if err != nil {
+			return err
+		}
+		if entry == nil {
+			continue
+		}
+		entry.Scope, entry.SessionID, entry.RunID = s.frame.Scope, current.ID, s.frame.RunID
+		entries = append(entries, entry)
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	return s.appendLocked(entries)
+}
+
+// appendLocked appends entries after the path's last one; s.mu is held.
+func (s *session) appendLocked(entries []*models.SessionEntry) error {
+	current := s.path.Session
+	for i, entry := range entries {
+		entry.Sequence = current.NextSequence + int64(i)
 	}
 	session := *current
 	session.NextSequence = current.NextSequence + int64(len(entries))

@@ -115,10 +115,25 @@ func (s *Store) writeRemoteStepTx(ctx context.Context, tx *sql.Tx, req models.Re
 	} else if err := s.insertRemoteStepRowTx(ctx, tx, step.Turn); err != nil {
 		return 0, err
 	}
-	appended, err := s.appendAgentSessionEntriesTx(ctx, tx, models.AppendAgentSessionEntriesRequest{
+	appendReq := models.AppendAgentSessionEntriesRequest{
 		Scope: req.Scope, SessionID: req.SessionID, RunID: req.RunID,
 		Lease: &models.AgentRunLeaseGuard{WorkerID: "remote:" + req.LeaseID, Now: now}, Entries: step.Entries, Now: now,
-	})
+	}
+	if step.Steers() {
+		// The messages the remote read before the step go first and move
+		// the Run's cursor in the same append, as a step's own steering does.
+		run, err := s.lockPostgresSessionRunTx(ctx, tx, req.Scope, req.RunID, nil)
+		if err != nil {
+			return 0, err
+		}
+		if run.ConsumedInterventions != step.SteeringFrom {
+			return 0, models.ErrRemoteSteeringMoved
+		}
+		through := step.SteeringThrough
+		appendReq.Entries = append(append([]*models.SessionEntry{}, step.Steering...), step.Entries...)
+		appendReq.ConsumeInterventionsThrough = &through
+	}
+	appended, err := s.appendAgentSessionEntriesTx(ctx, tx, appendReq)
 	if err != nil {
 		return 0, err
 	}

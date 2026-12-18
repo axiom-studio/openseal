@@ -89,54 +89,70 @@ func consumeSteering(run *models.AgentRun, step *models.AgentTurn, session *mode
 		stepSequence = step.Sequence
 	}
 	for _, intervention := range prefix {
-		var entry *models.SessionEntry
-		switch {
-		case intervention.ActionCallID != "":
-			continue
-		case intervention.ConversationAnswer != nil:
-			continue
-		case intervention.ConversationMessage != nil && strings.TrimSpace(intervention.ConversationMessage.MessageID) != "":
-			message := intervention.ConversationMessage
-			if message.Sequence > out.Plan.ThroughMessageSequence {
-				out.Plan.ThroughMessageSequence = message.Sequence
-			}
-			entry = &models.SessionEntry{
-				Type:      models.SessionEntryUser,
-				SourceKey: models.ChannelMessageSourceKey(message.MessageID),
-				User: &models.UserEntry{
-					Origin:          models.UserEntryChannelMessage,
-					Author:          steeringParticipantAuthor(message.Sender),
-					MessageID:       message.MessageID,
-					ThreadRootID:    message.ThreadRootMessageID,
-					MessageSequence: max(message.Sequence, 0),
-					InterventionID:  intervention.ID,
-				},
-			}
-		default:
-			if strings.TrimSpace(intervention.ID) == "" {
-				return stepSteering{}, fmt.Errorf("steering run %s: intervention without id", run.ID)
-			}
-			entry = &models.SessionEntry{
-				Type:      models.SessionEntryUser,
-				SourceKey: models.InterventionSourceKey(intervention.ID),
-				User: &models.UserEntry{
-					Origin:         models.UserEntryIntervention,
-					Author:         steeringActorAuthor(intervention.Actor),
-					InterventionID: intervention.ID,
-				},
-			}
+		if message := intervention.ConversationMessage; message != nil && strings.TrimSpace(message.MessageID) != "" &&
+			message.Sequence > out.Plan.ThroughMessageSequence {
+			out.Plan.ThroughMessageSequence = message.Sequence
 		}
-		content, err := steeringContent(intervention)
+		entry, err := SteeringEntry(intervention, session.ID, stepSequence)
 		if err != nil {
-			return stepSteering{}, fmt.Errorf("steering run %s intervention %s: %w", run.ID, intervention.ID, err)
+			return stepSteering{}, fmt.Errorf("steering run %s: %w", run.ID, err)
 		}
-		entry.ID = models.SessionEntryID(session.ID, steeringEntryID(intervention))
-		entry.Step = stepSequence
-		entry.User.Content = content
-		entry.Tokens = modelstep.EstimateEntryTokens(entry)
-		out.Entries = append(out.Entries, entry)
+		if entry != nil {
+			out.Entries = append(out.Entries, entry)
+		}
 	}
 	return out, nil
+}
+
+// SteeringEntry is the user entry intervention becomes in session at step
+// stepSequence, as consumeSteering classifies it; nil for an intervention a
+// tool result consumes (an action call's or an ask_user answer). A host
+// storing a remote's steps builds the remote's steering entries with it, so
+// they are the entries the loop would have appended.
+func SteeringEntry(intervention models.AgentRunIntervention, sessionID string, stepSequence int64) (*models.SessionEntry, error) {
+	var entry *models.SessionEntry
+	switch {
+	case intervention.ActionCallID != "":
+		return nil, nil
+	case intervention.ConversationAnswer != nil:
+		return nil, nil
+	case intervention.ConversationMessage != nil && strings.TrimSpace(intervention.ConversationMessage.MessageID) != "":
+		message := intervention.ConversationMessage
+		entry = &models.SessionEntry{
+			Type:      models.SessionEntryUser,
+			SourceKey: models.ChannelMessageSourceKey(message.MessageID),
+			User: &models.UserEntry{
+				Origin:          models.UserEntryChannelMessage,
+				Author:          steeringParticipantAuthor(message.Sender),
+				MessageID:       message.MessageID,
+				ThreadRootID:    message.ThreadRootMessageID,
+				MessageSequence: max(message.Sequence, 0),
+				InterventionID:  intervention.ID,
+			},
+		}
+	default:
+		if strings.TrimSpace(intervention.ID) == "" {
+			return nil, errors.New("intervention without id")
+		}
+		entry = &models.SessionEntry{
+			Type:      models.SessionEntryUser,
+			SourceKey: models.InterventionSourceKey(intervention.ID),
+			User: &models.UserEntry{
+				Origin:         models.UserEntryIntervention,
+				Author:         steeringActorAuthor(intervention.Actor),
+				InterventionID: intervention.ID,
+			},
+		}
+	}
+	content, err := steeringContent(intervention)
+	if err != nil {
+		return nil, fmt.Errorf("intervention %s: %w", intervention.ID, err)
+	}
+	entry.ID = models.SessionEntryID(sessionID, steeringEntryID(intervention))
+	entry.Step = stepSequence
+	entry.User.Content = content
+	entry.Tokens = modelstep.EstimateEntryTokens(entry)
+	return entry, nil
 }
 
 // steeringContent is the intervention text, then its setup receipt verbatim.

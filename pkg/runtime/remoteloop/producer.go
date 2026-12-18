@@ -63,9 +63,11 @@ type Records interface {
 // run. At a step with no lease yet it offers the Run to the remote; taken,
 // the step is handed off (agentrun.StepsHandedOff): the Run waits while
 // the remote stores its steps (Keeper) and resumes from them when the
-// lease ends. A Run running a step while its lease is open was taken back
-// (a new message woke it): the lease ends and Inner makes the step, as it
-// does every step once the lease ended.
+// lease ends. A new message meanwhile is handed to the remote's steps
+// (WakeCondition.TakesMessages). A Run running a step while its lease is
+// open was taken back (a message arrived while the step was being handed
+// off): the lease ends and Inner makes the step, as it does every step
+// once the lease ended.
 type Producer struct {
 	Inner   agentrun.StepProducer
 	Framer  Framer
@@ -122,7 +124,9 @@ func (p *Producer) Produce(ctx context.Context, in agentrun.StepInput) (agentrun
 		}
 		if offered != nil {
 			return agentrun.StepOutput{}, &agentrun.StepsHandedOff{
-				Wake:    &models.WakeCondition{Type: models.RemoteStepsWakeType, Reference: offered.LeaseID, EndsOnMessage: true},
+				// A new message goes to the remote's steps (Messages), which
+				// read it at their next step: the Run keeps waiting.
+				Wake:    &models.WakeCondition{Type: models.RemoteStepsWakeType, Reference: offered.LeaseID, TakesMessages: true},
 				Summary: offered.Summary,
 			}
 		}

@@ -79,6 +79,15 @@ const (
 // own, talking to the PathLoop routes.
 const OpLoop = "loop"
 
+// OpLoopMessages hands the steps a computer runs the new messages of
+// their run (steering): Args is a remoteloop.Messages. The bridge answers
+// it at once; its steps read the messages before their next model call.
+const OpLoopMessages = "loop_messages"
+
+// LoopMessagesCallPrefix starts the id of every OpLoopMessages call; the
+// rest is the lease id.
+const LoopMessagesCallPrefix = "loop-messages:"
+
 // FeatureLoop is what a bridge that can run a run's steps sends in the
 // features query parameter of GET /next.
 const FeatureLoop = "loop"

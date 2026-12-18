@@ -47,7 +47,9 @@ func ExternalInboxItemIsFollowUp(item *models.ExternalConversationInboxItem, run
 // step; a pending approval is replaced by the message
 // (supersedeApprovalForMessage); a wait that ends on a message (a subagent
 // wait, WakeCondition.EndsOnMessage) ends and the Run reads the message at
-// once while its subagents keep working (endWaitForMessage); Runs waiting for
+// once while its subagents keep working (endWaitForMessage); a Run whose
+// steps a person's computer runs keeps waiting and the message is handed to
+// those steps (WakeCondition.TakesMessages); Runs waiting for
 // an event (credential, setup, browser handoff), another Agent, any other
 // dependency, or paused by the user keep waiting and see the message when
 // they resume. Terminal Runs, Runs
@@ -255,12 +257,22 @@ func (s *Scheduler) applyMessageToWait(ctx context.Context, run *models.AgentRun
 // endWaitForMessage ends run's wait when it ends on a message: the Run is
 // requeued to read it. A subagent wait's call returns that a new message
 // arrived while the subagents keep running and still report their end; any
-// other such wait (the steps a person's computer runs) is simply left, and
-// whatever the Run waited on learns it from the Run. Only a wait the Run
-// started before the message ends.
+// other such wait is simply left, and whatever the Run waited on learns it
+// from the Run. A wait that takes messages (the steps a person's computer
+// runs) goes on: the message is handed to it (WaitMessages) and read at its
+// next step. Only a wait the Run started before the message ends.
 func (s *Scheduler) endWaitForMessage(ctx context.Context, run *models.AgentRun, message *models.ChannelMessage) (*models.AgentRun, error) {
 	if run == nil || message == nil || !conversationRunHasFollowUp(run, message.ID) || !models.IsWaitingRunStatus(run.Status) ||
-		run.WakeCondition == nil || !run.WakeCondition.EndsOnMessage {
+		run.WakeCondition == nil {
+		return run, nil
+	}
+	if run.WakeCondition.TakesMessages {
+		if s.config.WaitMessages == nil {
+			return run, nil
+		}
+		return run, s.config.WaitMessages(ctx, run)
+	}
+	if !run.WakeCondition.EndsOnMessage {
 		return run, nil
 	}
 	if run.Status != models.AgentRunStatusWaitingForDependency {

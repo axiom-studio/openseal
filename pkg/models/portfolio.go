@@ -200,6 +200,12 @@ type WakeCondition struct {
 	// going. A subagent wait sets it, so a person is never left unanswered
 	// while the Run waits on its helpers.
 	EndsOnMessage bool `json:"endsOnMessage,omitempty"`
+	// TakesMessages says what the Run waits on takes a new chat message
+	// itself: the wait goes on, and the message is handed to it (a remote
+	// running the Run's steps reads it at its next step). The message is
+	// still the Run's pending intervention, so the Run reads it on waking
+	// if nothing took it.
+	TakesMessages bool `json:"takesMessages,omitempty"`
 }
 
 // AgentRunIntervention is durable operator steering. It records an explicit

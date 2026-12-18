@@ -25,6 +25,12 @@ type SchedulerConfig struct {
 	RequireParticipationOptIn bool
 	// Budget is host-owned and copied onto each newly scheduled Run.
 	Budget *models.BudgetPolicy
+	// WaitMessages hands a Run's new message to what it waits on when that
+	// takes messages itself (WakeCondition.TakesMessages): the host's
+	// remote running the Run's steps. run carries the message as its
+	// newest pending intervention. Nil leaves the message for the Run to
+	// read when it wakes.
+	WaitMessages func(ctx context.Context, run *models.AgentRun) error
 }
 
 func (c SchedulerConfig) normalize() (SchedulerConfig, error) {

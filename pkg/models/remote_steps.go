@@ -25,6 +25,11 @@ func RemoteStepID(runID string, sequence int64) string {
 	return uuid.NewSHA1(remoteStepNS, []byte(runID+"\x00"+strconv.FormatInt(sequence, 10))).String()
 }
 
+// ErrRemoteSteeringMoved is a remote step whose steering does not start
+// at the Run's intervention cursor: the remote read the Run's messages out
+// of order. The host refuses the batch.
+var ErrRemoteSteeringMoved = errors.New("the remote's messages are not the run's next ones")
+
 // ErrRemoteStepsClosed is a remote step write for a Run that no longer
 // waits on that lease (woken, stopped or ended).
 var ErrRemoteStepsClosed = errors.New("the run no longer waits on this remote")
@@ -80,7 +85,17 @@ type RemoteStepWrite struct {
 	Entries          []*SessionEntry
 	Calls            []*ActionCall
 	Events           []*ActivityEvent
+	// Steering are the user entries of the Run's messages the remote read
+	// before the step's model call, in order: the Run's pending
+	// interventions SteeringFrom up to SteeringThrough, which the write
+	// consumes. The Run's cursor must be at SteeringFrom.
+	Steering        []*SessionEntry
+	SteeringFrom    int
+	SteeringThrough int
 }
+
+// Steers reports whether the step consumes interventions of the Run.
+func (w RemoteStepWrite) Steers() bool { return w.SteeringThrough > w.SteeringFrom }
 
 // RecordRemoteStepsResult names the step sequences written and skipped,
 // and the sequence of the last session entry written (0 when none was).
@@ -113,6 +128,17 @@ func (r RecordRemoteStepsRequest) Validate() error {
 		}
 		if len(step.Entries) == 0 || step.Entries[0].Type != SessionEntryAssistant || step.Entries[0].StepID != step.Turn.ID {
 			return errors.New("a remote step starts with its assistant entry")
+		}
+		if step.SteeringFrom < 0 || step.SteeringThrough < step.SteeringFrom || len(step.Steering) > step.SteeringThrough-step.SteeringFrom {
+			return errors.New("a remote step's steering is out of range")
+		}
+		if r.Late != nil && step.Steers() {
+			return errors.New("a late remote step carries no steering")
+		}
+		for _, entry := range step.Steering {
+			if entry == nil || entry.Type != SessionEntryUser {
+				return errors.New("a remote step's steering is user entries")
+			}
 		}
 		for _, call := range step.Calls {
 			if err := call.Validate(); err != nil {

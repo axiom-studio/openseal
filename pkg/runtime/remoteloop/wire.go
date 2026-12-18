@@ -209,6 +209,20 @@ type Step struct {
 	// A step with Handback set ran none: the host runs them all.
 	Results  []CallResult `json:"results,omitempty"`
 	Handback bool         `json:"handback,omitempty"`
+	// Steering are the Run's messages the remote read before the step's
+	// model call (Messages), in the Run's order. The host keeps them as
+	// the user entries before the step, built from its own copy of each.
+	Steering []models.AgentRunIntervention `json:"steering,omitempty"`
+}
+
+// Messages are the messages of a Run its remote has not read yet
+// (bridge.OpLoopMessages), the Run's pending interventions in order. The
+// host sends them when a message arrives while the remote runs the Run's
+// steps; the remote may get one again and reads each once, by id.
+type Messages struct {
+	RunID    string                        `json:"runId"`
+	LeaseID  string                        `json:"leaseId"`
+	Messages []models.AgentRunIntervention `json:"messages"`
 }
 
 // CallResult is one call's outcome as the computer's bridge reports it.
@@ -294,8 +308,10 @@ type Batch struct {
 // other and stop at a final or handed-back step; a step's calls have unique
 // ids; a step that ran its calls has one outcome per call, in call order,
 // and only calls the remote runs itself (RunsHere) ran; a handed-back step
-// ran nothing and calls only what the host can store as open calls.
+// ran nothing and calls only what the host can store as open calls; each
+// message a step read has an id and is read once.
 func CheckSteps(frame *Frame, steps []Step) error {
+	read := map[string]bool{}
 	for i, step := range steps {
 		if step.Index < 0 || i > 0 && step.Index != steps[i-1].Index+1 {
 			return fmt.Errorf("step %d does not follow the step before it", step.Index)
@@ -308,6 +324,12 @@ func CheckSteps(frame *Frame, steps []Step) error {
 		}
 		if step.Assistant.Limits != nil {
 			return fmt.Errorf("step %d sets kernel-filled limits", step.Index)
+		}
+		for _, message := range step.Steering {
+			if strings.TrimSpace(message.ID) == "" || read[message.ID] {
+				return fmt.Errorf("step %d read a message without an id or again", step.Index)
+			}
+			read[message.ID] = true
 		}
 		seen := make(map[string]bool, len(step.Assistant.ToolCalls))
 		for _, call := range step.Assistant.ToolCalls {

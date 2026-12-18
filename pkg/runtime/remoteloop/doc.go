@@ -16,7 +16,13 @@
 // it ran; when the lease ends the host wakes the Run, which resumes from
 // its log: a final reply through the usual final path, a handed-back
 // step's calls through the host's own policy and approvals. A step the
-// remote already acted on when the lease ended (a new message took the Run
-// back) still reaches the log (Keeper.KeepLate) while the Run has not
-// moved past it, so the Run's model sees what happened on the remote.
+// remote already acted on when the lease ended (the lease ran out) still
+// reaches the log (Keeper.KeepLate) while the Run has not moved past it, so
+// the Run's model sees what happened on the remote.
+//
+// A new message for the Run does not end the lease: the host sends it to
+// the remote (Messages), whose next step reads it (Driver.Inbox) and
+// carries it, and the Keeper keeps it as the user entry before that step,
+// moving the Run's intervention cursor in the same write. A message no step
+// read is the Run's to read when it wakes.
 package remoteloop

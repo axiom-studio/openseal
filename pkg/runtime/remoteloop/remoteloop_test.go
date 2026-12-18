@@ -282,8 +282,9 @@ func TestProducerHandsTheStepOffOnceTheRemoteTakesIt(t *testing.T) {
 	if !errors.As(err, &handoff) || inner.calls != 0 {
 		t.Fatalf("err %v, inner %d; want the step handed off", err, inner.calls)
 	}
-	if handoff.Wake.Type != models.RemoteStepsWakeType || handoff.Wake.Reference != "lease-1" || !handoff.Wake.EndsOnMessage {
-		t.Fatalf("wake %#v; want the lease's wait, ended by a message", handoff.Wake)
+	if handoff.Wake.Type != models.RemoteStepsWakeType || handoff.Wake.Reference != "lease-1" ||
+		handoff.Wake.EndsOnMessage || !handoff.Wake.TakesMessages {
+		t.Fatalf("wake %#v; want the lease's wait, taking new messages", handoff.Wake)
 	}
 	if source.offered.StepID != "step-1" || source.offered.FirstStep != 1 || source.offered.Actions[0].Action.DeploymentID == "" {
 		t.Fatalf("offered %#v", source.offered)

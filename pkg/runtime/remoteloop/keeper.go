@@ -10,6 +10,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/activity"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
+	"github.com/axiom-studio/openseal/pkg/runtime/runloop"
 )
 
 // KeeperStore is what a Keeper reads and writes: the Run, the step row the
@@ -40,7 +41,8 @@ func (e *RefusedError) Error() string { return "refused remote steps: " + e.Err.
 func (e *RefusedError) Unwrap() error { return e.Err }
 
 // Keep checks steps against frame and stores them in one write, idempotent
-// by step. It returns the action calls of the calls the remote ran, for the
+// by step, each after the user entries of the Run's messages it read
+// (Step.Steering). It returns the action calls of the calls the remote ran, for the
 // host's own records of them. models.ErrRemoteStepsClosed means the Run no
 // longer waits on this remote.
 func (k *Keeper) Keep(ctx context.Context, frame *Frame, steps []Step) ([]*models.ActionCall, error) {
@@ -76,13 +78,55 @@ func (k *Keeper) Keep(ctx context.Context, frame *Frame, steps []Step) ([]*model
 		if err != nil {
 			return nil, err
 		}
+		if err := steeringWrite(&write, run, step, sessionID, frame.FirstStep+int64(step.Index)); err != nil {
+			return nil, err
+		}
 		req.Steps = append(req.Steps, write)
 		calls = append(calls, rec.calls...)
 	}
-	if _, err := k.Store.RecordRemoteSteps(ctx, req); err != nil {
+	_, err = k.Store.RecordRemoteSteps(ctx, req)
+	if errors.Is(err, models.ErrRemoteSteeringMoved) {
+		return nil, &RefusedError{Err: err}
+	}
+	if err != nil {
 		return nil, err
 	}
 	return calls, nil
+}
+
+// steeringWrite fills write's steering from the Run's own copy of the
+// messages step read: they must be the Run's pending interventions in
+// order, one after the other. The store checks they start at the Run's
+// cursor when it writes the step.
+func steeringWrite(write *models.RemoteStepWrite, run *models.AgentRun, step *Step, sessionID string, sequence int64) error {
+	if len(step.Steering) == 0 {
+		return nil
+	}
+	first := -1
+	for i := range run.PendingInterventions {
+		if run.PendingInterventions[i].ID == step.Steering[0].ID {
+			first = i
+			break
+		}
+	}
+	if first < 0 || first+len(step.Steering) > len(run.PendingInterventions) {
+		return &RefusedError{Err: fmt.Errorf("step %d read a message the run does not have", step.Index)}
+	}
+	for i, message := range step.Steering {
+		intervention := run.PendingInterventions[first+i]
+		if intervention.ID != message.ID {
+			return &RefusedError{Err: fmt.Errorf("step %d read the run's messages out of order", step.Index)}
+		}
+		entry, err := runloop.SteeringEntry(intervention, sessionID, sequence)
+		if err != nil {
+			return &RefusedError{Err: err}
+		}
+		if entry != nil {
+			write.Steering = append(write.Steering, entry)
+		}
+	}
+	write.SteeringFrom, write.SteeringThrough = first, first+len(step.Steering)
+	return nil
 }
 
 // KeepLate stores step, one the remote ran under its lease that reached the
@@ -102,7 +146,9 @@ func (k *Keeper) KeepLate(ctx context.Context, frame *Frame, step Step) ([]*mode
 	if err := CheckSteps(frame, []Step{step}); err != nil {
 		return nil, &RefusedError{Err: err}
 	}
-	if !step.Acted() {
+	if !step.Acted() || len(step.Steering) > 0 {
+		// A step that read messages the Run no longer waited for them:
+		// the Run reads them itself.
 		return nil, models.ErrRemoteStepsClosed
 	}
 	run, err := k.Store.GetAgentRun(ctx, frame.Scope, frame.RunID)
