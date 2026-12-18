@@ -14,6 +14,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
+	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
 // ResponseMode is the trigger's responseMode that attaches the module.
@@ -62,6 +63,7 @@ const (
 	computerSectionTitle = "Your person's computer"
 	computerSectionText  = "The person is speaking from their computer, and you may work on its screen yourself: for a quick action there (open an app or a tab, click, type, press keys, scroll, look at the screen) call the computer tools directly instead of starting a subagent, and say one short sentence before the calls. " +
 		"For a short predictable sequence use act, with wait_for where the screen has to change first. " +
+		workspace.ReadingRule + " " +
 		"Hand longer or complex work (several apps, a lot of reading, files, research) to a background subagent as described above."
 )
 

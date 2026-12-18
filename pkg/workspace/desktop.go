@@ -444,6 +444,11 @@ const targetSentence = "Prefer target when the app exposes its accessibility tre
 
 const pointSentence = "x and y are pixels of the last full screenshot (0,0 is its top-left), never of a zoomed region, so take a screenshot first and use its coordinates, or the centre of an element from read_screen. "
 
+// ReadingRule is how a model reads what is on a screen, in the desktop
+// operations' descriptions and the prompts of Runs that use a computer:
+// zooming into strip after strip of a chat took a Run dozens of steps.
+const ReadingRule = "To read what's on screen, get its text with read_screen (or screenshot with text) and scroll; don't zoom strip by strip. Zoom only to check a small detail."
+
 // afterSentence ends every input action's description.
 const afterSentence = " Returns a new full screenshot of the screen after it, like screenshot's, whose pixels later coordinates are in, " +
 	"unless the screen looks as in the last picture you were shown: then screenNote says \"" + ScreenUnchanged + "\", no picture comes back and that last picture still shows the screen " +
@@ -462,13 +467,14 @@ func desktopDescription(op string) string {
 	case OpScreenshot:
 		return "See the person's screen: returns a picture of a display, scaled to fit maxWidth × maxHeight, with its width, height and scale. " +
 			"Every later click, move, drag, scroll, act step and region takes x and y in this picture's pixels, until the next full screenshot. " +
-			"To read small text, take a screenshot of a region of the full one: it is captured again in more detail as a zoomed picture (view zoom), " +
+			ReadingRule + " A screenshot with purpose read is sharp enough to read without zooming. " +
+			"To check a small detail, take a screenshot of a region of the full one: it is captured again in more detail as a zoomed picture (view zoom), " +
 			"but coordinates still refer to the full screenshot, never to the zoomed picture."
 	case OpReadScreen:
 		return "Read what the person's screen says, as text, from the accessibility tree of the focused window (or every window with scope screen). " +
 			fmt.Sprintf("text is all the visible text in reading order, a line per element ending in its centre as @x,y in the last full screenshot's pixels, at most %d KB; ", ScreenTextLimit>>10) +
 			"nodes are the elements to act on (buttons, links, fields, items), each with its role, name, value and centre (no position where the computer cannot place them). " +
-			"This is how to read messages, chats, pages and documents: read_screen, then scroll and read_screen again for more; don't zoom in strip by strip. " +
+			"It is how to read messages, chats, pages and documents. " + ReadingRule + " " +
 			"It is also cheaper than a screenshot for finding buttons, fields and links. " +
 			"Some apps expose little or no tree: when it fails because the focused app exposes no tree, don't call it again for that app: use screenshots, with text true to read them."
 	case OpClick:
@@ -496,7 +502,7 @@ func desktopDescription(op string) string {
 			"for it wait_for without target, then take a screenshot and click x and y. Use wait_for between steps whose result you can predict, "+
 			"such as open an app, wait_for its window, a keyboard shortcut, type, return, wait_for the page title, then click the next button by target. "+
 			"Mark a step that sends, submits, deletes or pays consequential, as with click and key. The steps stop at the first that fails, "+
-			"and success false with error says which, with the screenshot where they stopped.",
+			"and success false with error says which, with the screenshot where they stopped. "+ReadingRule,
 			MaximumWaitMs, DefaultWaitForMs, MaximumWaitForMs)
 	}
 	return ""

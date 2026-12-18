@@ -42,6 +42,7 @@ func TestReflexRulesAskForSilentSuccess(t *testing.T) {
 		"xdg-open",
 		"wait_for",
 		"read_screen",
+		"don't zoom strip by strip",
 	} {
 		if !strings.Contains(sectionText, want) {
 			t.Errorf("reflex rules miss %q", want)

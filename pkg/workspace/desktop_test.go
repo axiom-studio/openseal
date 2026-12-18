@@ -211,3 +211,13 @@ func TestActTellsTheModelWhenToUseIt(t *testing.T) {
 		t.Errorf("op enum = %v", op["enum"])
 	}
 }
+
+// screenshot, read_screen and act tell the model to read text, not zoom
+// into strip after strip.
+func TestDesktopDescriptionsSayHowToReadTheScreen(t *testing.T) {
+	for _, op := range []string{OpScreenshot, OpReadScreen, OpAct} {
+		if !strings.Contains(desktopDescription(op), ReadingRule) {
+			t.Errorf("%s description misses the reading rule", op)
+		}
+	}
+}

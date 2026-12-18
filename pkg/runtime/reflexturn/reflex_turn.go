@@ -13,6 +13,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/conversation"
+	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
 // The reflex_rules system section is the whole prompt of a Reflex Run
@@ -30,6 +31,7 @@ const (
 		"Look at the screen only when you need to. For a predictable sequence use one act call, with wait_for where the screen has to change before the next step; use single actions when the next step depends on what you see. " +
 		"Take the direct way over clicking through menus: open files, folders, apps and URLs with a command (open on macOS, xdg-open on Linux, start on Windows) and use keyboard shortcuts. " +
 		"When the screen tree works, find what to click by its name with read_screen instead of a screenshot. " +
+		workspace.ReadingRule + " " +
 		"When it is done, end with an empty reply: write nothing at all, no confirmation, \"Done\", \"Opened\" or recap. " +
 		"Only when the person asked for information, give it in one short line. " +
 		"If you can't do it or something blocks you, reply with one short line saying what stopped it, such as \"Chrome isn't installed.\" or \"No 'Followers' link on the page.\", and nothing else."

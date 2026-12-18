@@ -126,3 +126,11 @@ func TestModuleStartsTheVoicesHistoryAtTheCall(t *testing.T) {
 		t.Fatalf("a spoken turn outside a call reads history from %q", binding.Prompt.HistoryFromMessageID)
 	}
 }
+
+// A spoken turn working on the computer's screen reads its text instead of
+// zooming in strip by strip.
+func TestComputerRulesSayHowToReadTheScreen(t *testing.T) {
+	if !strings.Contains(computerSectionText, "don't zoom strip by strip") {
+		t.Errorf("computer rules = %q", computerSectionText)
+	}
+}
