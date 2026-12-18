@@ -16,7 +16,8 @@ var _ models.RemoteStepStore = (*Store)(nil)
 // RecordRemoteSteps writes a remote's steps (models.RemoteStepStore): each
 // step's row, its entries through the session append, its action calls and
 // its events, all in one transaction fenced by the Run waiting on the
-// remote's lease.
+// remote's lease, or for a late step by the Run not having moved past it
+// (models.LateRemoteStep).
 func (s *Store) RecordRemoteSteps(ctx context.Context, req models.RecordRemoteStepsRequest) (*models.RecordRemoteStepsResult, error) {
 	if err := req.Validate(); err != nil {
 		return nil, err
@@ -28,7 +29,7 @@ func (s *Store) RecordRemoteSteps(ctx context.Context, req models.RecordRemoteSt
 		if err != nil {
 			return err
 		}
-		if !models.WaitsOnRemote(run, req.LeaseID) {
+		if req.Late == nil && !models.WaitsOnRemote(run, req.LeaseID) || req.Late != nil && !models.TakesLateRemoteStep(run, req.LeaseID) {
 			return models.ErrRemoteStepsClosed
 		}
 		if run.SessionID != req.SessionID {
@@ -43,12 +44,20 @@ func (s *Store) RecordRemoteSteps(ctx context.Context, req models.RecordRemoteSt
 			if !errors.Is(err, models.ErrSessionEntryNotFound) {
 				return err
 			}
+			if req.Late != nil {
+				if err := s.checkLateRemoteStepTx(ctx, tx, req, step); err != nil {
+					return err
+				}
+			}
 			sequence, err := s.writeRemoteStepTx(ctx, tx, req, step, now)
 			if err != nil {
 				return err
 			}
 			result.SessionSequence = sequence
 			result.Written = append(result.Written, step.Turn.Sequence)
+		}
+		if req.Late != nil && len(result.Written) > 0 {
+			return s.endRunClaimTx(ctx, tx, run, now)
 		}
 		return nil
 	})
@@ -58,11 +67,49 @@ func (s *Store) RecordRemoteSteps(ctx context.Context, req models.RecordRemoteSt
 	return result, nil
 }
 
+// checkLateRemoteStepTx refuses a late step the Run moved past: the
+// remote's step before it is not stored, or the Run has an assistant entry
+// at or after the step's place (a step of its own).
+func (s *Store) checkLateRemoteStepTx(ctx context.Context, tx *sql.Tx, req models.RecordRemoteStepsRequest, step models.RemoteStepWrite) error {
+	if req.Late.PreviousEntryID != "" {
+		_, err := s.getPostgresSessionEntryTx(ctx, tx, req.Scope, req.Late.PreviousEntryID, false)
+		if errors.Is(err, models.ErrSessionEntryNotFound) {
+			return models.ErrRemoteStepsClosed
+		}
+		if err != nil {
+			return err
+		}
+	}
+	var moved bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+s.table("agent_session_entries")+`
+		WHERE scope_kind = $1 AND scope_id = $2 AND run_id = $3 AND type = $4 AND step >= $5)`,
+		req.Scope.Kind, req.Scope.ID, req.RunID, models.SessionEntryAssistant, step.Turn.Sequence).Scan(&moved); err != nil {
+		return err
+	}
+	if moved {
+		return models.ErrRemoteStepsClosed
+	}
+	return nil
+}
+
+// endRunClaimTx ends the claim of a running Run that a late step went
+// past: the worker making the step the remote already made loses its lease
+// at its next fenced write, and the next claim reads the late step first.
+func (s *Store) endRunClaimTx(ctx context.Context, tx *sql.Tx, run *models.AgentRun, now time.Time) error {
+	if run.Status != models.AgentRunStatusRunning || run.LeaseOwner == "" {
+		return nil
+	}
+	next := models.CloneAgentRun(run)
+	next.LeaseOwner, next.LeaseExpiresAt, next.UpdatedAt = "", nil, now
+	next.Revision++
+	return s.updatePostgresAgentRunTx(ctx, tx, next, run.Revision)
+}
+
 // writeRemoteStepTx writes one step and returns the sequence of its last
 // session entry.
 func (s *Store) writeRemoteStepTx(ctx context.Context, tx *sql.Tx, req models.RecordRemoteStepsRequest, step models.RemoteStepWrite, now time.Time) (int64, error) {
 	if step.ExpectedRevision > 0 {
-		if err := s.replaceRemoteStepRowTx(ctx, tx, step.Turn, step.ExpectedRevision, now); err != nil {
+		if err := s.replaceRemoteStepRowTx(ctx, tx, step.Turn, step.ExpectedRevision, req.Late != nil, now); err != nil {
 			return 0, err
 		}
 	} else if err := s.insertRemoteStepRowTx(ctx, tx, step.Turn); err != nil {
@@ -89,8 +136,10 @@ func (s *Store) writeRemoteStepTx(ctx context.Context, tx *sql.Tx, req models.Re
 }
 
 // replaceRemoteStepRowTx writes the step row the remote took over: it must
-// still be running, at expected, and no worker may hold it.
-func (s *Store) replaceRemoteStepRowTx(ctx context.Context, tx *sql.Tx, turn *models.AgentTurn, expected int64, now time.Time) error {
+// still be running, at expected, and no worker may hold it, unless late:
+// a late step fills the row the Run's loop began at its place (that loop
+// loses its claim in the same transaction).
+func (s *Store) replaceRemoteStepRowTx(ctx context.Context, tx *sql.Tx, turn *models.AgentTurn, expected int64, late bool, now time.Time) error {
 	var payload string
 	err := tx.QueryRowContext(ctx, `SELECT payload FROM `+s.table("agent_turns")+`
 		WHERE scope_kind = $1 AND scope_id = $2 AND id = $3 FOR UPDATE`, turn.Scope.Kind, turn.Scope.ID, turn.ID).Scan(&payload)
@@ -107,7 +156,7 @@ func (s *Store) replaceRemoteStepRowTx(ctx context.Context, tx *sql.Tx, turn *mo
 	if current.RunID != turn.RunID || current.Sequence != turn.Sequence || current.Revision != expected || turn.Revision <= expected {
 		return models.ErrRevisionConflict
 	}
-	if current.Status != models.AgentTurnStatusRunning || current.LeaseOwner != "" && current.LeaseExpiresAt != nil && current.LeaseExpiresAt.After(now) {
+	if current.Status != models.AgentTurnStatusRunning || !late && current.LeaseOwner != "" && current.LeaseExpiresAt != nil && current.LeaseExpiresAt.After(now) {
 		return models.ErrTurnLeaseHeld
 	}
 	encoded, err := json.Marshal(turn)

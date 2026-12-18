@@ -32,7 +32,8 @@ var ErrRemoteStepsClosed = errors.New("the run no longer waits on this remote")
 // RemoteStepStore stores the steps a remote ran.
 type RemoteStepStore interface {
 	// RecordRemoteSteps writes req's steps in one transaction, fenced by
-	// the Run waiting on req.LeaseID. A step whose assistant entry is
+	// the Run waiting on req.LeaseID, or for a late step (req.Late) by the
+	// Run not having moved past it. A step whose assistant entry is
 	// already stored is skipped, so a retried write changes nothing.
 	RecordRemoteSteps(ctx context.Context, req RecordRemoteStepsRequest) (*RecordRemoteStepsResult, error)
 }
@@ -44,7 +45,27 @@ type RecordRemoteStepsRequest struct {
 	SessionID string
 	LeaseID   string
 	Steps     []RemoteStepWrite
-	Now       time.Time
+	// Late is set for one step the remote ran under the lease that reached
+	// the host after the Run stopped waiting on it.
+	Late *LateRemoteStep
+	Now  time.Time
+}
+
+// LateRemoteStep fences a step that a remote ran (and acted on) under its
+// lease but that reached the host after the Run stopped waiting on that
+// lease: a new message took the Run back, or the lease ran out, while the
+// remote was in the step. The action already happened on the remote, so
+// the Run's model must see it. The step is kept only while the Run has not
+// moved past it: the remote's step before it is stored, the Run has no
+// assistant entry at or after the step's place (it made no step of its
+// own there) and it is not waiting on or done with anything else
+// (TakesLateRemoteStep). A Run whose loop is running then loses its
+// claim, so its next claim reads the step before making the next one; the
+// step row the loop had begun at that place is the one the remote fills.
+type LateRemoteStep struct {
+	// PreviousEntryID is the assistant entry of the remote's step before
+	// it; "" when it is the remote's first step.
+	PreviousEntryID string
 }
 
 // RemoteStepWrite is one step a remote ran: its row as it is after the
@@ -77,6 +98,9 @@ func (r RecordRemoteStepsRequest) Validate() error {
 	if strings.TrimSpace(r.RunID) == "" || strings.TrimSpace(r.SessionID) == "" || strings.TrimSpace(r.LeaseID) == "" {
 		return errors.New("remote steps need their run, session and lease")
 	}
+	if r.Late != nil && len(r.Steps) != 1 {
+		return errors.New("a late remote write carries exactly one step")
+	}
 	for i, step := range r.Steps {
 		if step.Turn == nil || step.Turn.RunID != r.RunID || step.Turn.Scope != r.Scope {
 			return errors.New("a remote step's row must be of its run")
@@ -105,6 +129,18 @@ func (r RecordRemoteStepsRequest) Validate() error {
 		}
 	}
 	return nil
+}
+
+// TakesLateRemoteStep reports whether run can still take a late step of
+// the remote holding lease (LateRemoteStep): it still waits on that lease,
+// or it was woken and is queued or running again. A Run waiting on
+// anything else, paused or ended has moved on. Whether its session log
+// moved past the step is the store's check.
+func TakesLateRemoteStep(run *AgentRun, lease string) bool {
+	if run == nil {
+		return false
+	}
+	return WaitsOnRemote(run, lease) || run.Status == AgentRunStatusQueued || run.Status == AgentRunStatusRunning
 }
 
 // WaitsOnRemote reports whether run waits on the remote holding lease.

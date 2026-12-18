@@ -219,6 +219,20 @@ type CallResult struct {
 // Final reports whether the step ends the Run: no tool calls.
 func (s *Step) Final() bool { return len(s.Assistant.ToolCalls) == 0 }
 
+// Acted reports whether the step acted on the remote: it ran at least one
+// of its calls there (with a result or a failure the call reported).
+func (s *Step) Acted() bool {
+	if s.Handback {
+		return false
+	}
+	for _, result := range s.Results {
+		if !result.NotRun {
+			return true
+		}
+	}
+	return false
+}
+
 // Complete reports whether every call of the step has its outcome, or the
 // step was handed back.
 func (s *Step) Complete() bool {

@@ -27,14 +27,15 @@ type recorded struct {
 // notRunCode is the result code of a call a remote did not run.
 const notRunCode = "not_run"
 
-// record builds step in session sessionID as the host's loop records a
+// record builds step as step row stepID (Frame.StepIDAt, or the row a
+// late step fills) in session sessionID as the host's loop records a
 // step: the assistant entry, then a tool entry per call, planned by
 // runloop.PlanRecordedToolEntry. A handed-back step's tool entries stay
 // open for the host to run; any other step's are settled with the outcomes
 // the remote reports.
-func record(ctx context.Context, frame *Frame, step *Step, sessionID string, now time.Time) (*recorded, error) {
+func record(ctx context.Context, frame *Frame, step *Step, stepID, sessionID string, now time.Time) (*recorded, error) {
 	sequence := frame.FirstStep + int64(step.Index)
-	out := &recorded{sequence: sequence, stepID: frame.StepIDAt(sequence)}
+	out := &recorded{sequence: sequence, stepID: stepID}
 	assistant := step.Assistant
 	assistant.Limits = nil
 	out.assistant = &models.SessionEntry{

@@ -85,7 +85,7 @@ func (s *session) apply(ctx context.Context, step *Step, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current := s.path.Session
-	rec, err := record(ctx, s.frame, step, current.ID, now)
+	rec, err := record(ctx, s.frame, step, s.frame.StepIDAt(s.frame.FirstStep+int64(step.Index)), current.ID, now)
 	if err != nil {
 		return err
 	}

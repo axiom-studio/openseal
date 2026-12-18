@@ -153,13 +153,13 @@ func TestDriverHandsBackBeforeRunningAStepThatIsTheHosts(t *testing.T) {
 		call     models.ModelToolCall
 		recorded bool
 	}{
-		"control tool": {call: models.ModelToolCall{ID: "c", Name: "ask_user", Arguments: json.RawMessage(`{}`)}, recorded: true},
-		"unknown tool": {call: models.ModelToolCall{ID: "c", Name: "browse_web", Arguments: json.RawMessage(`{}`)}},
+		"control tool":       {call: models.ModelToolCall{ID: "c", Name: "ask_user", Arguments: json.RawMessage(`{}`)}, recorded: true},
+		"unknown tool":       {call: models.ModelToolCall{ID: "c", Name: "browse_web", Arguments: json.RawMessage(`{}`)}},
 		"action of the host": {call: models.ModelToolCall{ID: "c", Name: "run_command", Arguments: json.RawMessage(`{}`)}, recorded: true},
 		"other computer": {
 			call: models.ModelToolCall{ID: "c", Name: "computer_key", Arguments: json.RawMessage(`{"keys":"a","computer":"Laptop"}`)}, recorded: true,
 		},
-		"manual approvals": {frame: func(f *Frame) { f.ApprovalMode = models.ConversationApprovalManual }, call: keyCall("c"), recorded: true},
+		"manual approvals":  {frame: func(f *Frame) { f.ApprovalMode = models.ConversationApprovalManual }, call: keyCall("c"), recorded: true},
 		"asks every change": {frame: func(f *Frame) { f.ReviewChanges = true }, call: keyCall("c"), recorded: true},
 	}
 	for name, c := range cases {
@@ -232,7 +232,9 @@ type fakeSource struct {
 	ended   EndReason
 }
 
-func (s *fakeSource) Lease(context.Context, *models.AgentRun) (LeaseState, error) { return s.state, nil }
+func (s *fakeSource) Lease(context.Context, *models.AgentRun) (LeaseState, error) {
+	return s.state, nil
+}
 func (s *fakeSource) Offer(_ context.Context, _ *models.AgentRun, frame Frame) (*Offered, error) {
 	s.offered = &frame
 	if !s.accept {
@@ -334,6 +336,7 @@ func TestProducerPlansTheStepBudgetAsItsInnerDoes(t *testing.T) {
 type keeperStore struct {
 	run   *models.AgentRun
 	turn  *models.AgentTurn
+	turns []*models.AgentTurn
 	wrote []models.RecordRemoteStepsRequest
 }
 
@@ -342,6 +345,15 @@ func (s *keeperStore) GetAgentRun(context.Context, models.Scope, string) (*model
 }
 func (s *keeperStore) GetAgentTurn(context.Context, models.Scope, string) (*models.AgentTurn, error) {
 	return s.turn, nil
+}
+func (s *keeperStore) ListAgentTurns(_ context.Context, filter models.AgentTurnFilter) ([]*models.AgentTurn, error) {
+	var out []*models.AgentTurn
+	for _, turn := range s.turns {
+		if turn.Sequence > filter.AfterSequence {
+			out = append(out, turn)
+		}
+	}
+	return out, nil
 }
 func (s *keeperStore) RecordRemoteSteps(_ context.Context, req models.RecordRemoteStepsRequest) (*models.RecordRemoteStepsResult, error) {
 	if err := req.Validate(); err != nil {
@@ -416,5 +428,81 @@ func TestKeeperRefusesStepsOfARunNoLongerWaitingOnTheRemote(t *testing.T) {
 	var refused *RefusedError
 	if _, err := (&Keeper{Store: newKeeperStore()}).Keep(context.Background(), testFrame(), []Step{bad}); !errors.As(err, &refused) {
 		t.Fatalf("err %v; want the batch refused", err)
+	}
+}
+
+func actedStep(index int) Step {
+	return Step{Index: index, Assistant: modelsteptest.StepResult(models.ModelStepRequest{}, "", keyCall("call-1")).Assistant,
+		Results: []CallResult{{ToolCallID: "call-1", Output: map[string]interface{}{"ok": true}}}}
+}
+
+func TestKeeperKeepsALateStepThatActedAfterTheRunWasTakenBack(t *testing.T) {
+	store := newKeeperStore()
+	store.run.Status, store.run.WakeCondition = models.AgentRunStatusQueued, nil
+	calls, err := (&Keeper{Store: store}).KeepLate(context.Background(), testFrame(), actedStep(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(store.wrote) != 1 || store.wrote[0].Late == nil || len(store.wrote[0].Steps) != 1 {
+		t.Fatalf("writes %+v; want one late step", store.wrote)
+	}
+	if want := models.SessionEntryID("session-1", models.AssistantEntryKey("step-1")); store.wrote[0].Late.PreviousEntryID != want {
+		t.Fatalf("previous entry %q; want the remote's step before it %q", store.wrote[0].Late.PreviousEntryID, want)
+	}
+	write := store.wrote[0].Steps[0]
+	if write.ExpectedRevision != 0 || write.Turn.ID != models.RemoteStepID("run-1", 2) || write.Turn.Status != models.AgentTurnStatusCompleted {
+		t.Fatalf("row %+v; want a new completed step at the remote's next place", write.Turn)
+	}
+	if len(calls) != 1 || calls[0].ID != models.LoopActionCallID("run-1", 2, "call-1") {
+		t.Fatalf("calls %+v", calls)
+	}
+}
+
+func TestKeeperFillsTheStepTheLoopBeganWithALateStep(t *testing.T) {
+	store := newKeeperStore()
+	store.run.Status, store.run.WakeCondition, store.run.LeaseOwner = models.AgentRunStatusRunning, nil, "worker-1"
+	expires := time.Unix(1700000600, 0).UTC()
+	store.turns = []*models.AgentTurn{store.turn, {ID: "loop-step", Scope: testScope, RunID: "run-1", Sequence: 2, Status: models.AgentTurnStatusRunning,
+		Producer: models.StepProducerModel, LeaseOwner: "worker-1", LeaseExpiresAt: &expires, Revision: 4, CreatedAt: expires}}
+	if _, err := (&Keeper{Store: store}).KeepLate(context.Background(), testFrame(), actedStep(1)); err != nil {
+		t.Fatal(err)
+	}
+	write := store.wrote[0].Steps[0]
+	if write.Turn.ID != "loop-step" || write.ExpectedRevision != 4 || write.Turn.LeaseOwner != "" || write.Turn.Status != models.AgentTurnStatusCompleted {
+		t.Fatalf("row %+v; want the loop's begun step filled, completed and unleased", write.Turn)
+	}
+	if write.Entries[0].StepID != "loop-step" || write.Entries[0].ID != models.SessionEntryID("session-1", models.AssistantEntryKey("loop-step")) {
+		t.Fatalf("assistant entry %+v; want it on the loop's step", write.Entries[0])
+	}
+	if write.Calls[0].IdempotencyKey != "loop:loop-step:call-1" {
+		t.Fatalf("call key %q; want it of the loop's step", write.Calls[0].IdempotencyKey)
+	}
+}
+
+func TestKeeperRefusesALateStepTheRunMovedPastOrThatRanNothing(t *testing.T) {
+	handback := Step{Index: 1, Handback: true, Assistant: modelsteptest.StepResult(models.ModelStepRequest{}, "", keyCall("call-1")).Assistant}
+	final := Step{Index: 1, Assistant: modelsteptest.StepResult(models.ModelStepRequest{}, "").Assistant}
+	notRun := Step{Index: 1, Assistant: modelsteptest.StepResult(models.ModelStepRequest{}, "", keyCall("call-1")).Assistant,
+		Results: []CallResult{{ToolCallID: "call-1", Error: notRunStopped, NotRun: true}}}
+	for name, step := range map[string]Step{"handed back": handback, "final": final, "ran nothing": notRun} {
+		store := newKeeperStore()
+		store.run.Status = models.AgentRunStatusQueued
+		if _, err := (&Keeper{Store: store}).KeepLate(context.Background(), testFrame(), step); !errors.Is(err, models.ErrRemoteStepsClosed) {
+			t.Fatalf("%s: err %v; want it refused", name, err)
+		}
+	}
+	waiting := newKeeperStore()
+	waiting.run.Status, waiting.run.WakeCondition = models.AgentRunStatusWaitingForApproval, nil
+	if _, err := (&Keeper{Store: waiting}).KeepLate(context.Background(), testFrame(), actedStep(1)); !errors.Is(err, models.ErrRemoteStepsClosed) {
+		t.Fatalf("waiting on an approval: err %v; want it refused", err)
+	}
+	finished := newKeeperStore()
+	finished.run.Status = models.AgentRunStatusRunning
+	finished.turns = []*models.AgentTurn{{ID: "own", Scope: testScope, RunID: "run-1", Sequence: 2, Status: models.AgentTurnStatusCompleted, Revision: 2}}
+	if _, err := (&Keeper{Store: finished}).KeepLate(context.Background(), testFrame(), actedStep(1)); !errors.Is(err, models.ErrRemoteStepsClosed) {
+		t.Fatalf("a step of its own there: err %v; want it refused", err)
+	}
+	if len(waiting.wrote)+len(finished.wrote) != 0 {
+		t.Fatal("a refused late step was written")
 	}
 }

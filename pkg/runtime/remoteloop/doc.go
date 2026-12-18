@@ -15,5 +15,8 @@
 // recorded it. A step the remote may not run is handed back before any of
 // it ran; when the lease ends the host wakes the Run, which resumes from
 // its log: a final reply through the usual final path, a handed-back
-// step's calls through the host's own policy and approvals.
+// step's calls through the host's own policy and approvals. A step the
+// remote already acted on when the lease ended (a new message took the Run
+// back) still reaches the log (Keeper.KeepLate) while the Run has not
+// moved past it, so the Run's model sees what happened on the remote.
 package remoteloop
