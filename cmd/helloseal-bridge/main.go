@@ -17,6 +17,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/computer/apps"
 	"github.com/axiom-studio/openseal/pkg/computer/client"
 	"github.com/axiom-studio/openseal/pkg/computer/instance"
+	"github.com/axiom-studio/openseal/pkg/computer/wake"
 )
 
 // version is stamped by the release build with -ldflags "-X main.version=...".
@@ -303,7 +304,9 @@ func serve(ctx context.Context, store client.Store, config client.Config, out io
 		return fail(err)
 	}
 	fmt.Fprintf(out, "HelloSeal bridge running for %s. Press Ctrl+C to stop.\n", config.Name)
-	err = client.Serve(ctx, client.NewAPI(config.Server, config.ComputerID, key), client.ServeOptions{Host: "HelloSeal", Log: out, Desktop: openDesktopWithApps})
+	wakes := wake.New()
+	go wakes.Run(ctx)
+	err = client.Serve(ctx, client.NewAPI(config.Server, config.ComputerID, key), client.ServeOptions{Host: "HelloSeal", Log: out, Desktop: openDesktopWithApps, Wake: wakes})
 	if errors.Is(err, client.ErrDisconnected) {
 		// HelloSeal no longer knows this computer, so its key is useless.
 		// Forgetting it tells the background service to stop restarting.
