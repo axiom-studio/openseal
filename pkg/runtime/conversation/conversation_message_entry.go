@@ -82,7 +82,8 @@ func conversationMessageAuthor(message *models.ChannelMessage) models.SessionAut
 //
 //	[<name> (<attribution> <senderId>) · <messageId> · <createdAt>
 //	 · replying to <id> · edits <id> · historical, occurred <time>
-//	 · via <provider> <channelName|channelId> <participantId>]
+//	 · via <provider> <channelName|channelId> <participantId>
+//	 · still talking, may be incomplete]
 func renderConversationMessageHeader(message *models.ChannelMessage, attribution string) string {
 	name := message.SenderDisplayName
 	if strings.TrimSpace(name) == "" {
@@ -121,8 +122,16 @@ func renderConversationMessageHeader(message *models.ChannelMessage, attribution
 		}
 		pieces = append(pieces, strings.Join(nonEmptyStrings(via), " "))
 	}
+	if message.Provisional {
+		// A call turn posted on a stable partial, before the speaker
+		// finished: what follows completes or corrects it.
+		pieces = append(pieces, StillTalking)
+	}
 	return "[" + strings.Join(pieces, " · ") + "]"
 }
+
+// StillTalking marks a message posted before its speaker finished.
+const StillTalking = "still talking, may be incomplete"
 
 func MessageTime(at time.Time) string {
 	return at.UTC().Format(conversationMessageTimeLayout)

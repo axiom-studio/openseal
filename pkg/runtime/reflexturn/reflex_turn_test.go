@@ -7,6 +7,7 @@ import (
 
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
+	"github.com/axiom-studio/openseal/pkg/runtime/conversation"
 )
 
 func TestReflexRunMayFinishWithoutAnswer(t *testing.T) {
@@ -75,5 +76,11 @@ func TestRemoteReplacesOnlyAReflexRunsProducer(t *testing.T) {
 	New(config).Attach(&models.ChannelMessage{}, nil, standard)
 	if standard.Producer != namedProducer("model") {
 		t.Fatalf("standard producer = %v, want it unchanged", standard.Producer)
+	}
+}
+
+func TestReflexRulesExplainTheStillTalkingMark(t *testing.T) {
+	if !strings.Contains(sectionText, conversation.StillTalking) {
+		t.Fatal("the Reflex rules must name the still-talking mark messages carry")
 	}
 }

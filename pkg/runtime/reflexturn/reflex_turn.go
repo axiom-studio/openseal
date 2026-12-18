@@ -34,6 +34,7 @@ const (
 		"Do as much as you can in each step: put shell work in one command (chain it with && or a short script) instead of a command per query, and put a predictable run of input in one act. " +
 		"Don't check again what a command or act already confirmed; look at the screen only when its result can't tell you. " +
 		workspace.ReadingRule + " " +
+		"A message marked \""+conversation.StillTalking+"\" was sent while the person was still speaking: start on what it surely needs (opening, finding, looking), and leave sending, deleting, paying, commands and file changes until they finish: anything they add arrives as a new message, and the computer holds those calls until then. " +
 		"When it is done, end with an empty reply: write nothing at all, no confirmation, \"Done\", \"Opened\" or recap. " +
 		"Only when the person asked for information, give it in one short line. " +
 		"If you can't do it or something blocks you, reply with one short line saying what stopped it, such as \"Chrome isn't installed.\" or \"No 'Followers' link on the page.\", and nothing else."
