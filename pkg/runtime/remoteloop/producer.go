@@ -60,6 +60,10 @@ type Producer struct {
 	Calls  ActionCalls
 	// SkillID is the Skill whose actions the remote runs itself.
 	SkillID string
+	// Runs narrows SkillID's actions to those the remote runs itself (by
+	// action name); nil runs them all. The rest are the host's: a step
+	// calling one is handed back.
+	Runs func(action string) bool
 	// MaxSteps bounds the remote's steps; 0 = none.
 	MaxSteps int
 	// ImageInput reports whether the step's model takes pictures.
@@ -144,7 +148,7 @@ func (p *Producer) offer(ctx context.Context, in agentrun.StepInput) (bool, erro
 		if err != nil {
 			return false, err
 		}
-		if action != nil && action.SkillID == p.SkillID {
+		if action != nil && action.SkillID == p.SkillID && (p.Runs == nil || p.Runs(action.Action)) {
 			frame.Actions = append(frame.Actions, ToolAction{Tool: tool.Name, Action: *action})
 		}
 	}

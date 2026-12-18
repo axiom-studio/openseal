@@ -10,6 +10,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/capability"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
+	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep/modelsteptest"
 )
 
@@ -236,5 +237,26 @@ func TestProducerPlansTheStepBudgetAsItsInnerDoes(t *testing.T) {
 	}
 	if planned, _ := (&Producer{Inner: &innerProducer{}}).PlanStepBudget(t.Context(), agentrun.StepInput{}); planned != (models.BudgetUsage{}) {
 		t.Fatalf("planned = %+v without an inner planner", planned)
+	}
+}
+
+func TestProducerOffersOnlyTheActionsTheRemoteRuns(t *testing.T) {
+	frame := testFrame()
+	in := producerInput()
+	in.Binding.ModelActions = []capability.ModelAction{frame.Actions[0].Action}
+	// The tool carries the provider name the preparer gives the action.
+	frame.Request.Tools[0].Name = modelstep.LoopGovernedToolNames(in.Binding.ModelActions)["key"]
+	for name, runs := range map[string]func(string) bool{
+		"all":  nil,
+		"none": func(string) bool { return false },
+	} {
+		source := &fakeSource{state: LeaseNone}
+		producer := &Producer{Inner: &innerProducer{}, Framer: staticFramer{frame}, Source: source, SkillID: "openseal.computer", Runs: runs}
+		if _, err := producer.Produce(context.Background(), in); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if offered := source.offered != nil; offered != (runs == nil) {
+			t.Fatalf("%s: offered = %v", name, offered)
+		}
 	}
 }
