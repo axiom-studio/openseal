@@ -122,6 +122,9 @@ func (a *API) Heartbeat(ctx context.Context) error {
 	return err
 }
 
+// CloseIdleConnections drops the connections kept for reuse.
+func (a *API) CloseIdleConnections() { a.HTTP.CloseIdleConnections() }
+
 // ServerOffset is how far HelloSeal's clock is ahead of this computer's, as
 // of its last answer; 0 when they agree to within a couple of seconds.
 func (a *API) ServerOffset() time.Duration {

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
+	"github.com/axiom-studio/openseal/pkg/computer/wake"
 )
 
 // Concurrency is how many calls run at once.
@@ -53,6 +54,9 @@ type Transport interface {
 	Uploader
 	// ServerOffset is how far the host's clock is ahead of this computer's.
 	ServerOffset() time.Duration
+	// CloseIdleConnections drops the connections kept for reuse; after a
+	// sleep they are dead.
+	CloseIdleConnections()
 }
 
 // ServeOptions tune Serve; the zero value is the real bridge.
@@ -81,6 +85,10 @@ type ServeOptions struct {
 	// Heartbeat is how often to tell the host this computer is still there
 	// while every slot is busy; bridge.HeartbeatSeconds when zero.
 	Heartbeat time.Duration
+	// Wake says when the computer woke from sleep: Serve then drops its
+	// requests and connections to the host and polls again at once. Nil
+	// waits for them to time out.
+	Wake *wake.Watcher
 }
 
 // Serve long-polls for calls and answers them, up to Concurrency at a time,
@@ -116,6 +124,21 @@ func Serve(ctx context.Context, host Transport, options ServeOptions) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
+	link := newLink(host)
+	woke, unsubscribe := options.Wake.Subscribe()
+	defer unsubscribe()
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-woke:
+				fmt.Fprintf(log, "This computer woke from sleep. Reconnecting to %s...\n", name)
+				link.wake()
+			}
+		}
+	}()
+
 	slots := make(chan struct{}, Concurrency)
 	backoff := first
 	online := false
@@ -127,11 +150,13 @@ func Serve(ctx context.Context, host Transport, options ServeOptions) error {
 		case <-ctx.Done():
 			return serveEnd(ctx)
 		default:
-			if err := waitForSlot(ctx, host, name, slots, heartbeat, log); err != nil {
+			if err := waitForSlot(ctx, host, link, name, slots, heartbeat, log); err != nil {
 				return err
 			}
 		}
-		call, err := host.Next(ctx, bridge.LongPollSeconds)
+		pollCtx, reset, stopPoll := link.request(ctx)
+		call, err := host.Next(pollCtx, bridge.LongPollSeconds)
+		stopPoll()
 		if err != nil {
 			<-slots
 			if errors.Is(err, ErrDisconnected) {
@@ -140,16 +165,25 @@ func Serve(ctx context.Context, host Transport, options ServeOptions) error {
 			if ctx.Err() != nil {
 				return serveEnd(ctx)
 			}
+			if closed(reset) {
+				// The computer woke: poll again now, on a new connection,
+				// and say so once it answers.
+				backoff, online = first, false
+				continue
+			}
 			if online {
 				fmt.Fprintf(log, "Lost the connection to %s (%v). Retrying...\n", name, err)
 				online = false
 			}
 			select {
 			case <-time.After(backoff):
+				backoff = min(backoff*2, maxBackoff)
+			case <-reset:
+				// The computer woke: the network it comes back to is new.
+				backoff = first
 			case <-ctx.Done():
 				return serveEnd(ctx)
 			}
-			backoff = min(backoff*2, maxBackoff)
 			continue
 		}
 		if !online {
@@ -175,7 +209,7 @@ func Serve(ctx context.Context, host Transport, options ServeOptions) error {
 			posting := time.Now()
 			postCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), resultTimeout)
 			defer stop()
-			if err := host.PostResult(postCtx, result); err != nil {
+			if err := postResult(postCtx, host, link, result); err != nil {
 				if errors.Is(err, ErrDisconnected) {
 					cancel(err)
 					return
@@ -199,7 +233,7 @@ func Serve(ctx context.Context, host Transport, options ServeOptions) error {
 // interval meanwhile: the host only hears from a computer when it polls,
 // and long commands in every slot must not make it look offline. It returns
 // nil with a slot taken, or Serve's result when Serve must end.
-func waitForSlot(ctx context.Context, host Transport, name string, slots chan struct{}, interval time.Duration, log io.Writer) error {
+func waitForSlot(ctx context.Context, host Transport, link *link, name string, slots chan struct{}, interval time.Duration, log io.Writer) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -208,16 +242,104 @@ func waitForSlot(ctx context.Context, host Transport, name string, slots chan st
 			return nil
 		case <-ctx.Done():
 			return serveEnd(ctx)
-		case <-ticker.C:
-			err := host.Heartbeat(ctx)
-			switch {
-			case errors.Is(err, ErrDisconnected):
+		case <-link.reset():
+			// The computer woke: tell the host it is back now, not at the
+			// next tick.
+			if err := heartbeatNow(ctx, host, link, name, log); err != nil {
 				return err
-			case err != nil && ctx.Err() == nil:
-				// The next heartbeat or poll tries again.
-				fmt.Fprintf(log, "Could not reach %s (%v). Retrying...\n", name, err)
+			}
+		case <-ticker.C:
+			if err := heartbeatNow(ctx, host, link, name, log); err != nil {
+				return err
 			}
 		}
+	}
+}
+
+// heartbeatNow sends one heartbeat on the current connection. It returns
+// an error only when Serve must end.
+func heartbeatNow(ctx context.Context, host Transport, link *link, name string, log io.Writer) error {
+	requestCtx, reset, stop := link.request(ctx)
+	err := host.Heartbeat(requestCtx)
+	stop()
+	switch {
+	case errors.Is(err, ErrDisconnected):
+		return err
+	case err != nil && ctx.Err() == nil && !closed(reset):
+		// The next heartbeat or poll tries again.
+		fmt.Fprintf(log, "Could not reach %s (%v). Retrying...\n", name, err)
+	}
+	return nil
+}
+
+// postResult sends a result on the current connection, and again on a new
+// one when the computer woke while it was being sent, until ctx ends.
+func postResult(ctx context.Context, host Transport, link *link, result bridge.Result) error {
+	for {
+		requestCtx, reset, stop := link.request(ctx)
+		err := host.PostResult(requestCtx, result)
+		stop()
+		if err == nil || ctx.Err() != nil || !closed(reset) {
+			return err
+		}
+	}
+}
+
+// link is the bridge's current connection to the host. A wake from sleep
+// resets it: every request on it ends at once, rather than waiting out its
+// timeout on a connection that died while the computer slept, and the
+// next request opens a new one.
+type link struct {
+	host Transport
+
+	mu sync.Mutex
+	// woke is closed when the connection is reset, then replaced.
+	woke chan struct{}
+}
+
+func newLink(host Transport) *link {
+	return &link{host: host, woke: make(chan struct{})}
+}
+
+// reset is closed when the current connection is reset.
+func (l *link) reset() <-chan struct{} {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.woke
+}
+
+// request is the context of one request on the current connection: it
+// ends with ctx or when the connection is reset, which closes reset. stop
+// lets it go.
+func (l *link) request(ctx context.Context) (requestCtx context.Context, reset <-chan struct{}, stop func()) {
+	reset = l.reset()
+	requestCtx, cancel := context.WithCancel(ctx)
+	go func() {
+		select {
+		case <-reset:
+			cancel()
+		case <-requestCtx.Done():
+		}
+	}()
+	return requestCtx, reset, cancel
+}
+
+// wake ends every request on the current connection, drops the idle ones
+// and starts a new connection.
+func (l *link) wake() {
+	l.mu.Lock()
+	close(l.woke)
+	l.woke = make(chan struct{})
+	l.mu.Unlock()
+	l.host.CloseIdleConnections()
+}
+
+func closed(reset <-chan struct{}) bool {
+	select {
+	case <-reset:
+		return true
+	default:
+		return false
 	}
 }
 
