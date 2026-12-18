@@ -11,6 +11,7 @@ import (
 
 	kernelagent "github.com/axiom-studio/openseal/pkg/agent"
 	"github.com/axiom-studio/openseal/pkg/capability"
+	"github.com/axiom-studio/openseal/pkg/computer"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runbook"
 	"github.com/axiom-studio/openseal/pkg/runtime/activity"
@@ -488,6 +489,12 @@ func (r *loopBindingResolution) model(ctx context.Context, binding *agentrun.Tur
 	binding.Host = r.config.Host
 	binding.Session = session
 	binding.Prompt = prompt
+	if models.RunSentFromComputer(r.run) != "" {
+		// The person asked from their computer (a subagent inherits it): its
+		// Skill is visible from the first step, so working on it takes no
+		// search or load turns.
+		binding.Capabilities.PinnedSkillIDs = append(binding.Capabilities.PinnedSkillIDs, computer.SkillID)
+	}
 	instructions := hostedAgentInstructions(r.definition)
 	preparerConfig := runloop.CatalogModelStepPreparerConfig{
 		AgentInstructions: instructions, SkillPrompts: prompts, HostTools: hostTools,
