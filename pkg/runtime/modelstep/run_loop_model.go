@@ -178,6 +178,30 @@ func (p *Producer) Produce(ctx context.Context, in agentrun.StepInput) (agentrun
 	}, nil
 }
 
+// Frame is what a step's model call is made of, without making it: the
+// preparer's request (system, tools, model, routing; no entries) and the
+// session path the step renders, after its capabilities note and narrowed to
+// the binding's history window. A host that runs the step's model call on
+// another machine renders the entries there with this package, from the
+// same path.
+func (p *Producer) Frame(ctx context.Context, in agentrun.StepInput) (models.ModelStepRequest, *models.AgentSessionPath, error) {
+	if err := checkModelStepInput(in); err != nil {
+		return models.ModelStepRequest{}, nil, err
+	}
+	prepared, err := p.prepare(ctx, in)
+	if err != nil {
+		return models.ModelStepRequest{}, nil, err
+	}
+	path, err := p.ensureCapabilityNote(ctx, in)
+	if err != nil {
+		return models.ModelStepRequest{}, nil, err
+	}
+	if in.Binding != nil {
+		path = StepHistory(path, in.Binding.Prompt)
+	}
+	return prepared, path, nil
+}
+
 // ensureCapabilityNote appends the capabilities note the step's current path
 // needs, after the step's context and any compaction, so the request rendered
 // next shows the current listing. A preparer without a catalog has none. It
