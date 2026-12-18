@@ -665,3 +665,56 @@ func TestExecuteOwnLoopCallReusesTheProposedBinding(t *testing.T) {
 		}
 	})
 }
+
+// A loop call its proposal records already claimed runs at once for its
+// worker, without a separate claim; no other worker can take it, and a crash
+// before dispatch leaves a claimed call whose expired lease never re-sends a
+// write.
+func TestLoopCallClaimedByItsProposalExecutesWithoutAClaim(t *testing.T) {
+	actiontest.ForEachStore(t, func(t *testing.T, store models.KernelStore) {
+		f := newLoopWorkerFixture(t, store, nil)
+		coordinator := action.NewCoordinator(store, store, f.catalog, action.PolicyEvaluatorFunc(func(context.Context, action.PolicyInput) (action.PolicyDecision, error) {
+			return action.PolicyDecision{Disposition: action.DispositionAllow}, nil
+		}), nil, models.WithClock(func() time.Time { return f.now.Add(time.Second) }))
+		propose := func(toolCallID string) *models.ActionCall {
+			t.Helper()
+			proposal, err := coordinator.Propose(context.Background(), actiontest.LoopProposeRequest(action.ProposeActionRequest{
+				Scope: f.scope, RunID: f.run.ID, WorkerID: loopWorkerID, DeploymentID: "release-agent",
+				SkillID: "release", SkillVersion: "1.0.0", Action: "deploy", Arguments: map[string]interface{}{"environment": "production"},
+				Summary: "Deploy to production", ClaimLease: time.Minute,
+			}, toolCallID))
+			if err != nil || !proposal.Created {
+				t.Fatalf("propose = %#v, %v", proposal, err)
+			}
+			call := proposal.Call
+			if call.Status != models.ActionCallStatusRunning || call.LeaseOwner != loopWorkerID || call.Attempt != 1 || call.LeaseExpiresAt == nil || call.StartedAt == nil {
+				t.Fatalf("proposed call = %#v", call)
+			}
+			if claimed, err := store.ClaimNextAction(context.Background(), models.ActionClaim{Scope: f.scope, WorkerID: "pool-worker", Now: f.now.Add(2 * time.Second), LeaseDuration: time.Minute}); err != nil || claimed != nil {
+				t.Fatalf("another worker claimed a held loop call: %#v, %v", claimed, err)
+			}
+			return call
+		}
+
+		call := propose("deploy-1")
+		worker := f.worker(succeedDispatch)
+		onClaim := false
+		worker.SetOnClaim(func() { onClaim = true })
+		result, err := worker.ExecuteClaimedLoopCall(context.Background(), call, loopWorkerID, nil)
+		if err != nil || result.Call.Status != models.ActionCallStatusSucceeded || result.Call.Attempt != 1 || f.dispatches != 1 || onClaim {
+			t.Fatalf("claimed execution = %#v, %v dispatches=%d onClaim=%t", result, err, f.dispatches, onClaim)
+		}
+		if _, err := worker.ExecuteClaimedLoopCall(context.Background(), call, "another-worker", nil); err == nil {
+			t.Fatal("a call claimed by another worker was executed")
+		}
+
+		// The worker crashed after the proposal: once the lease expires the
+		// loop's re-claim fails the write without sending it.
+		crashed := propose("deploy-2")
+		f.clock = f.now.Add(2 * time.Minute)
+		recovered, err := f.execute(f.worker(succeedDispatch), crashed.ID)
+		if err != nil || recovered.Call.Status != models.ActionCallStatusFailed || f.dispatches != 1 {
+			t.Fatalf("recovered = %#v, %v dispatches=%d", recovered, err, f.dispatches)
+		}
+	})
+}

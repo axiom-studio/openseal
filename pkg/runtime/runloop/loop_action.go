@@ -327,6 +327,7 @@ func (x *GovernedToolExecutor) propose(ctx context.Context, call GovernedToolCal
 		EvidenceRefs:      append([]string(nil), input.EvidenceRefs...),
 		ExternalOperation: input.ExternalOperation, ReviewContext: input.ReviewContext,
 		Origin: models.ActionOriginLoop, Execution: models.ActionExecutionLoop, CausationID: call.Step.ID,
+		ClaimLease: x.worker.LoopLease(),
 	}
 	var proposal *models.ActionProposalResult
 	proposeStart := time.Now()
@@ -372,6 +373,12 @@ func (x *GovernedToolExecutor) propose(ctx context.Context, call GovernedToolCal
 		return GovernedToolOutcome{State: state, Result: result, ActionCallID: proposal.Call.ID, BudgetExhausted: true}, nil
 	}
 	call.proposed = proposal.Bound
+	if claimed := proposal.Call; proposal.Created && claimed.Status == models.ActionCallStatusRunning && claimed.LeaseOwner == call.WorkerID {
+		// Recorded already claimed by this worker: execute it now.
+		return x.runInline(ctx, call, claimed, nil, false, func() (*models.ActionExecutionResult, error) {
+			return x.worker.ExecuteClaimedLoopCall(ctx, claimed, call.WorkerID, call.proposed)
+		})
+	}
 	return x.settle(ctx, call, proposal.Call, nil, false)
 }
 
@@ -467,8 +474,16 @@ func (x *GovernedToolExecutor) settle(ctx context.Context, call GovernedToolCall
 // executeInline claims the call for the Run's lease owner and executes it in
 // this replica.
 func (x *GovernedToolExecutor) executeInline(ctx context.Context, call GovernedToolCall, current *models.ActionCall, settled []models.AgentRunIntervention, retried bool) (GovernedToolOutcome, error) {
+	return x.runInline(ctx, call, current, settled, retried, func() (*models.ActionExecutionResult, error) {
+		return x.worker.ExecuteOwnLoopCall(ctx, call.Run.Scope, current.ID, call.WorkerID, call.proposed)
+	})
+}
+
+// runInline runs execute, one inline execution of current, and turns its
+// result into the call's outcome.
+func (x *GovernedToolExecutor) runInline(ctx context.Context, call GovernedToolCall, current *models.ActionCall, settled []models.AgentRunIntervention, retried bool, execute func() (*models.ActionExecutionResult, error)) (GovernedToolOutcome, error) {
 	executeStart := time.Now()
-	result, err := x.worker.ExecuteOwnLoopCall(ctx, call.Run.Scope, current.ID, call.WorkerID, call.proposed)
+	result, err := execute()
 	steptiming.Since(ctx, "action_execute", executeStart)
 	var maintenance *runtimeaction.LoopActionMaintenanceError
 	switch {

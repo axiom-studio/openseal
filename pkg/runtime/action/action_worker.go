@@ -236,12 +236,8 @@ func (w *Worker) ExecuteOwnLoopCall(ctx context.Context, scope models.Scope, act
 	if current.Origin != models.ActionOriginLoop || current.Execution != models.ActionExecutionLoop {
 		return nil, errors.New("action call is not a loop call")
 	}
-	lease := w.loopLease
-	if lease <= 0 {
-		lease = models.LoopActionLease
-	}
 	claimStart := time.Now()
-	claimed, err := w.store.ClaimNextAction(ctx, models.ActionClaim{Scope: scope, WorkerID: workerID, Now: w.now().UTC(), LeaseDuration: lease, OwnActionID: actionCallID})
+	claimed, err := w.store.ClaimNextAction(ctx, models.ActionClaim{Scope: scope, WorkerID: workerID, Now: w.now().UTC(), LeaseDuration: w.LoopLease(), OwnActionID: actionCallID})
 	steptiming.Since(ctx, "action_claim", claimStart)
 	if err != nil {
 		return nil, err
@@ -255,7 +251,35 @@ func (w *Worker) ExecuteOwnLoopCall(ctx context.Context, scope models.Scope, act
 		}
 		return nil, ErrLoopActionNotClaimable
 	}
-	result, err := w.executeClaimed(ctx, claimed, workerID, lease, proposed)
+	return w.executeOwnClaimed(ctx, claimed, workerID, proposed)
+}
+
+// LoopLease is the call lease a loop call runs under (renewed while it runs).
+func (w *Worker) LoopLease() time.Duration {
+	if w == nil || w.loopLease <= 0 {
+		return models.LoopActionLease
+	}
+	return w.loopLease
+}
+
+// ExecuteClaimedLoopCall executes inline a loop call its proposal recorded
+// already claimed by workerID (ProposeActionRequest.ClaimLease), so no
+// separate claim is read or written. It takes the call as the proposal
+// returned it; maintenance and errors are reported as by ExecuteOwnLoopCall.
+func (w *Worker) ExecuteClaimedLoopCall(ctx context.Context, claimed *models.ActionCall, workerID string, proposed *skill.BoundAction) (*models.ActionExecutionResult, error) {
+	if w == nil || w.store == nil || w.catalog == nil || w.dispatcher == nil {
+		return nil, errors.New("action worker is not configured")
+	}
+	if claimed == nil || claimed.Origin != models.ActionOriginLoop || claimed.Execution != models.ActionExecutionLoop ||
+		claimed.Status != models.ActionCallStatusRunning || claimed.LeaseOwner != workerID || claimed.LeaseExpiresAt == nil {
+		return nil, errors.New("action call is not a loop call claimed by this worker")
+	}
+	return w.executeOwnClaimed(ctx, models.CloneActionCall(claimed), workerID, proposed)
+}
+
+// executeOwnClaimed executes a loop call workerID holds under its call lease.
+func (w *Worker) executeOwnClaimed(ctx context.Context, claimed *models.ActionCall, workerID string, proposed *skill.BoundAction) (*models.ActionExecutionResult, error) {
+	result, err := w.executeClaimed(ctx, claimed, workerID, w.LoopLease(), proposed)
 	var held *models.SkillRuntimeMaintenanceError
 	if errors.As(err, &held) && result != nil {
 		return nil, w.loopMaintenance(result.Call, err)

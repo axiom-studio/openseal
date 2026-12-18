@@ -130,6 +130,12 @@ type ProposeActionRequest struct {
 	// Execution ActionExecutionHost marks a nested call its host performs
 	// itself (see ProposeNestedHost); ActionExecutionLoop marks a loop call.
 	Execution models.ActionExecution
+	// ClaimLease, for a loop call the policy allows, records the call
+	// already running under WorkerID's call lease of this length, in the
+	// proposal's transaction: the loop executes it at once
+	// (Worker.ExecuteClaimedLoopCall) without a separate claim. A crash
+	// before dispatch leaves it as a claimed call whose lease expires.
+	ClaimLease time.Duration
 }
 
 type Coordinator struct {
@@ -422,6 +428,12 @@ func (c *Coordinator) Propose(ctx context.Context, req ProposeActionRequest) (*m
 		return c.createNestedProposal(ctx, req, run, bound, arguments, proposedAction, call, decision, lease, now)
 	}
 	result, err := c.createLoopProposal(ctx, req, run, bound, arguments, proposedAction, call, decision, lease, now)
+	if errors.Is(err, skill.ErrBindingUnavailable) && ctx.Err() == nil {
+		// The record's binding fence found the binding changed since it was
+		// resolved (Resolve may answer from the claim's memo). The model gets
+		// the refusal a fresh Resolve gives.
+		return nil, RejectProposal(ProposalRejectionCapabilityUnavailable, err)
+	}
 	if err == nil && result != nil && result.Created {
 		result.Bound = resolved
 	}
@@ -487,6 +499,10 @@ func (c *Coordinator) createLoopProposal(ctx context.Context, req ProposeActionR
 	switch decision.Disposition {
 	case DispositionAllow:
 		call.Status = models.ActionCallStatusReady
+		if req.ClaimLease > 0 {
+			expires := now.Add(req.ClaimLease)
+			call.Status, call.LeaseOwner, call.LeaseExpiresAt, call.Attempt, call.StartedAt = models.ActionCallStatusRunning, req.WorkerID, &expires, 1, &now
+		}
 	case DispositionDeny:
 		call.Status = models.ActionCallStatusDenied
 		call.Error = decision.Reason
