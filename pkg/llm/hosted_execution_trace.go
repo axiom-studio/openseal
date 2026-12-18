@@ -35,6 +35,14 @@ func WithStepTrace(ctx context.Context, runID, stepID string) context.Context {
 type hostedTurnIdentityKey struct{}
 type hostedTurnIdentity struct{ runID, turnID string }
 
+// StepIdentity is the Run and step WithStepTrace named on ctx; ok is false
+// when ctx names none. A host's transport can check that a provider call
+// belongs to a step.
+func StepIdentity(ctx context.Context) (runID, stepID string, ok bool) {
+	identity, ok := ctx.Value(hostedTurnIdentityKey{}).(hostedTurnIdentity)
+	return identity.runID, identity.turnID, ok
+}
+
 func hostedTurnIdentityFields(ctx context.Context) []any {
 	identity, _ := ctx.Value(hostedTurnIdentityKey{}).(hostedTurnIdentity)
 	return []any{"run_id", identity.runID, "turn_id", identity.turnID}
