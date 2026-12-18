@@ -218,6 +218,20 @@ type ResultSupersession struct {
 	ImagesOnly bool     `json:"imagesOnly,omitempty"`
 }
 
+// ResultProgressField names an action output's optional statement of
+// whether the call got anywhere: ResultProgressNone when it showed or did
+// nothing new (a screenshot of an unchanged screen, a closer look at part
+// of it, a click with no visible effect), ResultProgressMoved when it only
+// moved the view along (a scroll), which neither counts as progress nor
+// breaks a run of calls without it. Left out, the call made progress. The
+// run loop tells a Run whose calls stop making progress that it seems
+// stuck, whatever the tool.
+const (
+	ResultProgressField = "progress"
+	ResultProgressNone  = "none"
+	ResultProgressMoved = "moved"
+)
+
 // MaxResultSupersessionKeyFields bounds ResultSupersession.KeyFields.
 const MaxResultSupersessionKeyFields = 4
 

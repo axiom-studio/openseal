@@ -337,8 +337,9 @@ func (g *loopRepeatGuard) Observe(entry *models.SessionEntry) {
 // entry of the step is still open (the step parked): notes must never sit
 // between tool results, and the guard of a later resume finishes the step.
 // Once every entry is terminal it appends the D9 notes of the step's executed
-// calls after them (deduped by RepeatNoteSourceKey, so a resumed or repeated
-// finish writes each note once) and returns the step's Run failure, if any:
+// calls, and the stall note when its calls made no progress
+// (loop_stall_guard.go), after them (deduped by their source keys, so a
+// resumed or repeated finish writes each note once) and returns the step's Run failure, if any:
 // repeat_limit when a call was repeated five times, else error_streak when
 // the Run's last loopErrorStreakLimit steps all ended in errors (G13).
 func (g *loopRepeatGuard) Finish(ctx context.Context) (*agentrun.LoopFailure, error) {
@@ -368,6 +369,9 @@ func (g *loopRepeatGuard) Finish(ctx context.Context) (*agentrun.LoopFailure, er
 				continue
 			}
 			notes = append(notes, g.repeatNote(entry, text))
+		}
+		if text, streak, after, ok := stallNote(g.ledger.entries, stepEntries); ok {
+			notes = append(notes, g.stallNoteEntry(after, text, streak))
 		}
 	}
 	streak := 0
