@@ -2,7 +2,8 @@
 // when the person asked for the reflex run mode (models.RunModeReflex), for
 // quick clicks and typing on their own computer. The Run keeps the
 // computer's actions and the control tools it needs to finish, a short
-// system prompt, the last few messages of the chat and the fastest routing.
+// system prompt that asks for one-line answers and the last few messages of
+// the chat. The model, its effort and its tier stay the Agent's own choice.
 // Like every turn module it attaches only through the binding's seams.
 package reflexturn
 
@@ -35,10 +36,6 @@ type Config struct {
 	HistoryMessages int
 	// ContextSections are the run_context sections the Run gets.
 	ContextSections []string
-	// Routing is what the Run's steps ask of the model: Automatic's speed
-	// preset, easy tool steps with a short answer, no reasoning (held on a
-	// fixed model too) and the fastest service tier.
-	Routing *models.ModelStepRouting
 }
 
 // DefaultConfig is the module's configuration for HelloSeal.
@@ -47,9 +44,6 @@ func DefaultConfig() Config {
 		ComputerSkillID: computer.SkillID,
 		HistoryMessages: 3,
 		ContextSections: []string{conversation.ContextSectionRespondTo, conversation.ContextSectionReplyParent, conversation.ContextSectionWorkMachine},
-		Routing: &models.ModelStepRouting{Priority: "speed", Step: &models.ModelStepRoutingStep{
-			Kind: "tools", Difficulty: "easy", AnswerTokens: 40, Effort: "none", FixedModelEffort: true, ServiceTier: "ultrafast",
-		}},
 	}
 }
 
@@ -79,9 +73,6 @@ func (m Module) Attach(trigger *models.ChannelMessage, _ *models.CallSession, bi
 	binding.Prompt.OwnPromptOnly = true
 	binding.Prompt.HistoryMessages = m.config.HistoryMessages
 	binding.Prompt.ContextSections = append([]string{}, m.config.ContextSections...)
-	if m.config.Routing != nil {
-		binding.Routing = m.config.Routing.Clone()
-	}
 }
 
 // narrowAuthority leaves a Reflex Run the control tools it needs to finish:
