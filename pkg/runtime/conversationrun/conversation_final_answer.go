@@ -18,7 +18,8 @@ import (
 
 // Final answer delivery for Agent chat Runs (run-loop section 05 §8, SPEC
 // §3.3 step 3). The control section has already decoded and checked the
-// answer (silent only on spoken channels, non-empty unless reactions said it,
+// answer (silent only on spoken channels, routine occurrences and Runs that
+// may finish without an answer, non-empty unless reactions said it,
 // completion checks); delivery posts it to the chat under the Run's reply
 // guard, or tells the loop why it cannot.
 
@@ -141,10 +142,11 @@ func (h *conversationFinalHandler) Deliver(ctx context.Context, d agentrun.Final
 		return agentrun.FinalDeliveryResult{Kind: agentrun.FinalDeliveryComplete, Output: maps.Clone(answer.Output)}, nil
 	}
 
-	// 4. Silent: a spoken reply, or a routine occurrence with nothing to
-	// report.
+	// 4. Silent: a spoken reply, a routine occurrence with nothing to
+	// report, or a Run allowed to finish without an answer. The Run's
+	// completion marks the trigger handled; no message is posted.
 	if answer.Silent() {
-		if trigger.ResponseMode != "spoken" && !models.RoutineOccurrenceRun(run) {
+		if trigger.ResponseMode != "spoken" && !models.RoutineOccurrenceRun(run) && !d.Authority.FinishWithoutAnswer {
 			return agentrun.FinalDeliveryResult{Kind: agentrun.FinalDeliveryRetryFinal, RejectionText: conversationSilentNotSpokenText}, nil
 		}
 		output := maps.Clone(base)

@@ -130,6 +130,9 @@ type FinalDelivery struct {
 	Step   *models.AgentTurn
 	Answer FinalAnswer
 	Guard  models.ReplyRunGuard
+	// Authority is the claim's control authority, the one the answer was
+	// checked against.
+	Authority ControlAuthority
 }
 
 type FinalDeliveryKind string
@@ -181,7 +184,9 @@ const (
 	FinalOutputReactedKey = "reacted"
 )
 
-// Silent: a spoken reply that needs no response; nothing is posted.
+// Silent: nothing is posted or spoken (a spoken reply that needs no
+// response, a routine occurrence with nothing to report, a Run allowed to
+// finish without an answer).
 func (a FinalAnswer) Silent() bool {
 	silent, _ := a.Output[FinalOutputSilentKey].(bool)
 	return silent

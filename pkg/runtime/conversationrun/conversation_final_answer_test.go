@@ -422,6 +422,25 @@ func TestSilentOnlyForSpoken(t *testing.T) {
 	})
 }
 
+func TestSilentWhenRunMayFinishWithoutAnswer(t *testing.T) {
+	silent := map[string]interface{}{agentrun.FinalOutputSilentKey: true}
+	forFinalDeliveryStores(t, finalDeliveryOptions{}, func(t *testing.T, f *finalDeliveryFixture) {
+		answer, _ := f.finalEntry("", silent)
+		run := f.currentRun()
+		result, err := f.handler.Deliver(f.ctx, agentrun.FinalDelivery{Run: run, Answer: answer, Guard: models.ReplyRunGuard{
+			Scope: run.Scope, RunID: run.ID, WorkerID: finalDeliveryWorker, ConcurrencyKey: run.ConcurrencyKey,
+			InterventionCount: len(run.PendingInterventions),
+		}, Authority: agentrun.ControlAuthority{FinishWithoutAnswer: true}})
+		if err != nil {
+			t.Fatalf("deliver: %v", err)
+		}
+		if result.Kind != agentrun.FinalDeliveryComplete || result.Output[agentrun.FinalOutputSilentKey] != true ||
+			result.Output["triggerMessageId"] != f.trigger.ID || len(f.answers()) != 0 {
+			t.Fatalf("result = %#v, answers = %d", result, len(f.answers()))
+		}
+	})
+}
+
 func TestReactionOnlyCompletionPostsNoMessage(t *testing.T) {
 	forFinalDeliveryStores(t, finalDeliveryOptions{}, func(t *testing.T, f *finalDeliveryFixture) {
 		args, _ := json.Marshal(runtimeconversation.TurnReaction{MessageID: f.trigger.ID, Emoji: "👍"})

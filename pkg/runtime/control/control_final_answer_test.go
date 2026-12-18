@@ -123,6 +123,17 @@ func TestSpokenEmptyTextIsSilent(t *testing.T) {
 	}
 }
 
+// A Run allowed to finish without an answer (Reflex) ends silent on an
+// empty reply, even after it acted.
+func TestFinishWithoutAnswerEmptyTextIsSilent(t *testing.T) {
+	f := newFinalFixture(t)
+	f.addRunActionCall("clicked", models.ActionCallStatusSucceeded, skill.SideEffectExternal)
+	final := requireFinal(t, f.plain("step-2", 2, agentrun.ControlAuthority{FinishWithoutAnswer: true}, ""))
+	if !final.PlainText || !final.Silent() || final.Answer != "" {
+		t.Fatalf("final = %#v", final)
+	}
+}
+
 func TestEmptyPlainTextRejectedThenFails(t *testing.T) {
 	f := newFinalFixture(t)
 	for i, step := range []string{"step-2", "step-3"} {

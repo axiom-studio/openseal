@@ -88,6 +88,7 @@ func (d *drive) finishFinal(ctx context.Context, st *stepState, final *agentrun.
 				Scope: run.Scope, RunID: run.ID, WorkerID: d.workerID,
 				ConcurrencyKey: run.ConcurrencyKey, InterventionCount: count,
 			},
+			Authority: d.binding.Authority,
 		})
 		switch {
 		case errors.Is(err, models.ErrSteeringArrived):

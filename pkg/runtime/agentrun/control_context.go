@@ -38,6 +38,11 @@ type ControlAuthority struct {
 	// event), not a chat reply: it may finish silent when nothing needs the
 	// person and it changed nothing.
 	RoutineOccurrence bool
+	// FinishWithoutAnswer lets an empty reply finish the Run with nothing
+	// posted or spoken: the work it did is the reply, and the Run's
+	// completion (output "silent") is what marks the message handled. A
+	// turn module sets it for Runs that act for the person, such as Reflex.
+	FinishWithoutAnswer bool
 	// ControlToolsOnly offers the Run's steps its control tools and nothing
 	// else: no capability search or load, host or governed tool, so none
 	// can be loaded or called either. Work the Run cannot do itself goes to

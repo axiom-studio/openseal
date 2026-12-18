@@ -298,9 +298,10 @@ func (x *Executor) PlainTextFinal(ctx context.Context, cc agentrun.ControlContex
 	}
 	answer := strings.TrimSpace(text)
 	output := map[string]interface{}{conversationrun.FinalOutputSummaryKey: answer}
-	// 3. An empty reply: silent when spoken, the reactions when the Run
-	// reacted, nothing to report for a routine occurrence that changed
-	// nothing; otherwise refused.
+	// 3. An empty reply: silent when spoken or when the Run may finish
+	// without an answer, the reactions when the Run reacted, nothing to
+	// report for a routine occurrence that changed nothing; otherwise
+	// refused.
 	if answer == "" {
 		empty, rejection, err := x.emptyReply(ctx, cc, mode)
 		if err != nil || rejection != nil {
@@ -324,7 +325,7 @@ func (x *Executor) PlainTextFinal(ctx context.Context, cc agentrun.ControlContex
 // emptyReply is the output of an empty reply that is allowed (silent or
 // reactions only), or the rejection of one that is not.
 func (x *Executor) emptyReply(ctx context.Context, cc agentrun.ControlContext, mode agentrun.FinalAnswerMode) (map[string]interface{}, *finalAnswerRejection, error) {
-	if mode == agentrun.FinalModeSpoken {
+	if mode == agentrun.FinalModeSpoken || cc.Authority.FinishWithoutAnswer {
 		return map[string]interface{}{agentrun.FinalOutputSilentKey: true}, nil, nil
 	}
 	reacted, err := x.runReacted(ctx, cc)
