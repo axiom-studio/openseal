@@ -48,6 +48,7 @@ func Pair(ctx context.Context, store Store, options PairOptions) (Config, error)
 		Version:   options.Version,
 		PublicKey: bridge.EncodePublicKey(key.Public().(ed25519.PublicKey)),
 		Cwd:       options.Cwd,
+		MachineID: MachineID(),
 	})
 	if err != nil {
 		return Config{}, fmt.Errorf("start pairing with %s: %w", options.Server, err)

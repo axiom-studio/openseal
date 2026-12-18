@@ -181,6 +181,11 @@ type DeviceStartRequest struct {
 	// Cwd is where the bridge was paired from; the confirm dialog offers it as
 	// the first folder.
 	Cwd string `json:"cwd"`
+	// MachineID names this machine the same way every time it pairs, so
+	// the host replaces the person's earlier pairing of it instead of
+	// adding a second computer: a hex sha256 of the system's machine id,
+	// never the id itself. Empty when the system has none.
+	MachineID string `json:"machineId,omitempty"`
 }
 
 type DeviceStartResponse struct {
