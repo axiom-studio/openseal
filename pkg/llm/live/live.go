@@ -41,8 +41,9 @@ type Session interface {
 	// SendText adds a written line from the person; ErrUnsupported unless
 	// Caps.TextTurns.
 	SendText(text string) error
-	// EndTurn ends the person's turn and asks for the model's reply;
-	// ErrUnsupported unless Caps.ManualTurns.
+	// EndTurn asks for the model's reply, ending the person's turn first
+	// unless the session detects it (Caps.AutoTurns); ErrUnsupported
+	// unless Caps.ManualTurns.
 	EndTurn() error
 	// Mute stops (true) or resumes the person's audio. A full-duplex model
 	// gets silence while muted, so its stream stays unbroken.
@@ -68,6 +69,31 @@ type Config struct {
 	Tools        []Tool `json:"tools,omitempty"`
 	// History seeds the session silently: what was said before it.
 	History []Turn `json:"history,omitempty"`
+	// Turns is who finds where the person's turn ends.
+	Turns Turns `json:"turns,omitempty"`
+}
+
+// Turns is how a session finds the end of the person's turn.
+type Turns string
+
+const (
+	// TurnsManual is push to talk: EndTurn ends the person's turn.
+	TurnsManual Turns = ""
+	// TurnsAuto is hands free: the provider's voice activity detection
+	// finds where the person starts and stops talking and reports it as
+	// EventSpeechStarted and EventSpeechStopped. The caller still decides
+	// when the model answers (EndTurn), so detection alone never makes
+	// the model speak over a step in progress.
+	TurnsAuto Turns = "auto"
+)
+
+// Validate refuses a value no adapter knows rather than guessing a mode.
+func (t Turns) Validate() error {
+	switch t {
+	case TurnsManual, TurnsAuto:
+		return nil
+	}
+	return &Error{Code: CodeInvalidRequest, Message: fmt.Sprintf("unknown turns %q", string(t))}
 }
 
 // Tool is a function the model may call.
@@ -95,8 +121,12 @@ type Caps struct {
 	// FullDuplex: the model owns turn-taking and may act while the person
 	// talks.
 	FullDuplex bool `json:"full_duplex"`
-	// ManualTurns: EndTurn ends the person's turn.
+	// ManualTurns: EndTurn asks for the reply (and ends the person's turn
+	// unless AutoTurns).
 	ManualTurns bool `json:"manual_turns"`
+	// AutoTurns: the session runs automatic turn detection and reports
+	// where the person stops talking (EventSpeechStopped).
+	AutoTurns bool `json:"auto_turns"`
 	// TextTurns: SendText.
 	TextTurns bool `json:"text_turns"`
 	// SyncTools: the model waits for each call's result before it goes on.

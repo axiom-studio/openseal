@@ -60,7 +60,9 @@ type Dialer struct {
 	now func() time.Time
 }
 
-var caps = live.Caps{FullDuplex: true, MaxFPS: 1}
+// caps: Duplex always finds the person's turns itself, whichever Turns
+// the caller asked for.
+var caps = live.Caps{FullDuplex: true, AutoTurns: true, MaxFPS: 1}
 
 func (d *Dialer) base() string {
 	if d.BaseURL == "" {
@@ -105,6 +107,9 @@ func (d *Dialer) clock() time.Time {
 
 // Dial creates the interaction and connects its socket.
 func (d *Dialer) Dial(ctx context.Context, c live.Config) (live.Session, error) {
+	if err := c.Turns.Validate(); err != nil {
+		return nil, err
+	}
 	id, err := d.create(ctx, c)
 	if err != nil {
 		return nil, err

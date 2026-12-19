@@ -151,7 +151,7 @@ func TestSessionFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Caps() != (live.Caps{FullDuplex: true, MaxFPS: 1}) {
+	if s.Caps() != (live.Caps{FullDuplex: true, AutoTurns: true, MaxFPS: 1}) {
 		t.Fatalf("caps = %+v", s.Caps())
 	}
 	for _, unsupported := range []error{s.SendText("x"), s.EndTurn(), s.SendImage(live.Image{})} {
@@ -360,6 +360,14 @@ func TestCreateErrors(t *testing.T) {
 	_, err := d.Dial(context.Background(), live.Config{Model: "gemini-live-duplex-1"})
 	if le, ok := err.(*live.Error); !ok || le.Code != live.CodeAuth {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestUnknownTurnsAreRefused(t *testing.T) {
+	d := &Dialer{BaseURL: "http://127.0.0.1:1/v1beta"}
+	_, err := d.Dial(context.Background(), live.Config{Model: "gemini-live-duplex-1", Turns: "sometimes"})
+	if le, ok := err.(*live.Error); !ok || le.Code != live.CodeInvalidRequest {
+		t.Fatalf("err = %v; want invalid_request", err)
 	}
 }
 

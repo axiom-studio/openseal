@@ -99,6 +99,7 @@ func mapError(e *apiError) *live.Error {
 
 type session struct {
 	conn   *websocket.Conn
+	caps   live.Caps
 	events chan live.Event
 
 	writeMu sync.Mutex // serializes writes
@@ -116,13 +117,13 @@ type session struct {
 	usage       live.Usage
 }
 
-func start(conn *websocket.Conn) *session {
-	s := &session{conn: conn, events: make(chan live.Event, 256), closing: make(chan struct{}), readerDone: make(chan struct{})}
+func start(conn *websocket.Conn, turns live.Turns) *session {
+	s := &session{conn: conn, caps: capsFor(turns), events: make(chan live.Event, 256), closing: make(chan struct{}), readerDone: make(chan struct{})}
 	go s.read()
 	return s
 }
 
-func (s *session) Caps() live.Caps           { return caps }
+func (s *session) Caps() live.Caps           { return s.caps }
 func (s *session) Events() <-chan live.Event { return s.events }
 
 func (s *session) over() bool {
@@ -220,9 +221,14 @@ func (s *session) SendToolResult(r live.ToolResult) error {
 	}})
 }
 
-// EndTurn commits the person's audio, if any went up since the last
-// commit, and asks for a response.
+// EndTurn asks for a response. With manual turns it commits the person's
+// audio first, if any went up since the last commit; with automatic turns
+// the server's VAD already committed it, and a commit here would cut the
+// person's next words into a turn of their own.
 func (s *session) EndTurn() error {
+	if s.caps.AutoTurns {
+		return s.write(map[string]any{"type": "response.create"})
+	}
 	s.mu.Lock()
 	commit := s.uncommitted
 	s.uncommitted = false

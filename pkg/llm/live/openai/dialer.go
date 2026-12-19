@@ -1,11 +1,13 @@
 // Package openai is the live.Session of OpenAI's Realtime API (GA,
 // gpt-realtime-2.1) over its WebSocket.
 //
-// Sessions are text out with manual turns: the caller streams mic audio,
-// adds screenshots and tool results as conversation items, and ends the
-// person's turn with EndTurn, which commits the audio and asks for a
-// response. Nothing is sent on the caller's behalf: after tool results the
-// caller sends any images and then EndTurn.
+// Sessions are text out and the caller asks for every response: it streams
+// mic audio, adds screenshots and tool results as conversation items, and
+// calls EndTurn. With manual turns EndTurn commits the audio first; with
+// automatic turns the server's voice activity detection commits it where
+// the person stops talking, and EndTurn only asks for the response.
+// Nothing is sent on the caller's behalf: after tool results the caller
+// sends any images and then EndTurn.
 package openai
 
 import (
@@ -51,7 +53,9 @@ type Dialer struct {
 	WS *websocket.Dialer
 }
 
-var caps = live.Caps{ManualTurns: true, TextTurns: true, SyncTools: true, ImageItems: true}
+func capsFor(turns live.Turns) live.Caps {
+	return live.Caps{ManualTurns: true, AutoTurns: turns == live.TurnsAuto, TextTurns: true, SyncTools: true, ImageItems: true}
+}
 
 func (d *Dialer) socketURL(model string) string {
 	base := strings.TrimRight(d.BaseURL, "/")
@@ -77,6 +81,9 @@ func (d *Dialer) wsDialer() *websocket.Dialer {
 // Dial connects, configures the session and seeds its history; it returns
 // once OpenAI has accepted the configuration.
 func (d *Dialer) Dial(ctx context.Context, c live.Config) (live.Session, error) {
+	if err := c.Turns.Validate(); err != nil {
+		return nil, err
+	}
 	conn, resp, err := d.wsDialer().DialContext(ctx, d.socketURL(c.Model), http.Header{"Authorization": {"Bearer " + d.APIKey}})
 	if err != nil {
 		code := live.CodeProviderUnavailable
@@ -96,7 +103,7 @@ func (d *Dialer) Dial(ctx context.Context, c live.Config) (live.Session, error) 
 		return nil, err
 	}
 	_ = conn.SetReadDeadline(time.Time{})
-	return start(conn), nil
+	return start(conn, c.Turns), nil
 }
 
 func (d *Dialer) setup(conn *websocket.Conn, c live.Config) error {
@@ -148,8 +155,8 @@ func awaitEvent(conn *websocket.Conn, typ string) (serverEvent, error) {
 	}
 }
 
-// sessionUpdate configures text replies, manual turns (no server VAD:
-// EndTurn ends the turn) and transcription of the person's audio.
+// sessionUpdate configures text replies, the turns and transcription of
+// the person's audio, which both modes need for their transcript.
 func (d *Dialer) sessionUpdate(c live.Config) map[string]any {
 	transcribe := d.TranscribeModel
 	if transcribe == "" {
@@ -163,7 +170,7 @@ func (d *Dialer) sessionUpdate(c live.Config) map[string]any {
 			"input": map[string]any{
 				"format":         map[string]any{"type": "audio/pcm", "rate": inputRate},
 				"transcription":  map[string]any{"model": transcribe},
-				"turn_detection": nil,
+				"turn_detection": turnDetection(c.Turns),
 			},
 		},
 		"tool_choice": "auto",
@@ -183,6 +190,17 @@ func (d *Dialer) sessionUpdate(c live.Config) map[string]any {
 	}
 	session["tools"] = tools
 	return map[string]any{"type": "session.update", "session": session}
+}
+
+// turnDetection is none for manual turns (EndTurn commits). Automatic
+// turns run server VAD for detection only: it neither answers nor cuts a
+// response short by itself, because the caller decides when the model
+// answers and a step in progress must not be interrupted.
+func turnDetection(turns live.Turns) map[string]any {
+	if turns != live.TurnsAuto {
+		return nil
+	}
+	return map[string]any{"type": "server_vad", "create_response": false, "interrupt_response": false}
 }
 
 func historyItem(turn live.Turn) map[string]any {

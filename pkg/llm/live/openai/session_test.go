@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -133,6 +134,41 @@ func TestSetup(t *testing.T) {
 	if user["role"] != "user" || user["content"].([]any)[0].(map[string]any)["type"] != "input_text" ||
 		assistant["role"] != "assistant" || assistant["content"].([]any)[0].(map[string]any)["type"] != "output_text" {
 		t.Fatalf("history = %v / %v", user, assistant)
+	}
+}
+
+func TestAutoTurns(t *testing.T) {
+	f := newFakeOpenAI(t, 0)
+	s, _ := f.dial(t, live.Config{Turns: live.TurnsAuto})
+	if c := s.Caps(); !c.AutoTurns || !c.ManualTurns {
+		t.Fatalf("caps = %+v", c)
+	}
+	input := (<-f.update)["session"].(map[string]any)["audio"].(map[string]any)["input"].(map[string]any)
+	td, _ := input["turn_detection"].(map[string]any)
+	if td["type"] != "server_vad" || td["create_response"] != false || td["interrupt_response"] != false {
+		t.Fatalf("turn_detection = %v", input["turn_detection"])
+	}
+	if input["transcription"].(map[string]any)["model"] != DefaultTranscribeModel {
+		t.Fatalf("transcription = %v", input["transcription"])
+	}
+	_ = s.SendAudio(make([]byte, 3200))
+	if got := f.next(t)["type"]; got != "input_audio_buffer.append" {
+		t.Fatalf("sent %v", got)
+	}
+	// The VAD committed the audio: ending the turn only asks for a reply.
+	_ = s.EndTurn()
+	if got := f.next(t)["type"]; got != "response.create" {
+		t.Fatalf("end turn sent %v", got)
+	}
+	f.none(t)
+}
+
+func TestUnknownTurnsAreRefused(t *testing.T) {
+	d := &Dialer{APIKey: "key", BaseURL: "http://127.0.0.1:1/v1"}
+	_, err := d.Dial(context.Background(), live.Config{Model: "gpt-realtime-2.1", Turns: "sometimes"})
+	var le *live.Error
+	if !errors.As(err, &le) || le.Code != live.CodeInvalidRequest {
+		t.Fatalf("err = %v; want invalid_request", err)
 	}
 }
 
