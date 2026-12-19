@@ -50,6 +50,7 @@ func TestReflexRulesAskForSilentSuccess(t *testing.T) {
 		"call launch and finish together, with no wait_for after it",
 		"wait_for",
 		"one act call",
+		"never one action per response",
 		"screenshot with text true",
 		"\"Screen at start\" message follows the request",
 		"take no screenshot first unless something has changed",
