@@ -109,6 +109,11 @@ type ContextInput struct {
 	// Sections are the run_context sections the Run gets
 	// (agentrun.PromptContribution.ContextSections); nil is all of them.
 	Sections []string
+	// Whole sends every section, even one an earlier note already sent
+	// unchanged: the Run's model reads only the last few messages
+	// (agentrun.PromptContribution.HistoryMessages), so it may not see
+	// that earlier note.
+	Whole bool
 }
 
 // Wants reports whether the note renders the named section.

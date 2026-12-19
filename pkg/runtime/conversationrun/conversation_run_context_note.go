@@ -23,9 +23,11 @@ func (r *TurnRunner) conversationRunContextNote(ctx context.Context, in runtimec
 	if err != nil {
 		return nil, err
 	}
-	previous, err := runtimeconversation.PreviousConversationContextDigests(ctx, in.Sessions, in.Session, in.Run.ID)
-	if err != nil {
-		return nil, err
+	previous := map[string]string{}
+	if !in.Whole {
+		if previous, err = runtimeconversation.PreviousConversationContextDigests(ctx, in.Sessions, in.Session, in.Run.ID); err != nil {
+			return nil, err
+		}
 	}
 	note := runtimeconversation.ContextNote(in.Session, in.Run.ID, sections, previous)
 	if note != nil {

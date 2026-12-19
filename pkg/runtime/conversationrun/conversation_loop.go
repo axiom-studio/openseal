@@ -438,7 +438,7 @@ func (l *conversationLoop) runContextNote(ctx context.Context, in agentrun.StepI
 	note, err := l.runner.conversationRunContextNote(ctx, runtimeconversation.ContextInput{
 		Run: in.Run, Session: in.Session, Sessions: l.sessions, Conversation: l.conversation, Trigger: l.trigger,
 		Viewer: viewer, Recent: recent, CatchUp: catchUp, Step: in.Step.Sequence,
-		Sections: runContextSections(in.Binding),
+		Sections: runContextSections(in.Binding), Whole: windowedHistory(in.Binding),
 	})
 	if err != nil {
 		return nil, err
@@ -457,6 +457,14 @@ func runContextSections(binding *agentrun.TurnRunnerBinding) []string {
 		return nil
 	}
 	return binding.Prompt.ContextSections
+}
+
+// windowedHistory reports whether the binding's model steps read only the
+// last few messages of the chat (a Reflex Run's three): a window that moves
+// with every message, so the run_context notes earlier Runs were sent are
+// soon out of it.
+func windowedHistory(binding *agentrun.TurnRunnerBinding) bool {
+	return binding != nil && binding.Prompt.HistoryMessages > 0
 }
 
 // markObserved records that the Agent read the channel through the

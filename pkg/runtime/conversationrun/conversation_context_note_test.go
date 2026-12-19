@@ -9,6 +9,7 @@ import (
 
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/activity"
+	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/conversation"
 	"github.com/axiom-studio/openseal/pkg/runtime/conversation/conversationtest"
 	"github.com/axiom-studio/openseal/pkg/runtime/portfolio"
@@ -156,6 +157,34 @@ func TestRunContextNamesTheWorkMachine(t *testing.T) {
 		back := catchUpNote(f, runner, catchUpNoteInput(f, catchUpNextRun(f, session), session, trigger))
 		if !strings.Contains(back.Note.Text, "Files and commands: the chat's secure VM.") {
 			t.Fatalf("back on the VM = %q", back.Note.Text)
+		}
+	})
+}
+
+// A Run that reads only the last few messages (Reflex) may not see the
+// note an earlier Run was sent, so its note has every section again: a
+// Reflex Run sent from the person's computer was not told which computer
+// it was on, and spent a step listing the computers.
+func TestRunContextIsWholeForAWindowedHistory(t *testing.T) {
+	conversationtest.ForCatchUpStores(t, models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "agent"}, func(t *testing.T, f *conversationtest.CatchUpFixture) {
+		runner := catchUpNoteRunner(f)
+		machine := "The person is talking to you from their computer \"krypton\" (linux)."
+		runner.config.WorkMachine = func(context.Context, *models.AgentRun) string { return machine }
+		trigger := f.Say("q1", "open the terminal here")
+		run, session := f.Open("")
+		if first := catchUpNote(f, runner, catchUpNoteInput(f, run, session, trigger)); !strings.Contains(first.Note.Text, machine) {
+			t.Fatalf("first = %q", first.Note.Text)
+		}
+		in := catchUpNoteInput(f, catchUpNextRun(f, session), session, trigger)
+		in.Sections = []string{conversation.ContextSectionRespondTo, conversation.ContextSectionWorkMachine}
+		in.Whole = windowedHistory(&agentrun.TurnRunnerBinding{Prompt: agentrun.PromptContribution{HistoryMessages: 3}})
+		whole := catchUpNote(f, runner, in)
+		if names := runContextSectionNames(t, whole); !names[conversation.ContextSectionWorkMachine] || !strings.Contains(whole.Note.Text, machine) {
+			t.Fatalf("windowed note = %v %q", names, whole.Note.Text)
+		}
+		in.Run, in.Whole = catchUpNextRun(f, session), false
+		if names := runContextSectionNames(t, catchUpNote(f, runner, in)); names[conversation.ContextSectionWorkMachine] {
+			t.Fatalf("a Run that reads the whole history got the unchanged section again: %v", names)
 		}
 	})
 }
