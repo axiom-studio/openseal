@@ -377,3 +377,108 @@ func TestEndpoints(t *testing.T) {
 		t.Fatalf("endpoints %s %s", d.interactionsURL(), d.liveURL())
 	}
 }
+
+// collectResponse reads events up to the next ResponseDone and returns the
+// calls and final model text it carried.
+func collectResponse(t *testing.T, events <-chan live.Event) (calls []string, texts []string) {
+	t.Helper()
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case e, ok := <-events:
+			if !ok {
+				t.Fatalf("events closed before response done (calls %v, texts %v)", calls, texts)
+			}
+			switch {
+			case e.Kind == live.EventToolCall:
+				calls = append(calls, e.Call.Name)
+			case e.Kind == live.EventText && e.Final:
+				texts = append(texts, e.Text)
+			case e.Kind == live.EventResponseDone:
+				return calls, texts
+			}
+		case <-timeout:
+			t.Fatalf("no response done (calls %v, texts %v)", calls, texts)
+		}
+	}
+}
+
+func spoken(c *websocket.Conn, id, text string) {
+	send(c, `{"event_type":"output.transcript.start","transcript_id":"`+id+`","source":"model"}`)
+	send(c, `{"event_type":"output.transcript.delta","transcript_id":"`+id+`","transcription_type":"final","text":"`+text+`"}`)
+	send(c, `{"event_type":"output.transcript.stop","transcript_id":"`+id+`"}`)
+}
+
+// Duplex's voice announces an action and goes idle before its background
+// model's call arrives (run 858e80fc): the call belongs to that response.
+func TestCallAfterIdleJoinsTheResponse(t *testing.T) {
+	f := newFakeGoogle(t, func(n int, c *websocket.Conn) {
+		send(c, `{"event_type":"interaction.status_update","status":"in_progress"}`)
+		spoken(c, "m1", "I'll launch Blender for you.")
+		send(c, `{"event_type":"interaction.status_update","status":"idle"}`)
+		time.Sleep(100 * time.Millisecond)
+		send(c, `{"event_type":"function_call","call_id":"c1","name":"launch","arguments":{"app":"Blender"}}`)
+		readUntil(t, c, "interaction.complete")
+	})
+	d := f.dialer()
+	d.textSettle = time.Second
+	s, err := d.Dial(context.Background(), live.Config{Model: "gemini-live-duplex-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	calls, texts := collectResponse(t, s.Events())
+	if len(calls) != 1 || calls[0] != "launch" || len(texts) != 1 {
+		t.Fatalf("response = calls %v texts %q; want the late call with the announcement", calls, texts)
+	}
+}
+
+// With a call open the interaction need not go idle until its result is
+// back: the response ends shortly after the call so the call can run.
+func TestCallWithoutIdleEnds(t *testing.T) {
+	f := newFakeGoogle(t, func(n int, c *websocket.Conn) {
+		send(c, `{"event_type":"interaction.status_update","status":"in_progress"}`)
+		send(c, `{"event_type":"function_call","call_id":"c1","name":"click","arguments":{}}`)
+		send(c, `{"event_type":"function_call","call_id":"c2","name":"type","arguments":"{\"text\":\"hi\"}"}`)
+		readUntil(t, c, "interaction.complete")
+	})
+	d := f.dialer()
+	d.callSettle = 50 * time.Millisecond
+	s, err := d.Dial(context.Background(), live.Config{Model: "gemini-live-duplex-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	calls, _ := collectResponse(t, s.Events())
+	if len(calls) != 2 {
+		t.Fatalf("calls = %v; want both parallel calls in one response", calls)
+	}
+}
+
+// A spoken-only reply ends once it has been idle for textSettle; speech
+// resuming meanwhile keeps it open.
+func TestSpokenReplyEndsAfterSettle(t *testing.T) {
+	f := newFakeGoogle(t, func(n int, c *websocket.Conn) {
+		spoken(c, "m1", "Sure.")
+		send(c, `{"event_type":"interaction.status_update","status":"idle"}`)
+		time.Sleep(50 * time.Millisecond)
+		spoken(c, "m2", "Anything else?")
+		send(c, `{"event_type":"interaction.status_update","status":"idle"}`)
+		readUntil(t, c, "interaction.complete")
+	})
+	d := f.dialer()
+	d.textSettle = 300 * time.Millisecond
+	s, err := d.Dial(context.Background(), live.Config{Model: "gemini-live-duplex-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	start := time.Now()
+	calls, texts := collectResponse(t, s.Events())
+	if len(calls) != 0 || len(texts) != 2 {
+		t.Fatalf("response = calls %v texts %q; want both lines, no calls", calls, texts)
+	}
+	if took := time.Since(start); took < 300*time.Millisecond {
+		t.Fatalf("response ended after %v, before the settle", took)
+	}
+}

@@ -44,6 +44,13 @@ const (
 	// dropped. A second within frameEvery of a frame bills at the video
 	// rate.
 	frameEvery = time.Second
+	// callSettle is how long a response with calls waits for more calls
+	// when the interaction doesn't go idle: parallel calls arrive close
+	// together, and idle may wait for their results.
+	callSettle = 500 * time.Millisecond
+	// textSettle is how long a spoken-only response that went idle waits
+	// for a late call from Duplex's background reasoning model.
+	textSettle = 3 * time.Second
 )
 
 // Dialer opens Gemini Live Duplex sessions.
@@ -58,6 +65,8 @@ type Dialer struct {
 
 	// now is the session clock (tests).
 	now func() time.Time
+	// callSettle and textSettle replace the defaults (tests).
+	callSettle, textSettle time.Duration
 }
 
 // caps: Duplex always finds the person's turns itself, whichever Turns
@@ -96,6 +105,20 @@ func (d *Dialer) wsDialer() *websocket.Dialer {
 		return d.WS
 	}
 	return &websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+}
+
+func (d *Dialer) settleAfterCall() time.Duration {
+	if d.callSettle > 0 {
+		return d.callSettle
+	}
+	return callSettle
+}
+
+func (d *Dialer) settleAfterText() time.Duration {
+	if d.textSettle > 0 {
+		return d.textSettle
+	}
+	return textSettle
 }
 
 func (d *Dialer) clock() time.Time {

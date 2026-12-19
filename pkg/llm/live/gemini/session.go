@@ -98,11 +98,17 @@ type session struct {
 	ended      time.Time
 	names      map[string]string // call id -> function name
 
-	// Reader-only state.
+	// turnMu guards the response state below: the reader and the settle
+	// timer both end responses.
+	turnMu      sync.Mutex
 	transcripts map[string]*transcript
 	modelOpen   int  // model transcripts started and not stopped
 	responded   bool // the model said or called something since the last ResponseDone
-	idlePending bool // the turn went idle while a model transcript was open
+	calls       int  // calls made since the last ResponseDone
+	idle        bool // the interaction went idle since the last ResponseDone
+	settleTimer *time.Timer
+	settleGen   int  // bumped whenever the timer is disarmed, so a fired one is stale
+	finished    bool // the reader is done and events is closed
 }
 
 func start(d *Dialer, id string, conn *websocket.Conn) *session {
@@ -284,6 +290,10 @@ func (s *session) isDraining() bool {
 
 func (s *session) read() {
 	defer func() {
+		s.turnMu.Lock()
+		s.finished = true
+		s.disarm()
+		s.turnMu.Unlock()
 		s.mu.Lock()
 		if s.ended.IsZero() {
 			s.ended = s.d.clock()
@@ -346,12 +356,15 @@ func (s *session) reconnect() bool {
 
 // handle maps one event; done ends the session.
 func (s *session) handle(e event) (done bool) {
+	s.turnMu.Lock()
+	defer s.turnMu.Unlock()
 	switch e.Type {
 	case "output.transcript.start":
 		person := e.Source == "user"
 		s.transcripts[e.TranscriptID] = &transcript{person: person}
 		if !person {
 			s.modelOpen++
+			s.settle()
 		}
 	case "output.transcript.delta":
 		s.delta(e)
@@ -362,20 +375,26 @@ func (s *session) handle(e event) (done bool) {
 		s.names[e.CallID] = e.Name
 		s.mu.Unlock()
 		s.responded = true
+		s.calls++
 		s.emit(live.Event{Kind: live.EventToolCall, ItemID: e.CallID, Call: &live.ToolCall{ID: e.CallID, Name: e.Name, Arguments: arguments(e.Arguments)}})
+		s.settle()
 	case "interaction.status_update":
 		s.setUsage(e.Usage)
 		switch e.Status {
 		case "idle":
-			s.turnIdle()
+			s.idle = true
+			s.settle()
+		case "in_progress":
+			// The model is at work again (its background reasoning
+			// included): a reply that went idle isn't done yet.
+			s.idle = false
+			s.settle()
+			s.emitUsage(e.Usage)
 		case "failed":
 			s.emit(live.Event{Kind: live.EventError, Err: &live.Error{Code: live.CodeProviderError, Message: "the interaction failed"}})
 			return true
 		default:
-			if e.Usage != nil {
-				u := s.Usage()
-				s.emit(live.Event{Kind: live.EventUsage, Usage: &u})
-			}
+			s.emitUsage(e.Usage)
 		}
 	case "interaction.requires_reconnection":
 		s.connMu.Lock()
@@ -426,30 +445,76 @@ func (s *session) stop(id string) {
 	if text != "" {
 		s.emit(live.Event{Kind: kind, ItemID: id, Text: text, Final: true})
 	}
-	if !t.person && s.modelOpen == 0 && s.idlePending {
-		s.idlePending = false
-		s.responseDone()
+	if !t.person {
+		s.settle()
 	}
 }
 
-// turnIdle is the end of a model turn: Google reports it as status "idle"
-// (with thinking_level set). The response is done once the model's last
-// transcript has stopped too, so every reply line is out before it.
-func (s *session) turnIdle() {
-	if s.modelOpen > 0 {
-		s.idlePending = true
+// settle decides whether the response is done; s.turnMu is held.
+//
+// Duplex speaks with one model and calls tools from a bundled background
+// reasoning model, asynchronously: it can say "I'll open it" and go idle
+// before the call arrives, and with a call open it need not go idle until
+// the call's result is back. So a response is done
+//   - at idle when it made a call;
+//   - callSettle after its last call when no idle comes, so the call runs;
+//   - textSettle after idle when it only spoke, so a late call joins it.
+//
+// Nothing is done while a model transcript is open: every reply line is
+// out before the response ends.
+func (s *session) settle() {
+	s.disarm()
+	if s.modelOpen > 0 || !s.responded {
 		return
 	}
-	s.responseDone()
+	switch {
+	case s.idle && s.calls > 0:
+		s.responseDone()
+	case s.calls > 0:
+		s.arm(s.d.settleAfterCall())
+	case s.idle:
+		s.arm(s.d.settleAfterText())
+	}
 }
 
+func (s *session) arm(after time.Duration) {
+	gen := s.settleGen
+	s.settleTimer = time.AfterFunc(after, func() {
+		s.turnMu.Lock()
+		defer s.turnMu.Unlock()
+		if s.finished || gen != s.settleGen {
+			return
+		}
+		s.responseDone()
+	})
+}
+
+func (s *session) disarm() {
+	s.settleGen++
+	if s.settleTimer != nil {
+		s.settleTimer.Stop()
+		s.settleTimer = nil
+	}
+}
+
+// responseDone ends the response; s.turnMu is held.
 func (s *session) responseDone() {
+	s.disarm()
 	if !s.responded {
 		return
 	}
-	s.responded = false
+	s.responded, s.calls, s.idle = false, 0, false
 	u := s.Usage()
 	s.emit(live.Event{Kind: live.EventResponseDone, Usage: &u})
+}
+
+// emitUsage reports the session's usage when an event carried some.
+func (s *session) emitUsage(reported *usage) {
+	if reported == nil {
+		return
+	}
+	u := s.Usage()
+	s.emit(live.Event{Kind: live.EventUsage, Usage: &u})
 }
 
 func (s *session) setUsage(u *usage) {
