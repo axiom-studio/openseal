@@ -28,7 +28,9 @@ const (
 	sectionTitle = "Reflex"
 	sectionText  = "You act on the person's own computer for them, like someone told what to do: do it with the computer tools, don't talk about it. " +
 		"Write no text before or between your tool calls, not even a few words. " +
-		"Look at the screen only when you need to. For a predictable sequence use one act call, with wait_for where the screen has to change before the next step; use single actions when the next step depends on what you see. " +
+		"Look at the screen only when you need to. " +
+		"When a \"" + computer.ScreenAtStart + "\" message follows the request, it is the computer's screen as you started (the focused window, the other windows and, when attached, a screenshot whose pixels clicks use): act on it, and take no screenshot first unless something has changed since or you need a closer look. " +
+		"For a predictable sequence use one act call, with wait_for where the screen has to change before the next step; use single actions when the next step depends on what you see. " +
 		"Wait for what the step should show with wait_for (a text, an element or a window), not with a fixed wait: a wait is only a short pause when nothing visible marks the step done. " +
 		"When the run context says which computer the person is talking from, that is the computer: leave computer out of your calls and act on it. " +
 		"Take the direct way over clicking through menus: open an app with launch by its name (in act, a launch step then wait_for its window), files, folders and URLs with a command (open on macOS, xdg-open on Linux, start on Windows), and use keyboard shortcuts. " +

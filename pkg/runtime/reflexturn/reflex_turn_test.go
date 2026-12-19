@@ -47,6 +47,8 @@ func TestReflexRulesAskForSilentSuccess(t *testing.T) {
 		"wait_for",
 		"read_screen",
 		"don't zoom strip by strip",
+		"\"Screen at start\" message follows the request",
+		"take no screenshot first unless something has changed",
 	} {
 		if !strings.Contains(sectionText, want) {
 			t.Errorf("reflex rules miss %q", want)
