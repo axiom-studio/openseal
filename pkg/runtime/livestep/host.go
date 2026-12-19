@@ -19,14 +19,11 @@ import (
 
 // Provider labels the assistant entries of live steps. They carry no
 // provider-native content, only text and tool calls, which every step
-// renderer replays from the plain fields whatever the label; and their
-// model (the live model) never matches a standard step's, so no reasoning
-// is ever replayed from them. When the server continues the Run with its
-// standard model (a hand-back, a fallback) the entries render as any
-// other provider's tool calls and text. The relay speaks the
-// Responses-shaped item names (function_call, function_call_output), so
-// that is the label.
-const Provider = models.ModelStepProviderResponses
+// renderer replays from the plain fields; a standard step's provider never
+// matches it, so no reasoning is ever replayed from them. When the server
+// continues the Run with its standard model (a hand-back, a fallback) the
+// entries render as any other provider's tool calls and text.
+const Provider = models.ModelStepProviderLive
 
 // Host is one Run's model step host on a Conversation
 // (agentrun.StepHost); remoteloop.Driver runs the Run's steps with it.

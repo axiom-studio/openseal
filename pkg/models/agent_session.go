@@ -384,10 +384,14 @@ const (
 	ModelStepProviderAnthropic ModelStepProvider = "anthropic"        // Messages API
 	ModelStepProviderResponses ModelStepProvider = "openai-responses" // Responses API
 	ModelStepProviderChat      ModelStepProvider = "openai-chat"      // Chat Completions
+	// ModelStepProviderLive is a step a live model session produced: text
+	// and tool calls only, with no provider-native content to replay.
+	ModelStepProviderLive ModelStepProvider = "live"
 )
 
 func (p ModelStepProvider) Valid() bool {
-	return p == ModelStepProviderAnthropic || p == ModelStepProviderResponses || p == ModelStepProviderChat
+	return p == ModelStepProviderAnthropic || p == ModelStepProviderResponses || p == ModelStepProviderChat ||
+		p == ModelStepProviderLive
 }
 
 type ModelStopReason string
