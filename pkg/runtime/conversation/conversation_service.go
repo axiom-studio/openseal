@@ -63,8 +63,11 @@ type PostChannelMessageRequest struct {
 	SentFromComputerID string
 	// RunMode is the run mode the person asked for
 	// (models.ChannelMessage.RunMode).
-	RunMode  string
-	Audience models.ConversationAudience
+	RunMode string
+	// LiveModel is the live model the person asked for
+	// (models.ChannelMessage.LiveModel).
+	LiveModel string
+	Audience  models.ConversationAudience
 	// StartThread is a host option. The canonical root remains in the channel
 	// timeline while its responses are routed to its own durable thread.
 	StartThread      bool `json:"-"`
@@ -349,7 +352,7 @@ func (s *Service) PostChannelMessage(ctx context.Context, req PostChannelMessage
 		Mentions:          models.CloneConversationParticipants(req.Mentions),
 		References:        models.CloneConversationReferences(req.References), RequiresResponse: req.RequiresResponse, ResponseMode: req.ResponseMode,
 		ServiceTier: strings.TrimSpace(req.ServiceTier), SentFromComputerID: strings.TrimSpace(req.SentFromComputerID),
-		RunMode:           strings.TrimSpace(req.RunMode),
+		RunMode: strings.TrimSpace(req.RunMode), LiveModel: strings.TrimSpace(req.LiveModel),
 		ResolvesMessageID: strings.TrimSpace(req.ResolvesMessageID), SupersedesMessageID: strings.TrimSpace(req.SupersedesMessageID),
 		RoutingReason: strings.TrimSpace(req.RoutingReason), CallSessionID: strings.TrimSpace(req.CallSessionID), Provisional: req.Provisional,
 		SummaryUpdateID: strings.TrimSpace(req.SummaryUpdateID), Visual: models.CloneChannelMessageVisual(req.Visual),
@@ -918,7 +921,7 @@ func sameChannelMessageRequest(existing *models.ChannelMessage, req PostChannelM
 		existing.RoutingReason == strings.TrimSpace(req.RoutingReason) &&
 		existing.ServiceTier == strings.TrimSpace(req.ServiceTier) &&
 		existing.SentFromComputerID == strings.TrimSpace(req.SentFromComputerID) &&
-		existing.RunMode == strings.TrimSpace(req.RunMode) &&
+		existing.RunMode == strings.TrimSpace(req.RunMode) && existing.LiveModel == strings.TrimSpace(req.LiveModel) &&
 		existing.CallSessionID == strings.TrimSpace(req.CallSessionID) && existing.Provisional == req.Provisional &&
 		existing.SummaryUpdateID == strings.TrimSpace(req.SummaryUpdateID) &&
 		sameMessageVisual(existing.Visual, req.Visual) &&

@@ -115,6 +115,38 @@ func TestChannelMessageFilesOnly(t *testing.T) {
 	}
 }
 
+// A live model is a person's Reflex message's, sent from their computer.
+func TestChannelMessageLiveModel(t *testing.T) {
+	at := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	message := func(mutate func(*ChannelMessage)) *ChannelMessage {
+		m := &ChannelMessage{
+			ID: "m_1", Scope: Scope{Kind: "tenant", ID: "1"}, ConversationID: "c_1", Sequence: 1,
+			Sender: ConversationParticipant{Type: ConversationParticipantUser, ID: "u_7"}, Intent: MessageIntentQuestion, Content: "Open Chrome",
+			Audience: ConversationAudience{Kind: ConversationAudienceChannel}, SentFromComputerID: "computer-2",
+			RunMode: RunModeReflex, LiveModel: "openai/gpt-realtime-2.1", CreatedAt: at,
+		}
+		mutate(m)
+		return m
+	}
+	if err := message(func(*ChannelMessage) {}).Validate(); err != nil {
+		t.Fatalf("a person's live Reflex message refused: %v", err)
+	}
+	for name, mutate := range map[string]func(*ChannelMessage){
+		"standard run mode":   func(m *ChannelMessage) { m.RunMode = "" },
+		"not from a computer": func(m *ChannelMessage) { m.SentFromComputerID = "" },
+		"an Agent's message": func(m *ChannelMessage) {
+			m.Sender.Type = ConversationParticipantAgent
+			m.SentFromComputerID = ""
+			m.RunMode = ""
+		},
+		"not a model name": func(m *ChannelMessage) { m.LiveModel = "openai/gpt realtime" },
+	} {
+		if err := message(mutate).Validate(); !errors.Is(err, ErrInvalidConversation) {
+			t.Fatalf("%s = %v, want invalid", name, err)
+		}
+	}
+}
+
 // Only a person sends from a computer: their own message, or a host line
 // they started, such as a call's greeting.
 func TestChannelMessageSentFromComputer(t *testing.T) {

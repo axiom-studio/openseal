@@ -363,6 +363,11 @@ type ChannelMessage struct {
 	// ("" = standard, RunModeReflex). The person's client picks it; a mode
 	// only narrows what a Run gets, so it needs no authority of its own.
 	RunMode string `json:"runMode,omitempty"`
+	// LiveModel is the live model the person asked a Reflex message's Runs
+	// to run their steps on (their Engine setting), "" for model steps. It
+	// needs RunModeReflex and the computer the message was sent from, which
+	// runs the live session; the host checks the model is one it offers.
+	LiveModel string `json:"liveModel,omitempty"`
 	// ContributionKey is a privacy-safe, normalized semantic claim identifier
 	// used to suppress paraphrased pile-ons (for example rollout-owner:agent-37).
 	// It is user-visible metadata, never hidden reasoning.
@@ -775,6 +780,17 @@ func (m *ChannelMessage) Validate() error {
 		}
 		if !ValidRunMode(m.RunMode) {
 			return fmt.Errorf("%w: run mode must be empty or %q", ErrInvalidConversation, RunModeReflex)
+		}
+	}
+	if m.LiveModel != "" {
+		if m.Sender.Type != ConversationParticipantUser {
+			return fmt.Errorf("%w: only a person's message can ask for a live model", ErrInvalidConversation)
+		}
+		if m.RunMode != RunModeReflex || m.SentFromComputerID == "" {
+			return fmt.Errorf("%w: a live model needs run mode %q from the person's computer", ErrInvalidConversation, RunModeReflex)
+		}
+		if !ValidLiveModelName(m.LiveModel) {
+			return fmt.Errorf("%w: a live model must be a model name", ErrInvalidConversation)
 		}
 	}
 	if m.BuilderParameters != nil {

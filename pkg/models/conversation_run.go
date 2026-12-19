@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/axiom-studio/openseal/pkg/capability"
@@ -70,6 +71,14 @@ const RunModeReflex = "reflex"
 
 // ValidRunMode reports whether mode is a run mode a message may ask for.
 func ValidRunMode(mode string) bool { return mode == "" || mode == RunModeReflex }
+
+// liveModelNamePattern is a gateway model name, such as
+// openai/gpt-realtime-2.1.
+var liveModelNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$`)
+
+// ValidLiveModelName reports whether model can name the live model a
+// message asks for (ChannelMessage.LiveModel).
+func ValidLiveModelName(model string) bool { return liveModelNamePattern.MatchString(model) }
 
 // RunMode is the run mode the work was asked in, "" for standard.
 func RunMode(run *AgentRun) string {
