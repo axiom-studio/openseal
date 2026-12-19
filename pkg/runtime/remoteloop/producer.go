@@ -89,6 +89,12 @@ type Producer struct {
 	// DecisionModel is the decision model the remote's decider asks
 	// (Frame.DecisionModel); empty: none.
 	DecisionModel string
+	// Messages, when set, sends the Run's unread messages to its remote
+	// (Messages), as the host does for a message that finds the Run
+	// waiting on it. A message that arrives while the step is being
+	// handed off then reaches the remote's next step instead of taking
+	// the step back (agentrun.StepsHandedOff.Steer).
+	Messages func(ctx context.Context, run *models.AgentRun) error
 }
 
 var _ agentrun.StepProducer = (*Producer)(nil)
@@ -133,6 +139,7 @@ func (p *Producer) Produce(ctx context.Context, in agentrun.StepInput) (agentrun
 				// read it at their next step: the Run keeps waiting.
 				Wake:    &models.WakeCondition{Type: models.RemoteStepsWakeType, Reference: offered.LeaseID, TakesMessages: true},
 				Summary: offered.Summary,
+				Steer:   p.Messages,
 			}
 		}
 	}

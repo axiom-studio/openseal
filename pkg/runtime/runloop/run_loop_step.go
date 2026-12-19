@@ -589,8 +589,9 @@ func (d *drive) produce(ctx context.Context, st *stepState) (agentrun.StepOutput
 
 // handOff parks the Run while a remote runs its steps (StepsHandedOff). The
 // step stays running and runStep releases its lease, so the remote's first
-// step fills it. When a message arrived meanwhile the Run is requeued
-// instead: the next claim takes the step back from the remote.
+// step fills it. A message that arrived meanwhile goes to the remote when
+// the wait takes messages and the handoff can steer it (Steer); otherwise
+// the Run is requeued instead and the next claim takes the step back.
 func (d *drive) handOff(ctx context.Context, st *stepState, handoff *agentrun.StepsHandedOff) stepResult {
 	if handoff.Wake == nil {
 		return d.stepError(ctx, st, errors.New("a handed-off step has no wait"), StepFailureProducerFailed)
@@ -599,15 +600,28 @@ func (d *drive) handOff(ctx context.Context, st *stepState, handoff *agentrun.St
 		return res
 	}
 	count := len(d.run.PendingInterventions)
-	run, err := d.commitRun(ctx, nil, activity.RunTransitionRequest{
+	steers := handoff.Wake.TakesMessages && handoff.Steer != nil
+	req := activity.RunTransitionRequest{
 		Status: models.AgentRunStatusWaitingForEvent, WakeCondition: handoff.Wake, Summary: handoff.Summary,
-		EventType: "run.handed_off", RequireInterventionCount: &count,
-	}, false)
+		EventType: "run.handed_off",
+	}
+	if !steers {
+		req.RequireInterventionCount = &count
+	}
+	run, err := d.commitRun(ctx, nil, req, false)
 	if errors.Is(err, models.ErrSteeringArrived) {
 		return exitResult(d.requeue(ctx, nil, nil, runRequeueReasonHandoffSteered, "Run requeued to read a new message instead of waiting on its remote"))
 	}
 	if err != nil {
 		return exitResultPtr(d.writeErrorExit(err))
+	}
+	if steers && len(run.PendingInterventions) > count {
+		// The message found the Run still handing off, so nothing sent it
+		// on: the remote's next step reads it. A send that fails leaves it
+		// for the Run to read when it wakes.
+		if err := handoff.Steer(ctx, run); err != nil {
+			d.l.logger.Warnw("send messages that arrived during the handoff to the remote", "run", run.ID, "error", err)
+		}
 	}
 	return exitResultPtr(d.statusExit(run))
 }

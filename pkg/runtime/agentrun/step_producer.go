@@ -82,6 +82,11 @@ type StepOutput struct {
 type StepsHandedOff struct {
 	Wake    *models.WakeCondition
 	Summary string
+	// Steer, when set with a Wake that takes messages, hands the remote
+	// the Run's unread messages. A message that arrives while the step is
+	// being handed off then does not take the step back: the Run parks
+	// all the same and Steer sends it to the remote's next step.
+	Steer func(ctx context.Context, run *models.AgentRun) error
 }
 
 func (h *StepsHandedOff) Error() string { return "the run's steps were handed to a remote" }
