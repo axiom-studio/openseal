@@ -100,7 +100,7 @@ func (m Module) Attach(trigger *models.ChannelMessage, _ *models.CallSession, bi
 	}
 	var actions []string
 	for _, action := range binding.ModelActions {
-		if action.SkillID != m.config.ComputerSkillID || !slices.Contains(m.config.ComputerActions, action.Name) {
+		if action.SkillID != m.config.ComputerSkillID || !slices.Contains(m.config.ComputerActions, action.Action) {
 			continue
 		}
 		actions = append(actions, action.Name)

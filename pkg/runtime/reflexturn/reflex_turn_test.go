@@ -96,12 +96,17 @@ func TestReflexRulesExplainTheStillTalkingMark(t *testing.T) {
 // commands, file operations, launch, read_screen, present or
 // list_computers, wherever it was sent from.
 func TestReflexWorksTheScreenOnly(t *testing.T) {
+	// A ModelAction's Name is its tool name, Action the Skill's action.
+	tool := func(action string) string { return "action_openseal_computer_" + action }
 	var actions []capability.ModelAction
-	for _, name := range computer.Actions() {
-		actions = append(actions, capability.ModelAction{SkillID: computer.SkillID, Name: name})
+	for _, action := range computer.Actions() {
+		actions = append(actions, capability.ModelAction{SkillID: computer.SkillID, Name: tool(action), Action: action})
 	}
-	actions = append(actions, capability.ModelAction{SkillID: "openseal.other", Name: "other"})
-	want := []string{computer.Screenshot, computer.Click, computer.Move, computer.Drag, computer.Scroll, computer.Type, computer.Key, computer.Act, "wait_for"}
+	actions = append(actions, capability.ModelAction{SkillID: "openseal.other", Name: "action_openseal_other_act", Action: computer.Act})
+	var want []string
+	for _, action := range []string{computer.Screenshot, computer.Click, computer.Move, computer.Drag, computer.Scroll, computer.Type, computer.Key, computer.Act, "wait_for"} {
+		want = append(want, tool(action))
+	}
 	for _, from := range []string{"computer-1", ""} {
 		binding := &agentrun.TurnRunnerBinding{ModelActions: actions}
 		New(DefaultConfig()).Attach(&models.ChannelMessage{RunMode: models.RunModeReflex, SentFromComputerID: from}, nil, binding)
