@@ -1,6 +1,3 @@
-// Package connect is the one place that picks a provider: the adapter a
-// model step is sent through and the endpoint of its API. It sits above the
-// provider packages, so code outside pkg/llm never names a provider.
 package connect
 
 import (

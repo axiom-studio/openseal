@@ -1,5 +1,7 @@
-// Package connect is where a model's provider is chosen: given a model's
-// catalog metadata and credentials it returns the provider's client, so
-// nothing else branches on the provider. Live models get a live.Dialer
-// (Live). A gateway client is not a provider and uses live/relay directly.
+// Package connect is the one place that picks a provider. Given a model's
+// catalog metadata and credentials it returns that provider's client: the
+// adapter a model step is sent through and the endpoint of its API (Step,
+// Binding, Client), or a live.Dialer for a live model (Live). It sits above
+// the provider packages, so code outside pkg/llm never names a provider. A
+// gateway client is not a provider and uses live/relay directly.
 package connect
