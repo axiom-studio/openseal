@@ -149,6 +149,20 @@ func TestActClicksTargetsWhenTheirStepRuns(t *testing.T) {
 	}
 }
 
+func TestActTypesIntoATargetField(t *testing.T) {
+	search := desktop.Tree{App: "Files", Window: "Files", Nodes: []desktop.Node{
+		{Depth: 1, Role: "entry", Name: "Search", Bounds: image.Rect(400, 100, 800, 140)},
+	}}
+	s, fake := newTargetScreen(scopedTrees{focused: search})
+	result := desktopCall(t, s, workspace.OpAct, map[string]any{"screenshot": false, "steps": []map[string]any{
+		{"op": "type", "text": "notes", "target": map[string]any{"text": "Search", "role": "textbox"}, "expect": "The search box shows notes"},
+	}})
+	if !result.OK {
+		t.Fatalf("act = %+v", result.Error)
+	}
+	fake.took(t, "move 600,120", "button 0 true 1", "button 0 false 1", "type notes")
+}
+
 func TestRoleMatchesAcrossPlatforms(t *testing.T) {
 	for _, tc := range []struct {
 		role, asked string

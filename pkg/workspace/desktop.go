@@ -281,7 +281,15 @@ type ActStep struct {
 	// Gone and TimeoutMs are wait_for's, with Target.
 	Gone      bool `json:"gone,omitempty"`
 	TimeoutMs int  `json:"timeoutMs,omitempty"`
+	// Expect is what the screen shows once the step worked, such as
+	// "Replies shows Voice selected". A computer with a decider checks it
+	// before the next step and stops there when it is not so; one without
+	// leaves it to the screenshot after act.
+	Expect string `json:"expect,omitempty"`
 }
+
+// MaximumExpect bounds an act step's expect.
+const MaximumExpect = 300
 
 // Pointer is the step as click, move, drag or scroll take it.
 func (s ActStep) Pointer() PointerInput {
@@ -420,6 +428,9 @@ type DesktopActionResult struct {
 	// Launched is the app launch opened, as the computer names it, such
 	// as kitty (Terminal emulator).
 	Launched string `json:"launched,omitempty"`
+	// Decided is what a decider on the computer chose for act's steps:
+	// the element each target meant and each expect it checked.
+	Decided []DecidedStep `json:"decided,omitempty"`
 	*ScreenshotResult
 	ScreenshotError string `json:"screenshotError,omitempty"`
 	// ScreenNote is ScreenUnchanged when the screen after the action
@@ -430,6 +441,20 @@ type DesktopActionResult struct {
 	// change, and capability.ResultProgressMoved when the action only
 	// scrolled it. It is this result's own, never the screenshot's.
 	Progress string `json:"progress,omitempty"`
+}
+
+// DecidedStep is one choice a decider made for an act step: the element
+// its target meant (Found), or that its expect held (Expect).
+type DecidedStep struct {
+	// Step is the act step, from 1.
+	Step int `json:"step"`
+	// By is models.DecidedExact (named on screen, no model asked) or
+	// models.DecidedModel (the decision model chose).
+	By         string  `json:"by"`
+	Found      string  `json:"found,omitempty"`
+	Expect     string  `json:"expect,omitempty"`
+	Confidence float64 `json:"confidence,omitempty"`
+	DurationMS int64   `json:"durationMs,omitempty"`
 }
 
 // ScreenUnchanged is an input action's ScreenNote when the screen looks
@@ -532,12 +557,13 @@ func desktopDescription(op string) string {
 	case OpAct:
 		return fmt.Sprintf("Do several steps on the person's screen in one go, in order: use it for steps you are sure of, such as click a field, type, press enter. "+
 			"It is much faster than a call per step. Calls in the same turn run at the same time, so steps that must happen in order go in one act. "+
-			"Each step has an op (click, move, drag, scroll, type, key, launch, wait or wait_for) and that action's arguments: target or x and y for a click (as click takes them), x and y in the last full screenshot's pixels for the others, text, keys, app and so on; wait pauses ms milliseconds, at most %d. "+
+			"Each step has an op (click, move, drag, scroll, type, key, launch, wait or wait_for) and that action's arguments: target or x and y for a click (as click takes them), target for a type step to click that field first, x and y in the last full screenshot's pixels for the others, text, keys, app and so on; wait pauses ms milliseconds, at most %d. "+
 			"wait_for waits until an element whose name or value contains target's text (and whose role contains target's role, when given) is on screen, or is gone with gone true, reading the accessibility tree, for at most timeoutMs (default %d, at most %d); "+
 			"without target it waits for the screen to change and settle. An app that exposes no accessibility tree (read_screen says so) hides its text from wait_for and click targets: "+
 			"for it wait_for without target, then take a screenshot and click x and y. Use wait_for between steps whose result you can predict, "+
 			"such as launch an app, wait_for its window, a keyboard shortcut, type, return, wait_for the page title, then click the next button by target. "+
-			"Mark a step that sends, submits, deletes or pays consequential, as with click and key. The steps stop at the first that fails, "+
+			"Mark a step that sends, submits, deletes or pays consequential, as with click and key. "+
+			"A step's expect says what the screen shows once it worked; the computer checks it when it can and stops there when it is not so. The steps stop at the first that fails, "+
 			"and success false with error says which, with the screenshot where they stopped. "+ReadingRule,
 			MaximumWaitMs, DefaultWaitForMs, MaximumWaitForMs)
 	}
@@ -655,7 +681,7 @@ func actStepSchema(integer func(int, int, string) map[string]interface{}, enum f
 	button["default"] = ButtonLeft
 	properties := map[string]interface{}{
 		"op":            enum(ActStepOps...),
-		"target":        targetSchema("click: the element to click, instead of x and y. wait_for: the element to wait for; leave out to wait for the screen to change and settle."),
+		"target":        targetSchema("click: the element to click, instead of x and y. type: the field to click before typing. wait_for: the element to wait for; leave out to wait for the screen to change and settle."),
 		"x":             coordinate("Horizontal position (start of a drag)"),
 		"y":             coordinate("Vertical position (start of a drag)"),
 		"toX":           coordinate("A drag's horizontal end"),
@@ -673,6 +699,8 @@ func actStepSchema(integer func(int, int, string) map[string]interface{}, enum f
 		"app":           map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumAppName, "description": "launch: the app's name, as launch takes it."},
 		"consequential": consequentialProperty(),
 		"ms":            integer(1, MaximumWaitMs, "wait: how long, in milliseconds."),
+		"expect": map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumExpect,
+			"description": "What the screen shows once this step worked, such as \"Replies shows Voice selected\"; leave out when the next step shows it anyway."},
 	}
 	return map[string]interface{}{"type": "object", "additionalProperties": false, "required": []interface{}{"op"}, "properties": properties}
 }
@@ -732,6 +760,9 @@ func desktopOutputSchema(op string) map[string]interface{} {
 	if op == OpAct {
 		properties["steps"] = integer
 		properties["error"] = str
+		properties["decided"] = map[string]interface{}{"type": "array", "items": object([]interface{}{"step", "by"}, map[string]interface{}{
+			"step": integer, "by": str, "found": str, "expect": str, "confidence": number, "durationMs": integer,
+		})}
 	}
 	if op == OpClick {
 		properties["clicked"] = str

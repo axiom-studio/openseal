@@ -58,6 +58,15 @@ func (s *screenControl) step(ctx context.Context, step workspace.ActStep) error 
 	case workspace.OpWaitFor:
 		return s.waitFor(ctx, step)
 	case workspace.OpType:
+		if step.Target != nil {
+			// The field is found when its step runs, then focused by a click.
+			if err := s.pointer(ctx, workspace.OpClick, workspace.PointerInput{Target: step.Target}); err != nil {
+				return err
+			}
+			if err := settle(ctx, stepPause); err != nil {
+				return err
+			}
+		}
 		return s.typeText(ctx, step.Typing())
 	case workspace.OpKey:
 		return s.key(ctx, step.Press())
@@ -80,8 +89,11 @@ func (s *screenControl) checkStep(ctx context.Context, step workspace.ActStep) e
 		}
 		return nil
 	}
-	if step.Target != nil && step.Op != workspace.OpClick && step.Op != workspace.OpWaitFor {
-		return callError(bridge.ErrorFailed, step.Op+" takes no target; only click and wait_for do.")
+	if step.Target != nil && step.Op != workspace.OpClick && step.Op != workspace.OpType && step.Op != workspace.OpWaitFor {
+		return callError(bridge.ErrorFailed, step.Op+" takes no target; only click, type and wait_for do.")
+	}
+	if utf8.RuneCountInString(step.Expect) > workspace.MaximumExpect {
+		return callError(bridge.ErrorFailed, fmt.Sprintf("expect may be at most %d characters.", workspace.MaximumExpect))
 	}
 	switch step.Op {
 	case workspace.OpClick:
@@ -119,6 +131,9 @@ func (s *screenControl) checkStep(ctx context.Context, step workspace.ActStep) e
 		}
 		if count := utf8.RuneCountInString(step.Text); count > workspace.MaximumTypeText {
 			return callError(bridge.ErrorTooLarge, fmt.Sprintf("The text is %d characters; type at most %d at a time.", count, workspace.MaximumTypeText))
+		}
+		if step.Target != nil {
+			return checkTarget(*step.Target)
 		}
 		return nil
 	case workspace.OpKey:
