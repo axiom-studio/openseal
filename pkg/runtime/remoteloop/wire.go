@@ -274,10 +274,46 @@ type CallResult struct {
 	// NotRun says the call never ran (the steps stopped before it) or may
 	// have run without its result being kept; Error says which.
 	NotRun bool `json:"notRun,omitempty"`
+	// Open is the step's finish call (control.ControlToolFinish) left for
+	// the host to settle: the remote ran the step's other calls, they all
+	// succeeded (control.FinishBlocker), and the step ends the Run's
+	// steps. The host settles it, which ends the Run with the step's text.
+	Open bool `json:"open,omitempty"`
 }
 
 // Final reports whether the step ends the Run: no tool calls.
 func (s *Step) Final() bool { return len(s.Assistant.ToolCalls) == 0 }
+
+// Finishes reports whether the step ran its calls and leaves its finish
+// call open for the host: the step ends the Run (CallResult.Open).
+func (s *Step) Finishes() bool {
+	for _, result := range s.Results {
+		if result.Open {
+			return true
+		}
+	}
+	return false
+}
+
+// Last reports whether no step may follow s: it ends the Run (Final,
+// Finishes) or is the host's (Handback).
+func (s *Step) Last() bool { return s.Final() || s.Finishes() || s.Handback }
+
+// finishCall is the index of step's one finish call, -1 when it has none
+// and -2 when it has more than one (the host refuses all but one).
+func finishCall(step *Step) int {
+	found := -1
+	for i, call := range step.Assistant.ToolCalls {
+		if call.Name != string(models.ControlToolFinish) {
+			continue
+		}
+		if found >= 0 {
+			return -2
+		}
+		found = i
+	}
+	return found
+}
 
 // Acted reports whether the step acted on the remote: it ran at least one
 // of its calls there (with a result or a failure the call reported).
@@ -356,7 +392,7 @@ func CheckSteps(frame *Frame, steps []Step) error {
 		if step.Index < 0 || i > 0 && step.Index != steps[i-1].Index+1 {
 			return fmt.Errorf("step %d does not follow the step before it", step.Index)
 		}
-		if i > 0 && (steps[i-1].Final() || steps[i-1].Handback) {
+		if i > 0 && steps[i-1].Last() {
 			return fmt.Errorf("step %d follows the remote's last step", step.Index)
 		}
 		if frame.MaxSteps > 0 && step.Index >= frame.MaxSteps {
@@ -403,10 +439,22 @@ func checkCalls(frame *Frame, step *Step) error {
 	if len(step.Results) != len(step.Assistant.ToolCalls) {
 		return fmt.Errorf("step %d has %d outcomes for %d calls", step.Index, len(step.Results), len(step.Assistant.ToolCalls))
 	}
+	finish := finishCall(step)
 	for i, result := range step.Results {
 		call := step.Assistant.ToolCalls[i]
 		if result.ToolCallID != call.ID {
 			return fmt.Errorf("step %d result %d is not for call %s", step.Index, i, call.ID)
+		}
+		if i == finish && frame.Recordable(call) {
+			// The remote ran the other calls and either leaves finish
+			// open (the host settles it) or says why the Run went on.
+			if result.Open == result.NotRun || result.Output != nil || result.Open && result.Error != "" || result.NotRun && result.Error == "" {
+				return fmt.Errorf("step %d has no outcome for its finish call", step.Index)
+			}
+			continue
+		}
+		if result.Open {
+			return fmt.Errorf("step %d leaves call %s open, which only finish may be", step.Index, call.ID)
 		}
 		if !frame.RunsHere(call) {
 			return fmt.Errorf("step %d ran %q, which the remote may not run", step.Index, call.Name)

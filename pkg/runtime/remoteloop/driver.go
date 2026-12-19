@@ -10,6 +10,7 @@ import (
 
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
+	"github.com/axiom-studio/openseal/pkg/runtime/control"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 )
@@ -274,14 +275,21 @@ func (d *Driver) resume(ctx context.Context, frame *Frame, local *session, step 
 }
 
 // finish runs a fresh step's calls when the remote may run all of them, or
-// hands the step back before running any.
+// hands the step back before running any. A step's finish call is not run:
+// once the others have, it is left open for the host when they all
+// succeeded (ending the Run's steps), or answered with why the Run goes on.
 func (d *Driver) finish(ctx context.Context, frame *Frame, local *session, step *Step) (EndReason, bool) {
 	if !step.Final() {
-		step.Handback = !runsAll(frame, step)
+		finish := finishCall(step)
+		step.Handback = finish == -2 || !runsAll(frame, step, finish)
 		if !step.Handback {
-			for _, call := range step.Assistant.ToolCalls {
+			for i, call := range step.Assistant.ToolCalls {
 				if ctx.Err() != nil {
 					break
+				}
+				if i == finish {
+					step.Results = append(step.Results, CallResult{ToolCallID: call.ID, Open: true})
+					continue
 				}
 				ran := d.now()
 				step.Results = append(step.Results, d.run(ctx, frame, call))
@@ -289,6 +297,11 @@ func (d *Driver) finish(ctx context.Context, frame *Frame, local *session, step 
 			}
 			// Stopped between calls: the rest never ran.
 			step.Results = notRun(step, notRunStopped)
+			if finish >= 0 && step.Results[finish].Open {
+				if why := d.goesOn(ctx, frame, step, finish); why != "" {
+					step.Results[finish] = CallResult{ToolCallID: step.Results[finish].ToolCallID, Error: why, NotRun: true}
+				}
+			}
 		}
 		if err := d.Journal.Save(ctx, frame.RunID, *step); err != nil {
 			return EndFailed, true
@@ -308,7 +321,7 @@ func (d *Driver) settled(ctx context.Context, frame *Frame, local *session, step
 		return EndHandback, true
 	}
 	d.Recorder.Record(*step)
-	if step.Final() {
+	if step.Final() || step.Finishes() {
 		return EndFinished, true
 	}
 	if ctx.Err() != nil {
@@ -320,14 +333,39 @@ func (d *Driver) settled(ctx context.Context, frame *Frame, local *session, step
 	return "", false
 }
 
-// runsAll reports whether the remote runs every call of step itself.
-func runsAll(frame *Frame, step *Step) bool {
-	for _, call := range step.Assistant.ToolCalls {
+// runsAll reports whether the remote runs every call of step itself, but
+// for its finish call (index finish), which the host settles.
+func runsAll(frame *Frame, step *Step, finish int) bool {
+	for i, call := range step.Assistant.ToolCalls {
+		if i == finish && frame.Recordable(call) {
+			continue
+		}
 		if !frame.RunsHere(call) {
 			return false
 		}
 	}
 	return true
+}
+
+// goesOn says why a step's finish call (index finish) does not end the
+// Run's steps once the other calls ran: the host's own rule
+// (control.FinishBlocker) on the step as the host will record it, or the
+// person having said more meanwhile (Listening). "" ends them.
+func (d *Driver) goesOn(ctx context.Context, frame *Frame, step *Step, finish int) string {
+	stepID := frame.StepIDAt(frame.FirstStep + int64(step.Index))
+	rec, err := record(ctx, frame, step, stepID, frame.Path.Session.ID, d.now())
+	if err != nil {
+		return "The run did not end: " + err.Error() + "."
+	}
+	finishID := models.SessionEntryID(frame.Path.Session.ID, models.ToolEntryKey(stepID, step.Assistant.ToolCalls[finish].ID))
+	if reason, _ := control.FinishBlocker(rec.tools, finishID); reason != "" {
+		return "The run did not end: " + reason + " Read the results and go on."
+	}
+	more, err := d.listen(ctx, frame)
+	if err != nil || more {
+		return "The run did not end: the person said more. Read it and go on."
+	}
+	return ""
 }
 
 // recordable reports whether the host can keep every call of a handed-back

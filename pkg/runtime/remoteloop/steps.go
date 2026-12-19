@@ -31,8 +31,8 @@ const notRunCode = "not_run"
 // late step fills) in session sessionID as the host's loop records a
 // step: the assistant entry, then a tool entry per call, planned by
 // runloop.PlanRecordedToolEntry. A handed-back step's tool entries stay
-// open for the host to run; any other step's are settled with the outcomes
-// the remote reports.
+// open for the host to run, as does a finishing step's finish call; any
+// other entry is settled with the outcome the remote reports.
 func record(ctx context.Context, frame *Frame, step *Step, stepID, sessionID string, now time.Time) (*recorded, error) {
 	sequence := frame.FirstStep + int64(step.Index)
 	out := &recorded{sequence: sequence, stepID: stepID}
@@ -59,7 +59,7 @@ func record(ctx context.Context, frame *Frame, step *Step, stepID, sessionID str
 		if !planned {
 			return nil, fmt.Errorf("step %d calls %q, which the host cannot keep", step.Index, call.Name)
 		}
-		if !step.Handback && entry.State == models.ToolEntryPending {
+		if !step.Handback && entry.State == models.ToolEntryPending && !step.Results[i].Open {
 			if err := out.settle(ctx, frame, entry, action, call, step.Results[i], now); err != nil {
 				return nil, err
 			}

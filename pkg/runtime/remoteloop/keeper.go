@@ -9,6 +9,7 @@ import (
 
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/activity"
+	"github.com/axiom-studio/openseal/pkg/runtime/control"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 	"github.com/axiom-studio/openseal/pkg/runtime/runloop"
 )
@@ -224,7 +225,8 @@ func (k *Keeper) stepAt(ctx context.Context, frame *Frame, sequence int64) (*mod
 // the step fills (nil: a new row). A step that ran its calls is recorded
 // and finished as the loop records and finishes a model step; a
 // handed-back step stays running without a lease, with its calls open, for
-// the loop to resume when the Run wakes.
+// the loop to resume when the Run wakes, and so does a finishing step with
+// its finish call open.
 func (k *Keeper) stepWrite(ctx context.Context, frame *Frame, run *models.AgentRun, step *Step, stepID string, current *models.AgentTurn, now time.Time) (models.RemoteStepWrite, *recorded, error) {
 	if err := checkAssistant(step); err != nil {
 		return models.RemoteStepWrite{}, nil, &RefusedError{Err: err}
@@ -258,7 +260,10 @@ func (k *Keeper) stepWrite(ctx context.Context, frame *Frame, run *models.AgentR
 			Revision: 1, CreatedAt: now, UpdatedAt: now, StartedAt: now,
 		}
 	}
-	if step.Handback {
+	if step.Handback || step.Finishes() {
+		// The Run's loop resumes the step: it runs a handed-back step's
+		// calls, or settles a finishing step's finish call, which
+		// delivers its final answer.
 		turn.LeaseOwner, turn.LeaseExpiresAt, turn.UpdatedAt = "", nil, now
 		if write.ExpectedRevision > 0 {
 			turn.Revision++
@@ -269,7 +274,8 @@ func (k *Keeper) stepWrite(ctx context.Context, frame *Frame, run *models.AgentR
 	assistant := rec.assistant.Assistant
 	usage := modelstep.TurnUsageFromModelStep(assistant.Usage)
 	narration := ""
-	if len(assistant.ToolCalls) > 0 {
+	// A finish step's text is its final answer, not narration.
+	if len(assistant.ToolCalls) > 0 && !control.IsFinishCall(assistant.ToolCalls) {
 		narration = assistant.Text
 	}
 	events, err := activity.ApplyStepModelRecord(turn, run, activity.StepModelRecord{
