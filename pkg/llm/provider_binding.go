@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/axiom-studio/openseal/pkg/models"
-	"github.com/axiom-studio/openseal/pkg/openseal"
+	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 )
 
 // A binding's thinking modes; "default" leaves thinking to the provider.
@@ -105,7 +105,7 @@ func hostedProviderOutputTruncatedFailure(outputLimit hostedOutputLimit, outputT
 	n := outputLimit.tokens
 	ownLimit := outputLimit.source == OutputLimitProvider || outputLimit.source == OutputLimitModelMaximum
 	if ownLimit && outputTokens > 0 && n > 0 && outputTokens < n*9/10 {
-		return &openseal.TurnHostFailure{Code: openseal.TurnHostOutputTruncated, OutputLimitTokens: n, OutputTokens: outputTokens, Message: fmt.Sprintf(
+		return &modelstep.TurnHostFailure{Code: modelstep.TurnHostOutputTruncated, OutputLimitTokens: n, OutputTokens: outputTokens, Message: fmt.Sprintf(
 			"The provider stopped the model's output at %d tokens, below the %d it was allowed; this model's real per-call output limit is lower than configured.", outputTokens, n)}
 	}
 	var message string
@@ -128,7 +128,7 @@ func hostedProviderOutputTruncatedFailure(outputLimit hostedOutputLimit, outputT
 		message = "Model output stopped at the provider's own output maximum before producing a complete Agent turn."
 	}
 	// The run loop names the limit in the note that lets the model continue.
-	return &openseal.TurnHostFailure{Code: openseal.TurnHostOutputTruncated, Message: message, OutputLimitTokens: max(n, 0), OutputTokens: max(outputTokens, 0)}
+	return &modelstep.TurnHostFailure{Code: modelstep.TurnHostOutputTruncated, Message: message, OutputLimitTokens: max(n, 0), OutputTokens: max(outputTokens, 0)}
 }
 
 func hostedProviderResponseError(statusCode int, body []byte) error {
@@ -181,35 +181,35 @@ func hostedProviderResponseError(statusCode int, body []byte) error {
 	}
 	switch {
 	case (statusCode == http.StatusBadRequest || statusCode == http.StatusUnprocessableEntity) && missingImages:
-		return openseal.NewTurnHostFailure("model_image_input_unsupported", "The Agent's model does not accept images, and this request included one.", false)
+		return modelstep.NewTurnHostFailure("model_image_input_unsupported", "The Agent's model does not accept images, and this request included one.", false)
 	case statusCode == http.StatusBadRequest && errorType == "invalid_input_modality" && strings.Contains(message, "opaque_semantic_state"):
-		return openseal.NewTurnHostFailure("provider_opaque_context_rejected", "The model gateway cannot validate opaque reasoning state in this continuation.", false)
+		return modelstep.NewTurnHostFailure("provider_opaque_context_rejected", "The model gateway cannot validate opaque reasoning state in this continuation.", false)
 	case statusCode == http.StatusBadRequest && errorType == "invalid_input_modality" && strings.Contains(message, "referenced-context modalities are unavailable"):
-		return openseal.NewTurnHostFailure("provider_referenced_context_rejected", "The model gateway requires explicit conversation context instead of provider-owned references.", false)
+		return modelstep.NewTurnHostFailure("provider_referenced_context_rejected", "The model gateway requires explicit conversation context instead of provider-owned references.", false)
 	case gatewayCreditError && statusCode == http.StatusTooManyRequests && strings.Contains(strings.ToLower(message), "daily usage limit"):
-		return openseal.NewTurnHostFailure("gateway_daily_limit_reached", "This workspace has reached its daily LLM credit limit. Try again after the daily reset.", false)
+		return modelstep.NewTurnHostFailure("gateway_daily_limit_reached", "This workspace has reached its daily LLM credit limit. Try again after the daily reset.", false)
 	case gatewayCreditError && statusCode == http.StatusTooManyRequests && legacyEnvelope.Error != "":
-		return openseal.NewTurnHostFailure("gateway_credits_exhausted", "This workspace has no LLM credits available.", false)
+		return modelstep.NewTurnHostFailure("gateway_credits_exhausted", "This workspace has no LLM credits available.", false)
 	case gatewayCreditError && errorType == "daily_limit_reached":
-		return openseal.NewTurnHostFailure("gateway_daily_limit_reached", "This workspace has reached its daily LLM credit limit. Try again after the daily reset.", false)
+		return modelstep.NewTurnHostFailure("gateway_daily_limit_reached", "This workspace has reached its daily LLM credit limit. Try again after the daily reset.", false)
 	case gatewayCreditError && (errorType == "insufficient_credits" || errorType == "no_credit_allocation" || errorType == "insufficient_quota"):
-		return openseal.NewTurnHostFailure("gateway_credits_exhausted", "This workspace has no LLM credits available.", false)
+		return modelstep.NewTurnHostFailure("gateway_credits_exhausted", "This workspace has no LLM credits available.", false)
 	case contextTooLong:
-		return openseal.NewTurnHostFailure(openseal.TurnHostContextExceeded, "This conversation is too long for the model to read at once. Start a new chat to keep going.", false)
+		return modelstep.NewTurnHostFailure(modelstep.TurnHostContextExceeded, "This conversation is too long for the model to read at once. Start a new chat to keep going.", false)
 	case statusCode == http.StatusUnauthorized:
-		return openseal.NewTurnHostFailure("provider_authentication_failed", "Model provider rejected its credential; choose a valid Vault credential.", false)
+		return modelstep.NewTurnHostFailure("provider_authentication_failed", "Model provider rejected its credential; choose a valid Vault credential.", false)
 	case (statusCode == http.StatusPaymentRequired || statusCode == http.StatusForbidden || statusCode == http.StatusTooManyRequests) && quotaFailure:
-		return openseal.NewTurnHostFailure("provider_quota_exhausted", "Model provider quota is exhausted; choose a credential with available quota.", false)
+		return modelstep.NewTurnHostFailure("provider_quota_exhausted", "Model provider quota is exhausted; choose a credential with available quota.", false)
 	case statusCode == http.StatusForbidden:
-		return openseal.NewTurnHostFailure("provider_access_denied", "Model provider denied access; verify the credential and model entitlement.", false)
+		return modelstep.NewTurnHostFailure("provider_access_denied", "Model provider denied access; verify the credential and model entitlement.", false)
 	case statusCode == http.StatusNotFound:
-		return openseal.NewTurnHostFailure("provider_model_unavailable", "Configured model or provider endpoint is unavailable.", false)
+		return modelstep.NewTurnHostFailure("provider_model_unavailable", "Configured model or provider endpoint is unavailable.", false)
 	case statusCode == http.StatusRequestTimeout || statusCode == http.StatusTooManyRequests:
-		return openseal.NewTurnHostFailure("provider_rate_limited", "Model provider is temporarily rate limited.", true)
+		return modelstep.NewTurnHostFailure("provider_rate_limited", "Model provider is temporarily rate limited.", true)
 	case statusCode >= 500:
-		return openseal.NewTurnHostFailure("provider_unavailable", "Model provider is temporarily unavailable.", true)
+		return modelstep.NewTurnHostFailure("provider_unavailable", "Model provider is temporarily unavailable.", true)
 	default:
-		return openseal.NewTurnHostFailure("provider_request_rejected", "Model provider rejected the hosted request; verify model compatibility.", false)
+		return modelstep.NewTurnHostFailure("provider_request_rejected", "Model provider rejected the hosted request; verify model compatibility.", false)
 	}
 }
 
