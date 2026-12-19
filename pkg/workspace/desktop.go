@@ -36,6 +36,8 @@ const (
 	OpScroll     = "scroll"
 	OpType       = "type"
 	OpKey        = "key"
+	// OpLaunch opens an installed app by its name.
+	OpLaunch = "launch"
 	// OpAct runs several input steps in order in one call.
 	OpAct = "act"
 	// OpWait is a step of act only: a pause between steps.
@@ -46,11 +48,11 @@ const (
 )
 
 // DesktopOps are the desktop operations in the order tools list them.
-var DesktopOps = []string{OpScreenshot, OpReadScreen, OpClick, OpMove, OpDrag, OpScroll, OpType, OpKey, OpAct}
+var DesktopOps = []string{OpScreenshot, OpReadScreen, OpClick, OpMove, OpDrag, OpScroll, OpType, OpKey, OpLaunch, OpAct}
 
 // ActStepOps are the ops an act step may have, in the order its schema
 // lists them.
-var ActStepOps = []string{OpClick, OpMove, OpDrag, OpScroll, OpType, OpKey, OpWait, OpWaitFor}
+var ActStepOps = []string{OpClick, OpMove, OpDrag, OpScroll, OpType, OpKey, OpLaunch, OpWait, OpWaitFor}
 
 // DesktopOpReads reports whether a desktop op only looks at the screen. The
 // others move the pointer or type, and change the computer.
@@ -103,6 +105,11 @@ const (
 	// MaximumTypeText bounds type's text; MaximumKeyRepeat key's repeat.
 	MaximumTypeText  = 5000
 	MaximumKeyRepeat = 50
+	// MaximumAppName bounds launch's app.
+	MaximumAppName = 200
+	// LaunchWaitMs is how long launch waits for the app to show before
+	// its screenshot.
+	LaunchWaitMs = 5000
 	// MaximumWaitMs bounds an act wait step. act itself takes any number
 	// of steps; its call's timeout grows with them.
 	MaximumWaitMs = 5000
@@ -244,6 +251,12 @@ type KeyInput struct {
 	Screenshot    *bool  `json:"screenshot,omitempty"`
 }
 
+// LaunchInput is launch's input: the app, by its name.
+type LaunchInput struct {
+	App        string `json:"app"`
+	Screenshot *bool  `json:"screenshot,omitempty"`
+}
+
 // ActStep is one step of act: Op and the arguments of the action of that
 // op (Ms for a wait).
 type ActStep struct {
@@ -262,7 +275,9 @@ type ActStep struct {
 	Keys          string   `json:"keys,omitempty"`
 	Repeat        int      `json:"repeat,omitempty"`
 	Consequential bool     `json:"consequential,omitempty"`
-	Ms            int      `json:"ms,omitempty"`
+	// App is launch's.
+	App string `json:"app,omitempty"`
+	Ms  int    `json:"ms,omitempty"`
 	// Gone and TimeoutMs are wait_for's, with Target.
 	Gone      bool `json:"gone,omitempty"`
 	TimeoutMs int  `json:"timeoutMs,omitempty"`
@@ -387,7 +402,7 @@ type ReadScreenResult struct {
 	Progress string `json:"progress,omitempty"`
 }
 
-// DesktopActionResult answers click, move, drag, scroll, type and key: the
+// DesktopActionResult answers click, move, drag, scroll, type, key and launch: the
 // screenshot after it (ScreenshotResult's fields, absent when the call
 // asked for none), or why it could not be taken.
 type DesktopActionResult struct {
@@ -402,6 +417,9 @@ type DesktopActionResult struct {
 	// Clicked is the element a click by target landed on, such as
 	// link "Followers" at 412, 230 (in the last full screenshot's pixels).
 	Clicked string `json:"clicked,omitempty"`
+	// Launched is the app launch opened, as the computer names it, such
+	// as kitty (Terminal emulator).
+	Launched string `json:"launched,omitempty"`
 	*ScreenshotResult
 	ScreenshotError string `json:"screenshotError,omitempty"`
 	// ScreenNote is ScreenUnchanged when the screen after the action
@@ -506,14 +524,19 @@ func desktopDescription(op string) string {
 		return "Press a key or a combination on the person's computer, such as enter, escape, ctrl+c, cmd+space or ctrl+shift+t. " +
 			"Join keys with +. Modifiers: ctrl, shift, alt, cmd (Command on macOS, the Windows or Super key elsewhere). Keys: a single letter, digit or symbol, or " +
 			strings.Join(NamedKeys, ", ") + "."
+	case OpLaunch:
+		return "Open an app installed on the person's computer by its name, such as kitty, Terminal, Google Chrome or Slack: one call instead of searching menus, shortcuts or commands. " +
+			"app may also be what the app is, such as terminal or browser, when only one installed app is that. " +
+			"An app that is already running usually comes to the front. When the name matches no app, or several, it fails and lists the installed apps it could mean: launch one of them by its name. " +
+			"It waits for the app to show before the screenshot. In act, a launch step doesn't wait: follow it with wait_for."
 	case OpAct:
 		return fmt.Sprintf("Do several steps on the person's screen in one go, in order: use it for steps you are sure of, such as click a field, type, press enter. "+
 			"It is much faster than a call per step. Calls in the same turn run at the same time, so steps that must happen in order go in one act. "+
-			"Each step has an op (click, move, drag, scroll, type, key, wait or wait_for) and that action's arguments: target or x and y for a click (as click takes them), x and y in the last full screenshot's pixels for the others, text, keys and so on; wait pauses ms milliseconds, at most %d. "+
+			"Each step has an op (click, move, drag, scroll, type, key, launch, wait or wait_for) and that action's arguments: target or x and y for a click (as click takes them), x and y in the last full screenshot's pixels for the others, text, keys, app and so on; wait pauses ms milliseconds, at most %d. "+
 			"wait_for waits until an element whose name or value contains target's text (and whose role contains target's role, when given) is on screen, or is gone with gone true, reading the accessibility tree, for at most timeoutMs (default %d, at most %d); "+
 			"without target it waits for the screen to change and settle. An app that exposes no accessibility tree (read_screen says so) hides its text from wait_for and click targets: "+
 			"for it wait_for without target, then take a screenshot and click x and y. Use wait_for between steps whose result you can predict, "+
-			"such as open an app, wait_for its window, a keyboard shortcut, type, return, wait_for the page title, then click the next button by target. "+
+			"such as launch an app, wait_for its window, a keyboard shortcut, type, return, wait_for the page title, then click the next button by target. "+
 			"Mark a step that sends, submits, deletes or pays consequential, as with click and key. The steps stop at the first that fails, "+
 			"and success false with error says which, with the screenshot where they stopped. "+ReadingRule,
 			MaximumWaitMs, DefaultWaitForMs, MaximumWaitForMs)
@@ -609,6 +632,10 @@ func desktopInput(op string) map[string]interface{} {
 		properties["repeat"] = map[string]interface{}{"type": "integer", "minimum": 1, "maximum": MaximumKeyRepeat, "default": 1,
 			"description": "How many times to press it, such as 3 for down three times."}
 		properties["consequential"] = consequentialProperty()
+	case OpLaunch:
+		required = []interface{}{"app"}
+		properties["app"] = map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumAppName,
+			"description": "The app's name as its menu shows it, such as Firefox or Visual Studio Code, or what it is, such as terminal."}
 	case OpAct:
 		required = []interface{}{"steps"}
 		properties["steps"] = map[string]interface{}{"type": "array", "minItems": 1, "items": actStepSchema(integer, enum, coordinate)}
@@ -643,6 +670,7 @@ func actStepSchema(integer func(int, int, string) map[string]interface{}, enum f
 		"timeoutMs":     integer(1, MaximumWaitForMs, fmt.Sprintf("wait_for: how long to wait at most, in milliseconds; %d when left out.", DefaultWaitForMs)),
 		"keys":          map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 64, "description": "key: a key or combination such as enter or ctrl+c."},
 		"repeat":        integer(1, MaximumKeyRepeat, "key: how many times."),
+		"app":           map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumAppName, "description": "launch: the app's name, as launch takes it."},
 		"consequential": consequentialProperty(),
 		"ms":            integer(1, MaximumWaitMs, "wait: how long, in milliseconds."),
 	}
@@ -707,6 +735,9 @@ func desktopOutputSchema(op string) map[string]interface{} {
 	}
 	if op == OpClick {
 		properties["clicked"] = str
+	}
+	if op == OpLaunch {
+		properties["launched"] = str
 	}
 	return object([]interface{}{"success"}, properties)
 }

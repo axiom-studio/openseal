@@ -30,8 +30,8 @@ func TestSkillDefinitionRegistersWithPolicies(t *testing.T) {
 	if err := catalog.Register(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
-	if d.ID != "openseal.computer" || d.Version != "1.5.0" || d.Name != "Computers" || d.Icon != "computer" || d.Category != "integrations" ||
-		d.Transport.Kind != "tool" || d.Transport.Endpoint != SkillID || d.BindingTools != nil || len(d.Actions) != len(Actions()) || len(Actions()) != 18 {
+	if d.ID != "openseal.computer" || d.Version != "1.7.0" || d.Name != "Computers" || d.Icon != "computer" || d.Category != "integrations" ||
+		d.Transport.Kind != "tool" || d.Transport.Endpoint != SkillID || d.BindingTools != nil || len(d.Actions) != len(Actions()) || len(Actions()) != 20 {
 		t.Fatalf("definition = %#v", d)
 	}
 	for _, name := range []string{ListComputers, ListDirectory, ReadFile, SearchFiles, Present, Screenshot, ReadScreen} {
@@ -40,7 +40,7 @@ func TestSkillDefinitionRegistersWithPolicies(t *testing.T) {
 			t.Errorf("%s must be a read", name)
 		}
 	}
-	for _, name := range []string{WriteFile, EditFile, DeleteFile, MoveFile, RunCommand, Click, Move, Drag, Scroll, Type, Key} {
+	for _, name := range []string{WriteFile, EditFile, DeleteFile, MoveFile, RunCommand, Click, Move, Drag, Scroll, Type, Key, Launch} {
 		action := d.Actions[name]
 		if Reads(name) || action.SideEffect != skill.SideEffectWrite || action.Risk != skill.RiskLevelWrite || action.Idempotency != skill.IdempotencyRequired || action.AlwaysReview() {
 			t.Errorf("%s must be a write requiring idempotency; review comes from the host policy", name)
@@ -141,7 +141,9 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 		Scroll:        {"x": 640, "y": 400, "direction": "down", "amount": 5},
 		Type:          {"text": "Hello, world"},
 		Key:           {"keys": "ctrl+shift+t", "repeat": 2, "screenshot": false},
+		Launch:        {"app": "kitty"},
 		Act: {"steps": []interface{}{
+			map[string]interface{}{"op": "launch", "app": "Firefox"},
 			map[string]interface{}{"op": "click", "x": 640, "y": 400},
 			map[string]interface{}{"op": "type", "text": "hello"},
 			map[string]interface{}{"op": "wait", "ms": 200},
@@ -188,7 +190,8 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 		Scroll:        {"x": 1, "y": 1},
 		Type:          {"text": ""},
 		Key:           {"keys": "ctrl+ c"},
-		Act:           {"steps": []interface{}{map[string]interface{}{"op": "launch"}}},
+		Launch:        {"app": ""},
+		Act:           {"steps": []interface{}{map[string]interface{}{"op": "open"}}},
 	}
 	tooMany := make([]interface{}, 11)
 	for i := range tooMany {

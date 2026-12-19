@@ -20,7 +20,7 @@ import (
 // text and schemas come from pkg/workspace, so a change there is one too.
 const (
 	SkillID      = "openseal.computer"
-	SkillVersion = "1.6.0"
+	SkillVersion = "1.7.0"
 
 	// ListComputers is the only computer-only action; the host answers it.
 	ListComputers = "list_computers"
@@ -47,6 +47,8 @@ const (
 	Scroll     = workspace.OpScroll
 	Type       = workspace.OpType
 	Key        = workspace.OpKey
+	// Launch opens an installed app by its name.
+	Launch = workspace.OpLaunch
 	// Act runs several input steps in order in one call.
 	Act = workspace.OpAct
 
@@ -88,7 +90,8 @@ func Reads(action string) bool {
 // Consequential reports whether action with input may do what can't be
 // taken back: a command or a change to files, or a click or key the model
 // marked consequential (it sends, submits, deletes or pays), alone or as a
-// step of act. Seeing the screen, moving, scrolling and typing are not. A
+// step of act. Seeing the screen, moving, scrolling, typing and opening an
+// app (launch) are not. A
 // computer running a run's steps holds these while the person is still
 // saying what they want.
 func Consequential(action string, input map[string]interface{}) bool {
@@ -362,7 +365,7 @@ func SkillDefinition() *skill.Definition {
 	}
 	return &skill.Definition{
 		ID: SkillID, Version: SkillVersion, Name: "Computers",
-		Description: "Work on your own computer like on the secure VM: list, read, search, write, edit, delete and move files and run commands, in the folders you allow, through the bridge, show its files in the chat, and see and use its screen with the pointer and keyboard.",
+		Description: "Work on your own computer like on the secure VM: list, read, search, write, edit, delete and move files and run commands, in the folders you allow, through the bridge, show its files in the chat, see and use its screen with the pointer and keyboard, and open its apps.",
 		Icon:        "computer", Category: "integrations", Tags: []string{"computer", "laptop", "desktop", "terminal", "shell", "files", "local", "screen", "mouse", "keyboard"},
 		Transport: skill.TransportReference{Kind: "tool", Endpoint: SkillID},
 		Actions:   actions,

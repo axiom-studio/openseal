@@ -21,6 +21,7 @@ import (
 	xdraw "golang.org/x/image/draw"
 
 	"github.com/axiom-studio/openseal/pkg/capability"
+	"github.com/axiom-studio/openseal/pkg/computer/apps"
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
 	"github.com/axiom-studio/openseal/pkg/workspace"
@@ -66,6 +67,12 @@ type TextReader interface {
 	ReadText(ctx context.Context, picture image.Image) ([]desktop.TextLine, error)
 }
 
+// Apps finds and opens the apps installed on the computer (apps.System).
+type Apps interface {
+	Installed(ctx context.Context) ([]apps.App, error)
+	Launch(ctx context.Context, app apps.App) error
+}
+
 // Confirmer gives the person a moment to stop a step the model marked
 // consequential (it sends, submits, deletes or pays), such as a countdown
 // with a Cancel button. How long it waits is the Confirmer's own; the
@@ -99,7 +106,9 @@ type Desktop struct {
 	Input  Input
 	Reader ScreenReader
 	// Text, when set, recognizes text in screenshots taken with text.
-	Text   TextReader
+	Text TextReader
+	// Apps, when set, opens installed apps by name (launch).
+	Apps   Apps
 	Closer io.Closer
 	// Overlays, when set, are the screen areas (screen coordinates) the
 	// app itself draws over the screen now, such as the agent's own
@@ -301,7 +310,7 @@ func decodeArgs(call bridge.Call, into any) error {
 }
 
 func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) {
-	if !workspace.DesktopOpReads(call.Op) && s.desktop.Input == nil {
+	if !workspace.DesktopOpReads(call.Op) && call.Op != workspace.OpLaunch && s.desktop.Input == nil {
 		return nil, unsupported("no pointer or keyboard control")
 	}
 	switch call.Op {
@@ -371,6 +380,21 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 			return nil, err
 		}
 		return s.after(ctx, in.Screenshot), nil
+	case workspace.OpLaunch:
+		var in workspace.LaunchInput
+		if err := decodeArgs(call, &in); err != nil {
+			return nil, err
+		}
+		launched, err := s.launch(ctx, in.App)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.waitToShow(ctx, in.Screenshot); err != nil {
+			return nil, err
+		}
+		result := s.after(ctx, in.Screenshot)
+		result.Launched = launched
+		return result, nil
 	}
 	return nil, callError(bridge.ErrorFailed, fmt.Sprintf("This version of the bridge cannot run %q. Update the bridge on this computer and start it again.", call.Op))
 }

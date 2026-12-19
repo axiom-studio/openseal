@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/axiom-studio/openseal/pkg/computer/apps"
 	"github.com/axiom-studio/openseal/pkg/computer/client"
 )
 
@@ -268,7 +269,7 @@ func serve(ctx context.Context, store client.Store, config client.Config, out io
 		return fail(err)
 	}
 	fmt.Fprintf(out, "HelloSeal bridge running for %s. Press Ctrl+C to stop.\n", config.Name)
-	err = client.Serve(ctx, client.NewAPI(config.Server, config.ComputerID, key), client.ServeOptions{Host: "HelloSeal", Log: out, Desktop: openDesktop})
+	err = client.Serve(ctx, client.NewAPI(config.Server, config.ComputerID, key), client.ServeOptions{Host: "HelloSeal", Log: out, Desktop: openDesktopWithApps})
 	if errors.Is(err, client.ErrDisconnected) {
 		// HelloSeal no longer knows this computer, so its key is useless.
 		// Forgetting it tells the background service to stop restarting.
@@ -280,6 +281,17 @@ func serve(ctx context.Context, store client.Store, config client.Config, out io
 		return fail(err)
 	}
 	return 0
+}
+
+// openDesktopWithApps is the platform's desktop with this computer's
+// installed apps, which launch opens.
+func openDesktopWithApps() (client.Desktop, error) {
+	d, err := openDesktop()
+	if err != nil {
+		return client.Desktop{}, err
+	}
+	d.Apps = apps.System{}
+	return d, nil
 }
 
 func statusCmd(args []string) int {

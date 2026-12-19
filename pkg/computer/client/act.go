@@ -61,6 +61,9 @@ func (s *screenControl) step(ctx context.Context, step workspace.ActStep) error 
 		return s.typeText(ctx, step.Typing())
 	case workspace.OpKey:
 		return s.key(ctx, step.Press())
+	case workspace.OpLaunch:
+		_, err := s.launch(ctx, step.App)
+		return err
 	}
 	return s.pointer(ctx, step.Op, step.Pointer())
 }
@@ -121,6 +124,14 @@ func (s *screenControl) checkStep(ctx context.Context, step workspace.ActStep) e
 	case workspace.OpKey:
 		_, err := parseKeys(step.Keys)
 		return err
+	case workspace.OpLaunch:
+		if strings.TrimSpace(step.App) == "" {
+			return callError(bridge.ErrorFailed, "app is required.")
+		}
+		if s.desktop.Apps == nil {
+			return unsupported("no app launcher")
+		}
+		return nil
 	case workspace.OpWait:
 		if step.Ms < 1 || step.Ms > workspace.MaximumWaitMs {
 			return callError(bridge.ErrorFailed, fmt.Sprintf("ms must be 1–%d.", workspace.MaximumWaitMs))
