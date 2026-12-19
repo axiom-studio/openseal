@@ -72,6 +72,10 @@ const (
 	PathLoopGrant   = "/loop/grant"
 	PathLoopSteps   = "/loop/steps"
 	PathLoopRelease = "/loop/release"
+	// PathLoopLiveFallback takes a LoopLiveFallback: the live session of a
+	// live run failed, so the run goes on as model steps. The host notes
+	// it in the chat; the run's frame and grant are standard from then on.
+	PathLoopLiveFallback = "/loop/live-fallback"
 	// PathApps takes the computer's installed apps (InstalledApps), sent
 	// when the bridge connects and again when they change, so a Run the
 	// person starts from it knows what it can open without looking.
@@ -121,6 +125,13 @@ const FeatureLoop = "loop"
 type LoopRequest struct {
 	RunID   string `json:"runId"`
 	LeaseID string `json:"leaseId"`
+}
+
+// LoopLiveFallback says why a live run's session failed: a live.Error code
+// (live_sessions_full, provider_unavailable, ...).
+type LoopLiveFallback struct {
+	LoopRequest
+	Code string `json:"code"`
 }
 
 // OpPresent is the one call that is not a machine operation: it hands files
