@@ -28,15 +28,49 @@ const (
 	settledBy = 0.5
 )
 
-// waitFor waits until an element matching step's target is on screen (or
-// gone, with step.Gone), reading the accessibility tree every waitPoll; no
-// screenshot is taken. Without a target it waits for the screen to change
-// and settle. When the tree cannot see the screen, the wait fails, so the
-// model takes a screenshot instead.
+// ocrPoll is how often wait_for reads the screen's text (OCR) again: a
+// recognition takes a few hundred milliseconds of the computer's time.
+const ocrPoll = 400 * time.Millisecond
+
+// checkWaitFor finds what would make a wait_for fail before it starts.
+func checkWaitFor(step workspace.ActStep) error {
+	switch {
+	case step.TimeoutMs < 0 || step.TimeoutMs > workspace.MaximumWaitForMs:
+		return callError(bridge.ErrorFailed, fmt.Sprintf("timeoutMs must be 1–%d.", workspace.MaximumWaitForMs))
+	case step.Target != nil && step.Window != "":
+		return callError(bridge.ErrorFailed, "wait_for takes target or window, not both.")
+	case len(step.Window) > workspace.MaximumWindowText:
+		return callError(bridge.ErrorFailed, fmt.Sprintf("window may be at most %d bytes.", workspace.MaximumWindowText))
+	case step.Until != "" && step.Until != workspace.UntilChange && step.Until != workspace.UntilSettle:
+		return callError(bridge.ErrorFailed, "until must be change or settle.")
+	case step.Until != "" && (step.Target != nil || step.Window != ""):
+		return callError(bridge.ErrorFailed, "until is for waiting on the screen itself, without target or window.")
+	case step.Gone && step.Target == nil && step.Window == "":
+		return callError(bridge.ErrorFailed, "gone needs the target or window to wait for.")
+	case step.Target != nil:
+		return checkTarget(*step.Target)
+	}
+	return nil
+}
+
+// waitFor waits until what step names happens: an element matching its
+// target on screen (or gone, with step.Gone), read from the accessibility
+// tree every waitPoll, or from the screen's text (OCR) when the tree
+// cannot see the screen; a window by its title or app; or, with neither,
+// the screen changing and settling (or only settling, Until settle). No
+// screenshot is taken for the model; the caller takes one at the end.
 func (s *screenControl) waitFor(ctx context.Context, step workspace.ActStep) error {
+	if err := checkWaitFor(step); err != nil {
+		return err
+	}
 	timeout := time.Duration(bounded(step.TimeoutMs, workspace.DefaultWaitForMs, 1, workspace.MaximumWaitForMs)) * time.Millisecond
 	deadline := time.Now().Add(timeout)
-	if step.Target == nil {
+	switch {
+	case step.Window != "":
+		return s.waitForWindow(ctx, step.Window, step.Gone, deadline, timeout)
+	case step.Target == nil && step.Until == workspace.UntilSettle:
+		return s.waitForSettle(ctx, deadline, timeout)
+	case step.Target == nil:
 		return s.waitForChange(ctx, deadline, timeout)
 	}
 	target := *step.Target
@@ -45,9 +79,12 @@ func (s *screenControl) waitFor(ctx context.Context, step workspace.ActStep) err
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
+		case err != nil && s.desktop.Text != nil && time.Now().Before(deadline):
+			// The tree can't say (no tree, or too slow): read the
+			// screen's text instead.
+			return s.waitForText(ctx, target, step.Gone, deadline, timeout)
 		case errors.Is(err, errAccessSlow):
-			// The tree can't say when the element shows: wait for the
-			// screen to change and settle instead.
+			// Nor can OCR: wait for the screen to change and settle.
 			return s.waitForChange(ctx, deadline, time.Until(deadline))
 		case err != nil && !time.Now().Before(deadline):
 			return waitedFor(target, step.Gone, timeout)
@@ -60,6 +97,84 @@ func (s *screenControl) waitFor(ctx context.Context, step workspace.ActStep) err
 		}
 		if !time.Now().Add(waitPoll).Before(deadline) {
 			return waitedFor(target, step.Gone, timeout)
+		}
+		if err := settle(ctx, waitPoll); err != nil {
+			return err
+		}
+	}
+}
+
+// waitForText waits until the screen's text, recognized in a picture of
+// the display the agent works on (OCR), has a line containing target's
+// text (or none, with gone). The role is not seen this way.
+func (s *screenControl) waitForText(ctx context.Context, target workspace.Target, gone bool, deadline time.Time, timeout time.Duration) error {
+	if s.desktop.Screen == nil {
+		return unsupported("no screen capture")
+	}
+	want := strings.ToLower(strings.TrimSpace(target.Text))
+	for {
+		shown, err := s.current(ctx)
+		if err != nil {
+			return err
+		}
+		width, height := fit(shown.area.Size(), workspace.ReadScreenshotEdge, workspace.ReadScreenshotEdge)
+		picture, err := s.desktop.Screen.Capture(ctx, shown.area, image.Pt(width, height))
+		if err != nil {
+			return err
+		}
+		lines, err := s.desktop.Text.ReadText(ctx, picture)
+		if errors.Is(err, desktop.ErrNoOCR) {
+			return s.waitForChange(ctx, deadline, time.Until(deadline))
+		}
+		if err != nil {
+			return err
+		}
+		found := false
+		for _, line := range lines {
+			if strings.Contains(strings.ToLower(line.Text), want) {
+				found = true
+				break
+			}
+		}
+		if found != gone {
+			return nil
+		}
+		if !time.Now().Add(ocrPoll).Before(deadline) {
+			return waitedFor(target, gone, timeout)
+		}
+		if err := settle(ctx, ocrPoll); err != nil {
+			return err
+		}
+	}
+}
+
+// waitForWindow waits until a window whose title or app contains name is
+// on the screen (or none is, with gone), from the desktop's list of
+// windows.
+func (s *screenControl) waitForWindow(ctx context.Context, name string, gone bool, deadline time.Time, timeout time.Duration) error {
+	// The call holds the screen's lock already: read the desktop's list
+	// directly (screenControl.windows takes the lock).
+	if s.desktop.Windows == nil {
+		return unsupported("no list of windows")
+	}
+	want := strings.ToLower(strings.TrimSpace(name))
+	for {
+		windows, err := s.desktop.Windows.Windows(ctx)
+		if err != nil {
+			return err
+		}
+		found := false
+		for _, window := range windows {
+			if strings.Contains(strings.ToLower(window.Title), want) || strings.Contains(strings.ToLower(window.App), want) {
+				found = true
+				break
+			}
+		}
+		if found != gone {
+			return nil
+		}
+		if !time.Now().Add(waitPoll).Before(deadline) {
+			return waitedFor(workspace.Target{Text: name, Role: "window"}, gone, timeout)
 		}
 		if err := settle(ctx, waitPoll); err != nil {
 			return err
@@ -104,25 +219,64 @@ func waitedFor(target workspace.Target, gone bool, timeout time.Duration) error 
 	return callError(bridge.ErrorTimeout, fmt.Sprintf("Waited %g s for %s and %s.", timeout.Seconds(), what, outcome))
 }
 
-// waitForChange waits until the display the agent works on changes and
-// then holds still, comparing small frames every waitPoll. A screen that
-// changed but is still moving at the deadline (a video, a spinner) counts
-// as changed.
-func (s *screenControl) waitForChange(ctx context.Context, deadline time.Time, timeout time.Duration) error {
+// changeFrames captures small frames of the display the agent works on,
+// cheap to compare.
+func (s *screenControl) changeFrames(ctx context.Context) (func() (*image.RGBA, error), error) {
 	if s.desktop.Screen == nil {
-		return unsupported("no screen capture")
+		return nil, unsupported("no screen capture")
 	}
 	shown, err := s.current(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	width, height := fit(shown.area.Size(), changeFrame, changeFrame)
-	frame := func() (*image.RGBA, error) {
+	return func() (*image.RGBA, error) {
 		picture, err := s.desktop.Screen.Capture(ctx, shown.area, image.Pt(width, height))
 		if err != nil {
 			return nil, err
 		}
 		return asRGBA(scaleTo(picture, width, height)), nil
+	}, nil
+}
+
+// waitForSettle waits until the display holds still: two small frames in
+// a row, waitPoll apart, that look the same. One still moving at the
+// deadline (a video, a spinner) is a timeout.
+func (s *screenControl) waitForSettle(ctx context.Context, deadline time.Time, timeout time.Duration) error {
+	frame, err := s.changeFrames(ctx)
+	if err != nil {
+		return err
+	}
+	previous, err := frame()
+	if err != nil {
+		return err
+	}
+	for {
+		if !time.Now().Add(waitPoll).Before(deadline) {
+			return callError(bridge.ErrorTimeout, fmt.Sprintf("Waited %g s and the screen kept changing.", timeout.Seconds()))
+		}
+		if err := settle(ctx, waitPoll); err != nil {
+			return err
+		}
+		next, err := frame()
+		if err != nil {
+			return err
+		}
+		if difference(previous, next) < settledBy {
+			return nil
+		}
+		previous = next
+	}
+}
+
+// waitForChange waits until the display the agent works on changes and
+// then holds still, comparing small frames every waitPoll. A screen that
+// changed but is still moving at the deadline (a video, a spinner) counts
+// as changed.
+func (s *screenControl) waitForChange(ctx context.Context, deadline time.Time, timeout time.Duration) error {
+	frame, err := s.changeFrames(ctx)
+	if err != nil {
+		return err
 	}
 	first, err := frame()
 	if err != nil {

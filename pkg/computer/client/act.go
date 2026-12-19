@@ -145,16 +145,10 @@ func (s *screenControl) checkStep(ctx context.Context, step workspace.ActStep) e
 		}
 		return nil
 	case workspace.OpWaitFor:
-		if step.TimeoutMs < 0 || step.TimeoutMs > workspace.MaximumWaitForMs {
-			return callError(bridge.ErrorFailed, fmt.Sprintf("timeoutMs must be 1–%d.", workspace.MaximumWaitForMs))
-		}
 		if step.Text != "" {
 			return callError(bridge.ErrorFailed, `wait_for names its element in target, such as {"op": "wait_for", "target": {"text": "Inbox"}}.`)
 		}
-		if step.Target != nil {
-			return checkTarget(*step.Target)
-		}
-		return nil
+		return checkWaitFor(step)
 	}
 	return callError(bridge.ErrorFailed, fmt.Sprintf("op must be one of %s.", strings.Join(workspace.ActStepOps, ", ")))
 }

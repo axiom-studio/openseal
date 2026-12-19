@@ -20,7 +20,7 @@ import (
 // text and schemas come from pkg/workspace, so a change there is one too.
 const (
 	SkillID      = "openseal.computer"
-	SkillVersion = "1.10.0"
+	SkillVersion = "1.11.0"
 
 	// ListComputers is the only computer-only action; the host answers it.
 	ListComputers = "list_computers"
@@ -293,7 +293,7 @@ func booleanProperty() map[string]interface{} { return map[string]interface{}{"t
 
 func computerProperty() map[string]interface{} {
 	return map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 128,
-		"description": "The computer's name, from the run context or list_computers. Leave it out to act on the computer the person is talking from. Otherwise it is required for changes and commands when the person has more than one computer; reads without it use the person's default computer, or their only one online."}
+		"description": "Leave out for the computer the person is talking from; else its name (run context or list_computers), needed for changes when they have several."}
 }
 
 // artifactRefs is the files present copied into the chat, with their chat

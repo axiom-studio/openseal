@@ -40,7 +40,7 @@ func TestDesktopOperationsDescribeCoordinatesForTheModel(t *testing.T) {
 		if operation.Op != DesktopOps[i] {
 			t.Errorf("operation %d = %s, want %s", i, operation.Op, DesktopOps[i])
 		}
-		if !strings.HasPrefix(operation.Description, ComputerPreamble) {
+		if !strings.HasPrefix(operation.Description, desktopPreamble) {
 			t.Errorf("%s must say it acts on the person's computer", operation.Op)
 		}
 		if operation.Reads != DesktopOpReads(operation.Op) || operation.Repeatable == operation.Reads {
@@ -79,8 +79,8 @@ func TestScreenTreeDescriptionsSayWhatToDoWithoutATree(t *testing.T) {
 	if text := desktopDescription(OpReadScreen); !strings.Contains(text, "exposes no tree, don't call it again for that app: use screenshots") {
 		t.Errorf("read_screen = %q", text)
 	}
-	if text := desktopDescription(OpAct); !strings.Contains(text, "exposes no accessibility tree") || !strings.Contains(text, "take a screenshot") {
-		t.Errorf("act = %q", text)
+	if text := desktopDescription(OpWaitFor); !strings.Contains(text, "OCR") || !strings.Contains(text, "no tree") {
+		t.Errorf("wait_for = %q", text)
 	}
 }
 
@@ -91,7 +91,7 @@ func TestClickNamesAnElementInsteadOfAPoint(t *testing.T) {
 	for _, operation := range operations {
 		properties := operation.InputSchema["properties"].(map[string]interface{})
 		_, hasTarget := properties["target"]
-		if hasTarget != (operation.Op == OpClick) {
+		if hasTarget != (operation.Op == OpClick || operation.Op == OpWaitFor) {
 			t.Errorf("%s: target offered = %v", operation.Op, hasTarget)
 		}
 		if operation.Op != OpClick {
@@ -110,7 +110,12 @@ func TestClickNamesAnElementInsteadOfAPoint(t *testing.T) {
 			t.Errorf("target schema = %v", target)
 		}
 	}
-	act := operations[len(operations)-1]
+	var act MachineOperation
+	for _, operation := range operations {
+		if operation.Op == OpAct {
+			act = operation
+		}
+	}
 	step := act.InputSchema["properties"].(map[string]interface{})["steps"].(map[string]interface{})["items"].(map[string]interface{})["properties"].(map[string]interface{})
 	if _, ok := step["target"]; !ok {
 		t.Error("act steps must take a target")
@@ -133,7 +138,7 @@ func TestOnlyClickAndKeyCanBeMarkedConsequential(t *testing.T) {
 			continue
 		}
 		description, _ := property["description"].(string)
-		if property["type"] != "boolean" || !strings.Contains(description, "sends a message") || !strings.Contains(description, "cancel") {
+		if property["type"] != "boolean" || !strings.Contains(description, "sends") || !strings.Contains(description, "cancel") {
 			t.Errorf("%s: consequential must be a boolean that says when to set it and what the person gets: %v", operation.Op, property)
 		}
 		required, _ := operation.InputSchema["required"].([]interface{})
@@ -157,7 +162,7 @@ func TestInputActionsOfferTheScreenshotAfterThem(t *testing.T) {
 			}
 			continue
 		}
-		if !offered || !returned || !strings.Contains(operation.Description, "screenshot of the screen after it") {
+		if offered == (operation.Op == OpWaitFor) || !returned || !strings.Contains(operation.Description, "screenshot") {
 			t.Errorf("%s: screenshot offered %v, returned %v, described %q", operation.Op, offered, returned, operation.Description)
 		}
 		for _, key := range []string{"display", "view"} {
@@ -193,11 +198,16 @@ func TestRegionsAndCoordinatesStayInTheFullScreenshot(t *testing.T) {
 
 func TestActTellsTheModelWhenToUseIt(t *testing.T) {
 	operations := DesktopOperations(ComputerTarget("computer", map[string]interface{}{"type": "string"}))
-	act := operations[len(operations)-1]
+	var act MachineOperation
+	for _, operation := range operations {
+		if operation.Op == OpAct {
+			act = operation
+		}
+	}
 	if act.Op != OpAct || act.Reads {
 		t.Fatalf("last operation = %s", act.Op)
 	}
-	for _, phrase := range []string{"in one go", "in order", "same turn run at the same time", "consequential", "stop at the first that fails", "wait_for its window"} {
+	for _, phrase := range []string{"in one call", "in order", "in one response run at the same time", "consequential", "stop at the first that fails", "wait_for its window"} {
 		if !strings.Contains(act.Description, phrase) {
 			t.Errorf("act description lacks %q: %s", phrase, act.Description)
 		}
@@ -212,10 +222,10 @@ func TestActTellsTheModelWhenToUseIt(t *testing.T) {
 	}
 }
 
-// screenshot, read_screen and act tell the model to read text, not zoom
+// screenshot and read_screen tell the model to read text, not zoom
 // into strip after strip.
 func TestDesktopDescriptionsSayHowToReadTheScreen(t *testing.T) {
-	for _, op := range []string{OpScreenshot, OpReadScreen, OpAct} {
+	for _, op := range []string{OpScreenshot, OpReadScreen} {
 		if !strings.Contains(desktopDescription(op), ReadingRule) {
 			t.Errorf("%s description misses the reading rule", op)
 		}

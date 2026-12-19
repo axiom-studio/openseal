@@ -431,6 +431,12 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 			return nil, err
 		}
 		return s.after(ctx, in.Screenshot), nil
+	case workspace.OpWaitFor:
+		var in workspace.WaitForInput
+		if err := decodeArgs(call, &in); err != nil {
+			return nil, err
+		}
+		return s.waitAndLook(ctx, in)
 	case workspace.OpLaunch:
 		var in workspace.LaunchInput
 		if err := decodeArgs(call, &in); err != nil {
@@ -494,6 +500,25 @@ func (s *screenControl) after(ctx context.Context, screenshot *bool) workspace.D
 	s.remember(display, fp)
 	result.ScreenshotResult = &shot
 	return result
+}
+
+// waitAndLook answers wait_for: it waits on the computer (waitFor), then
+// answers with one screenshot, as an input action does. Running out of
+// time is no failure of the call: success false and error say what did
+// not happen, and the picture shows the screen as it is.
+func (s *screenControl) waitAndLook(ctx context.Context, in workspace.WaitForInput) (workspace.DesktopActionResult, error) {
+	started := time.Now()
+	err := s.waitFor(ctx, in.Step())
+	var timedOut *bridge.CallError
+	if err != nil && (!errors.As(err, &timedOut) || timedOut.Code != bridge.ErrorTimeout || ctx.Err() != nil) {
+		return workspace.DesktopActionResult{}, err
+	}
+	result := s.after(ctx, nil)
+	result.WaitedMs = int(time.Since(started).Milliseconds())
+	if err != nil {
+		result.Success, result.Error = false, timedOut.Message
+	}
+	return result, nil
 }
 
 // bounded is a size argument: fallback when absent, within minimum and

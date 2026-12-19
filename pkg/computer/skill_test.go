@@ -30,11 +30,11 @@ func TestSkillDefinitionRegistersWithPolicies(t *testing.T) {
 	if err := catalog.Register(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
-	if d.ID != "openseal.computer" || d.Version != "1.10.0" || d.Name != "Computers" || d.Icon != "computer" || d.Category != "integrations" ||
-		d.Transport.Kind != "tool" || d.Transport.Endpoint != SkillID || d.BindingTools != nil || len(d.Actions) != len(Actions()) || len(Actions()) != 20 {
+	if d.ID != "openseal.computer" || d.Version != "1.11.0" || d.Name != "Computers" || d.Icon != "computer" || d.Category != "integrations" ||
+		d.Transport.Kind != "tool" || d.Transport.Endpoint != SkillID || d.BindingTools != nil || len(d.Actions) != len(Actions()) || len(Actions()) != 21 {
 		t.Fatalf("definition = %#v", d)
 	}
-	for _, name := range []string{ListComputers, ListDirectory, ReadFile, SearchFiles, Present, Screenshot, ReadScreen} {
+	for _, name := range []string{ListComputers, ListDirectory, ReadFile, SearchFiles, Present, Screenshot, ReadScreen, workspace.OpWaitFor} {
 		action := d.Actions[name]
 		if !Reads(name) || action.SideEffect != skill.SideEffectRead || action.Risk != skill.RiskLevelRead || action.AlwaysReview() {
 			t.Errorf("%s must be a read", name)

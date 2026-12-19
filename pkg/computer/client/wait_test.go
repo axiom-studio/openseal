@@ -153,3 +153,109 @@ func TestWaitForChecksItsTimeout(t *testing.T) {
 		t.Fatalf("act = %+v, events %v", result.Error, fake.events)
 	}
 }
+
+// ocrScreen is a changingScreen with no accessibility tree whose text,
+// read by OCR, is texts[i] on the i-th reading (the last one stays).
+type ocrScreen struct {
+	*changingScreen
+	texts []string
+	read  int
+}
+
+func (o *ocrScreen) ReadText(context.Context, image.Image) ([]desktop.TextLine, error) {
+	text := o.texts[min(o.read, len(o.texts)-1)]
+	o.read++
+	return []desktop.TextLine{{Text: text, Bounds: image.Rect(0, 0, 40, 10)}}, nil
+}
+
+// changingWindows lists windows[i] on the i-th call (the last one stays).
+type changingWindows struct {
+	windows [][]desktop.Window
+	calls   int
+}
+
+func (l *changingWindows) Windows(context.Context) ([]desktop.Window, error) {
+	list := l.windows[min(l.calls, len(l.windows)-1)]
+	l.calls++
+	return list, nil
+}
+
+func newWaitScreen(screen *changingScreen, text TextReader, windows Windows) *screenControl {
+	screen.fakeDesktop = &fakeDesktop{displays: []desktop.Display{{Bounds: image.Rect(0, 0, 1600, 1000), Primary: true}}}
+	return newScreenControl(func() (Desktop, error) {
+		return Desktop{Screen: screen, Input: screen.fakeDesktop, Reader: screen, Text: text, Windows: windows}, nil
+	}, nil)
+}
+
+func waitResult(t *testing.T, s *screenControl, args map[string]any) workspace.DesktopActionResult {
+	t.Helper()
+	result := desktopCall(t, s, workspace.OpWaitFor, args)
+	if !result.OK {
+		t.Fatalf("wait_for failed: %+v", result.Error)
+	}
+	var out workspace.DesktopActionResult
+	if err := json.Unmarshal(result.Result, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// Without a tree, a text is read from the screen (OCR) until it shows; the
+// call answers with one screenshot.
+func TestWaitForActionReadsTheScreensTextWithoutATree(t *testing.T) {
+	screen := &changingScreen{}
+	ocr := &ocrScreen{changingScreen: screen, texts: []string{"Loading…", "Loading…", "Download complete"}}
+	out := waitResult(t, newWaitScreen(screen, ocr, nil), map[string]any{"target": map[string]any{"text": "download complete"}})
+	if !out.Success || out.ScreenshotResult == nil || ocr.read != 3 {
+		t.Fatalf("wait_for = %+v after %d readings; want success with a screenshot after the third", out, ocr.read)
+	}
+}
+
+func TestWaitForActionWaitsForAWindowToAppearAndGo(t *testing.T) {
+	windows := &changingWindows{windows: [][]desktop.Window{{{App: "kitty", Title: "~"}}, {{App: "kitty"}, {App: "Spotify", Title: "Spotify Premium"}}}}
+	out := waitResult(t, newWaitScreen(&changingScreen{}, nil, windows), map[string]any{"window": "spotify"})
+	if !out.Success || windows.calls != 2 {
+		t.Fatalf("wait_for = %+v after %d lists", out, windows.calls)
+	}
+	gone := &changingWindows{windows: [][]desktop.Window{{{App: "Firefox", Title: "Save As"}}, {{App: "Firefox", Title: "Inbox"}}}}
+	out = waitResult(t, newWaitScreen(&changingScreen{}, nil, gone), map[string]any{"window": "save as", "gone": true})
+	if !out.Success {
+		t.Fatalf("wait_for gone = %+v", out)
+	}
+}
+
+// Running out of time is an answer, not a failed call: success false,
+// what did not happen, and the screen as it is.
+func TestWaitForActionThatRunsOutOfTimeShowsTheScreen(t *testing.T) {
+	windows := &changingWindows{windows: [][]desktop.Window{{{App: "kitty"}}}}
+	out := waitResult(t, newWaitScreen(&changingScreen{}, nil, windows), map[string]any{"window": "Spotify", "timeoutMs": 300})
+	if out.Success || out.ScreenshotResult == nil || !strings.Contains(out.Error, "Waited 0.3 s for 'Spotify' (window) and it didn't appear.") {
+		t.Fatalf("wait_for = %+v", out)
+	}
+}
+
+func TestWaitForSettleWaitsOnlyForTheScreenToHoldStill(t *testing.T) {
+	// A still screen has settled at once: no change needed first.
+	still := &changingScreen{frames: []uint8{40}}
+	if out := waitResult(t, newWaitScreen(still, nil, nil), map[string]any{"until": "settle"}); !out.Success {
+		t.Fatalf("still screen = %+v", out)
+	}
+	moving := &changingScreen{frames: []uint8{0, 60, 120, 180, 240, 30, 90, 150, 210}}
+	out := waitResult(t, newWaitScreen(moving, nil, nil), map[string]any{"until": "settle", "timeoutMs": 500})
+	if out.Success || !strings.Contains(out.Error, "the screen kept changing") {
+		t.Fatalf("moving screen = %+v", out)
+	}
+}
+
+func TestWaitForRefusesMixedArguments(t *testing.T) {
+	for _, args := range []map[string]any{
+		{"target": map[string]any{"text": "x"}, "window": "y"},
+		{"until": "settle", "window": "y"},
+		{"until": "soon"},
+		{"gone": true},
+	} {
+		if result := desktopCall(t, newWaitScreen(&changingScreen{}, nil, nil), workspace.OpWaitFor, args); result.OK {
+			t.Errorf("wait_for %v was accepted", args)
+		}
+	}
+}
