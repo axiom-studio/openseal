@@ -58,10 +58,6 @@ func call(ctx context.Context, conn *dbus.Conn, ref object, timeout time.Duratio
 	return conn.Object(ref.Name, ref.Path).CallWithContext(ctx, method, 0, args...)
 }
 
-func property(conn *dbus.Conn, ref object, name string) (dbus.Variant, error) {
-	return conn.Object(ref.Name, ref.Path).GetProperty(name)
-}
-
 // Press runs the element's click action, or its first action when none
 // is named as one.
 func (Elements) Press(ctx context.Context, node desktop.Node) error {
@@ -78,10 +74,18 @@ func (Elements) Press(ctx context.Context, node desktop.Node) error {
 	if index < 0 {
 		return noAction("it has no actions", nil)
 	}
+	// Out of time before the action was asked for: nothing was done, so
+	// the caller may still use the pointer.
+	if err := ctx.Err(); err != nil {
+		return noAction("the accessibility tree did not answer in time", err)
+	}
+	// Asked for, the action counts as done even when its answer is late
+	// (an action that opens a modal dialog answers once it closes), so the
+	// caller never does it a second time with the pointer.
 	var done bool
-	err = call(ctx, conn, ref, actionTimeout, ifaceAction+".DoAction", int32(index)).Store(&done)
+	err = call(context.WithoutCancel(ctx), conn, ref, actionTimeout, ifaceAction+".DoAction", int32(index)).Store(&done)
 	switch {
-	case errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil:
+	case errors.Is(err, context.DeadlineExceeded):
 		return nil
 	case err != nil:
 		return fmt.Errorf("press the element: %w", err)
@@ -130,7 +134,7 @@ func (Elements) Insert(ctx context.Context, node desktop.Node, text string) erro
 	}
 	defer conn.Close()
 	at := int32(-1)
-	if v, err := property(conn, ref, ifaceText+".CaretOffset"); err == nil {
+	if v, err := getProperty(ctx, conn, ref, ifaceText+".CaretOffset"); err == nil {
 		at, _ = v.Value().(int32)
 	}
 	var start, end int32
@@ -142,7 +146,7 @@ func (Elements) Insert(ctx context.Context, node desktop.Node, text string) erro
 		at = start
 	}
 	if at < 0 {
-		v, err := property(conn, ref, ifaceText+".CharacterCount")
+		v, err := getProperty(ctx, conn, ref, ifaceText+".CharacterCount")
 		if err != nil {
 			return noAction("it has no text", err)
 		}

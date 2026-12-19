@@ -575,7 +575,8 @@ func desktopDescription(op string) string {
 			"nodes are the elements to act on (buttons, links, fields, items), each with its role, name, value and centre (no position where the computer cannot place them). " +
 			"It is how to read messages, chats, pages and documents. " + ReadingRule + " " +
 			"It is also cheaper than a screenshot for finding buttons, fields and links. " +
-			"Some apps expose little or no tree: when it fails because the focused app exposes no tree, don't call it again for that app: use screenshots, with text true to read them."
+			"Some apps expose little or no tree: when it fails because the focused app exposes no tree, don't call it again for that app: use screenshots, with text true to read them. " +
+			"When the tree doesn't answer in time, it returns the text recognized in a picture of the screen instead (note says so), its lines as nodes."
 	case OpClick:
 		return "Click on the person's screen: an element by what it says with target, or a point with x and y. " + targetSentence +
 			"Otherwise " + pointSentence + "Set clicks to 2 for a double click and 3 to select a line; hold modifiers such as cmd or shift while clicking."

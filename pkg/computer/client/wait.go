@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/draw"
@@ -44,6 +45,10 @@ func (s *screenControl) waitFor(ctx context.Context, step workspace.ActStep) err
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
+		case errors.Is(err, errAccessSlow):
+			// The tree can't say when the element shows: wait for the
+			// screen to change and settle instead.
+			return s.waitForChange(ctx, deadline, time.Until(deadline))
 		case err != nil && !time.Now().Before(deadline):
 			return waitedFor(target, step.Gone, timeout)
 		case err != nil:
@@ -64,12 +69,9 @@ func (s *screenControl) waitFor(ctx context.Context, step workspace.ActStep) err
 
 // readTree reads every window's tree, giving up at deadline.
 func (s *screenControl) readTree(ctx context.Context, deadline time.Time) (desktop.Tree, error) {
-	if s.desktop.Reader == nil {
-		return desktop.Tree{}, unsupported("no accessibility tree")
-	}
 	limited, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	return s.desktop.Reader.Tree(limited, true, workspace.MaximumScreenNodes)
+	return s.tree(limited, true, workspace.MaximumScreenNodes)
 }
 
 // onScreen reports whether tree has an element whose name or value

@@ -69,3 +69,48 @@ func (s *screenControl) recognize(ctx context.Context, picture image.Image, area
 	}
 	return lines, "", nil
 }
+
+// recognizedRole is the role of a line of text read_screen recognized in
+// a screenshot instead of reading the tree: listed in nodes, with where
+// it is, since it may be what to click.
+const recognizedRole = "recognized text"
+
+// recognizedNote says read_screen's text came from OCR.
+const recognizedNote = "The accessibility tree did not answer in time, so this is the text recognized in a picture of the screen (OCR): " +
+	"each node is a line of it, with no role, and the window's elements are not listed."
+
+// recognizedTree is the text recognized in a picture of the display shown
+// shows, as a tree of lines placed on the screen, for read_screen when the
+// accessibility tree can't be read. The picture is taken at the screen's
+// own size, so small text reads well, and never replaces the last full
+// screenshot coordinates are in.
+func (s *screenControl) recognizedTree(ctx context.Context, shown view) (desktop.Tree, error) {
+	started := time.Now()
+	picture, err := s.desktop.Screen.Capture(ctx, shown.area, shown.area.Size())
+	if err != nil {
+		return desktop.Tree{}, err
+	}
+	steptiming.Since(ctx, "capture", started)
+	read := time.Now()
+	found, err := s.desktop.Text.ReadText(ctx, picture)
+	steptiming.Since(ctx, "ocr", read)
+	if errors.Is(err, desktop.ErrNoOCR) {
+		return desktop.Tree{}, errAccessSlow
+	}
+	if err != nil {
+		return desktop.Tree{}, err
+	}
+	bounds, area := picture.Bounds(), shown.area
+	toScreen := func(at image.Point) image.Point {
+		at = at.Sub(bounds.Min)
+		return image.Pt(area.Min.X+at.X*area.Dx()/max(1, bounds.Dx()), area.Min.Y+at.Y*area.Dy()/max(1, bounds.Dy()))
+	}
+	tree := desktop.Tree{Nodes: make([]desktop.Node, 0, len(found))}
+	for _, line := range found {
+		if text := cleanText(line.Text); text != "" {
+			tree.Nodes = append(tree.Nodes, desktop.Node{Role: recognizedRole, Name: text,
+				Bounds: image.Rectangle{Min: toScreen(line.Bounds.Min), Max: toScreen(line.Bounds.Max)}})
+		}
+	}
+	return tree, nil
+}

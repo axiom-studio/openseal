@@ -224,6 +224,17 @@ func (r *reader) call(ref object, method string, args ...interface{}) *dbus.Call
 	return r.conn.Object(ref.Name, ref.Path).CallWithContext(ctx, method, 0, args...)
 }
 
+// getProperty reads a property within ctx and callTimeout: an app that
+// stopped answering must not hold the caller.
+func getProperty(ctx context.Context, conn *dbus.Conn, ref object, name string) (dbus.Variant, error) {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	iface, prop := name[:strings.LastIndexByte(name, '.')], name[strings.LastIndexByte(name, '.')+1:]
+	var value dbus.Variant
+	err := conn.Object(ref.Name, ref.Path).CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, iface, prop).Store(&value)
+	return value, err
+}
+
 func (r *reader) children(ref object) ([]object, error) {
 	var children []object
 	err := r.call(ref, ifaceAccessible+".GetChildren").Store(&children)
@@ -231,7 +242,7 @@ func (r *reader) children(ref object) ([]object, error) {
 }
 
 func (r *reader) name(ref object) string {
-	value, err := r.conn.Object(ref.Name, ref.Path).GetProperty(ifaceAccessible + ".Name")
+	value, err := getProperty(r.ctx, r.conn, ref, ifaceAccessible+".Name")
 	if err != nil {
 		return ""
 	}

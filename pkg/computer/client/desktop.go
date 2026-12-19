@@ -165,6 +165,9 @@ type screenControl struct {
 	read map[string]uint64
 	// lent is the person's pointer while a move left it hovering.
 	lent *lent
+	// reads and acts rest the accessibility tree's reads and element
+	// actions after one ran out of time (accessibility.go).
+	reads, acts accessGate
 }
 
 func newScreenControl(open func() (Desktop, error), confirm Confirmer) *screenControl {
@@ -737,13 +740,24 @@ func (s *screenControl) readScreen(ctx context.Context, in workspace.ReadScreenI
 	if err != nil {
 		return workspace.ReadScreenResult{}, err
 	}
-	tree, err := s.desktop.Reader.Tree(ctx, in.Scope == workspace.ScopeScreen, bounded(in.MaxNodes, workspace.DefaultScreenNodes, 1, workspace.MaximumScreenNodes))
+	tree, err := s.tree(ctx, in.Scope == workspace.ScopeScreen, bounded(in.MaxNodes, workspace.DefaultScreenNodes, 1, workspace.MaximumScreenNodes))
+	fellBack := ""
+	if errors.Is(err, errAccessSlow) && s.desktop.Text != nil && s.desktop.Screen != nil {
+		// The same call reads the screen's text another way, so the
+		// model needs no step to ask for it.
+		tree, err = s.recognizedTree(ctx, shown)
+		fellBack = recognizedNote
+	}
 	if err != nil {
 		return workspace.ReadScreenResult{}, err
 	}
 	text, lines, cut := screenText(tree, shown, workspace.ScreenTextLimit)
+	note := screenNote(tree, lines, cut)
+	if fellBack != "" {
+		note = strings.TrimSpace(fellBack + " " + note)
+	}
 	result := workspace.ReadScreenResult{App: clip(tree.App), Window: clip(tree.Window), Text: text, Truncated: tree.Truncated,
-		Note: screenNote(tree, lines, cut), Nodes: make([]workspace.ScreenNode, 0, len(tree.Nodes)), Width: shown.width, Height: shown.height,
+		Note: note, Nodes: make([]workspace.ScreenNode, 0, len(tree.Nodes)), Width: shown.width, Height: shown.height,
 		Scale: math.Round(shown.scale()*1000) / 1000}
 	for _, n := range tree.Nodes {
 		// Plain text is in text already, and elements that say nothing
@@ -881,6 +895,7 @@ func (s *screenControl) press(ctx context.Context, in workspace.PointerInput, wh
 	s.pointAt(ctx, at)
 	s.pointPress(true)
 	defer s.pointPress(false)
+	started := time.Now()
 	if s.desktop.Clicker != nil {
 		release, err := s.hold(ctx, modifiers)
 		if err != nil {
@@ -889,9 +904,11 @@ func (s *screenControl) press(ctx context.Context, in workspace.PointerInput, wh
 		err = s.desktop.Clicker.ClickAt(ctx, at, which, clicks)
 		release()
 		if !errors.Is(err, desktop.ErrNoAction) {
+			s.logClick("clicker", started)
 			return err
 		}
 	}
+	defer s.logClick("pointer", started)
 	return s.withPointer(ctx, at, at, func() error {
 		if err := settle(ctx, 20*time.Millisecond); err != nil {
 			return err

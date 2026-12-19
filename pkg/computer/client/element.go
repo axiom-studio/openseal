@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
@@ -62,8 +63,10 @@ func (s *screenControl) clickElement(ctx context.Context, in workspace.PointerIn
 	if c.placed() {
 		s.pointAt(ctx, c.centre())
 	}
-	err := act(ctx, c.node)
+	started := time.Now()
+	err := s.onElement(ctx, act, c.node)
 	if err == nil {
+		s.logClick("accessibility", started)
 		s.pointPress(true)
 		s.pointPress(false)
 		return nil
@@ -74,6 +77,7 @@ func (s *screenControl) clickElement(ctx context.Context, in workspace.PointerIn
 	if !c.placed() {
 		return unplacedError(c)
 	}
+	s.logClickFallback(err, started)
 	return s.press(ctx, in, which, c.centre())
 }
 
@@ -93,7 +97,9 @@ func (s *screenControl) typeInto(ctx context.Context, target workspace.Target, i
 			s.pointAt(ctx, c.centre())
 		}
 		if !strings.ContainsAny(in.Text, "\n\r\t") {
-			err := s.desktop.Elements.Insert(ctx, c.node, in.Text)
+			err := s.onElement(ctx, func(ctx context.Context, node desktop.Node) error {
+				return s.desktop.Elements.Insert(ctx, node, in.Text)
+			}, c.node)
 			if !errors.Is(err, desktop.ErrNoAction) {
 				return err
 			}
@@ -101,7 +107,7 @@ func (s *screenControl) typeInto(ctx context.Context, target workspace.Target, i
 		// Keys go to the focused window, so focusing an element of another
 		// one would type them elsewhere: that takes a click.
 		if c.focused {
-			err := s.desktop.Elements.Focus(ctx, c.node)
+			err := s.onElement(ctx, s.desktop.Elements.Focus, c.node)
 			if err == nil {
 				if err := settle(ctx, stepPause); err != nil {
 					return err

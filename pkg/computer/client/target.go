@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"sort"
@@ -74,10 +75,14 @@ func (s *screenControl) locate(ctx context.Context, target workspace.Target) (ca
 	if err != nil {
 		return candidate{}, "", err
 	}
-	focused, focusErr := s.desktop.Reader.Tree(ctx, false, workspace.MaximumScreenNodes)
+	focused, focusErr := s.tree(ctx, false, workspace.MaximumScreenNodes)
+	if errors.Is(focusErr, errAccessSlow) {
+		return candidate{}, "", callError(bridge.ErrorFailed, "Elements can't be found by name right now: "+errAccessSlow.Error()+
+			". Take a screenshot (with text true to read it) and click x and y.")
+	}
 	matches, unplaced := matching(focused, target, shown.area, true)
 	if len(matches) == 0 {
-		every, err := s.desktop.Reader.Tree(ctx, true, workspace.MaximumScreenNodes)
+		every, err := s.tree(ctx, true, workspace.MaximumScreenNodes)
 		if err != nil && focusErr != nil {
 			return candidate{}, "", focusErr
 		}
