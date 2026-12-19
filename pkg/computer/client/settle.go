@@ -136,6 +136,17 @@ func (s *screenControl) frame(ctx context.Context, area image.Rectangle, width, 
 	return scaled, fingerprintOf(scaled, s.overlaysIn(area, width, height)), nil
 }
 
+// sharpFrame is frame from a capture at the screen's own size, and that
+// capture: text is recognized in it.
+func (s *screenControl) sharpFrame(ctx context.Context, area image.Rectangle, width, height int) (*image.RGBA, fingerprint, image.Image, error) {
+	sharp, err := s.desktop.Screen.Capture(ctx, area, area.Size())
+	if err != nil {
+		return nil, fingerprint{}, nil, err
+	}
+	scaled := asRGBA(scaleTo(sharp, width, height))
+	return scaled, fingerprintOf(scaled, s.overlaysIn(area, width, height)), sharp, nil
+}
+
 // settledFrame is frame once the screen holds still after an input
 // action (see settleFirst), and how many frames that took.
 func (s *screenControl) settledFrame(ctx context.Context, area image.Rectangle, width, height int) (*image.RGBA, fingerprint, int, error) {

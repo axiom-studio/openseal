@@ -482,10 +482,10 @@ func TestScreenshotAfterARegionShowsTheWholeDisplay(t *testing.T) {
 	}
 }
 
-// A screenshot taken to read is the display at its full resolution; the
-// screenshots after input actions stay at the size of the last one taken
-// to act.
-func TestReadingScreenshotIsFullResolutionAndActionsStaySmall(t *testing.T) {
+// A screenshot taken to read is the display at up to ReadScreenshotEdge,
+// or at its full resolution when asked; the screenshots after input
+// actions stay at the size of the last one taken to act.
+func TestReadingScreenshotIsLargerAndActionsStaySmall(t *testing.T) {
 	s, _ := newFakeScreen()
 	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
 	result := desktopCall(t, s, workspace.OpScreenshot, map[string]any{"purpose": workspace.PurposeRead})
@@ -494,8 +494,13 @@ func TestReadingScreenshotIsFullResolutionAndActionsStaySmall(t *testing.T) {
 	}
 	var shot workspace.ScreenshotResult
 	_ = json.Unmarshal(result.Result, &shot)
-	if shot.Width != 2048 || shot.Height != 1280 || shot.Scale != 1 || shot.View != workspace.ViewFull {
+	if shot.Width != workspace.ReadScreenshotEdge || shot.Height != 1000 || shot.View != workspace.ViewFull {
 		t.Fatalf("read screenshot = %dx%d scale %v view %s", shot.Width, shot.Height, shot.Scale, shot.View)
+	}
+	result = desktopCall(t, s, workspace.OpScreenshot, map[string]any{"purpose": workspace.PurposeRead, "maxWidth": 4096, "maxHeight": 4096})
+	_ = json.Unmarshal(result.Result, &shot)
+	if shot.Width != 2048 || shot.Height != 1280 || shot.Scale != 1 {
+		t.Fatalf("full-resolution read screenshot = %dx%d scale %v", shot.Width, shot.Height, shot.Scale)
 	}
 	result = desktopCall(t, s, workspace.OpKey, map[string]any{"keys": "pagedown"})
 	var after workspace.DesktopActionResult
@@ -527,8 +532,9 @@ func newFakeScreenWithOCR(ocr *fakeOCR) *screenControl {
 	}, nil)
 }
 
-// A screenshot with text recognizes the full-resolution picture and places
-// each line in the full screenshot's pixels, for a region too.
+// A screenshot with text recognizes the screen at its full resolution,
+// sends a smaller picture and places each line in that picture's pixels,
+// for a region too.
 func TestScreenshotWithTextReturnsLinesInFullScreenshotPixels(t *testing.T) {
 	ocr := &fakeOCR{lines: []desktop.TextLine{{Text: "Ranjan: prod is down", Bounds: image.Rect(200, 100, 600, 140)}}}
 	s := newFakeScreenWithOCR(ocr)
@@ -538,10 +544,10 @@ func TestScreenshotWithTextReturnsLinesInFullScreenshotPixels(t *testing.T) {
 	}
 	var shot workspace.ScreenshotResult
 	_ = json.Unmarshal(result.Result, &shot)
-	if ocr.sizes[0] != image.Pt(2048, 1280) || shot.Width != 2048 {
-		t.Fatalf("recognized %v, picture %dx%d; want the full resolution", ocr.sizes, shot.Width, shot.Height)
+	if ocr.sizes[0] != image.Pt(2048, 1280) || shot.Width != workspace.ReadScreenshotEdge {
+		t.Fatalf("recognized %v, picture %dx%d; want text read at full resolution, a %d-wide picture", ocr.sizes, shot.Width, shot.Height, workspace.ReadScreenshotEdge)
 	}
-	if len(shot.Lines) != 1 || shot.Lines[0] != (workspace.ScreenTextLine{Text: "Ranjan: prod is down", X: 400, Y: 120, Width: 400, Height: 40}) {
+	if len(shot.Lines) != 1 || shot.Lines[0] != (workspace.ScreenTextLine{Text: "Ranjan: prod is down", X: 312, Y: 93, Width: 313, Height: 31}) {
 		t.Fatalf("lines = %+v", shot.Lines)
 	}
 	// A 1024-wide screenshot, then a region of it: the region's picture

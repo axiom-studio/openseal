@@ -536,12 +536,16 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 	if in.Text && s.desktop.Text == nil {
 		return workspace.ScreenshotResult{}, fingerprint{}, noOCR()
 	}
-	// A picture to read is as sharp as the screen; the screenshots after
-	// input actions keep the size of the last one taken to act.
+	// A picture to read is larger and a region keeps its detail; the
+	// screenshots after input actions keep the size of the last one taken
+	// to act.
 	defaultWidth, defaultHeight := workspace.DefaultScreenshotWidth, workspace.DefaultScreenshotHeight
-	if in.Reading() {
+	switch {
+	case in.Reading() && in.Region != nil:
 		defaultWidth, defaultHeight = workspace.MaximumScreenshotEdge, workspace.MaximumScreenshotEdge
-	} else if in.Region == nil {
+	case in.Reading():
+		defaultWidth, defaultHeight = workspace.ReadScreenshotEdge, workspace.ReadScreenshotEdge
+	case in.Region == nil:
 		s.shotSize = image.Pt(in.MaxWidth, in.MaxHeight)
 	}
 	maxWidth := bounded(in.MaxWidth, defaultWidth, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
@@ -552,10 +556,16 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 		scaled *image.RGBA
 		fp     fingerprint
 		frames = 1
+		// sharp is the picture text is recognized in: the screen at its
+		// own size, which a smaller picture to send loses.
+		sharp image.Image
 	)
-	if settled {
+	switch {
+	case settled:
 		scaled, fp, frames, err = s.settledFrame(ctx, area, width, height)
-	} else {
+	case in.Text:
+		scaled, fp, sharp, err = s.sharpFrame(ctx, area, width, height)
+	default:
 		scaled, fp, err = s.frame(ctx, area, width, height)
 	}
 	if err != nil {
@@ -597,7 +607,10 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 		s.view, full = &shown, shown
 	}
 	if in.Text {
-		if result.Lines, result.TextNote, err = s.recognize(ctx, scaled, area, full); err != nil {
+		if sharp == nil {
+			sharp = scaled
+		}
+		if result.Lines, result.TextNote, err = s.recognize(ctx, sharp, area, full); err != nil {
 			return workspace.ScreenshotResult{}, fingerprint{}, err
 		}
 	}

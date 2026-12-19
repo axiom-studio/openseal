@@ -86,6 +86,12 @@ const (
 	DefaultScreenshotHeight = 1024
 	MinimumScreenshotEdge   = 64
 	MaximumScreenshotEdge   = 4096
+	// ReadScreenshotEdge bounds the longer edge of a whole-display
+	// screenshot taken to read (purpose read, or text) when the call
+	// names no size: sharp enough to read a laptop's text, where a 4K
+	// display's own size was ~600 KB and a second to send. A region is
+	// captured at up to its full detail.
+	ReadScreenshotEdge = 1600
 	// MaximumScreenshotBytes bounds the encoded picture, so its result
 	// (base64) stays under the host's 1 MB request limit.
 	MaximumScreenshotBytes = 640 << 10
@@ -197,8 +203,9 @@ type ScreenshotInput struct {
 }
 
 // Reading reports whether the screenshot is taken to read text, with
-// purpose read or text: captured at full resolution unless maxWidth or
-// maxHeight say otherwise, and encoded at a higher quality.
+// purpose read or text: captured larger (ReadScreenshotEdge, a region at
+// its full detail) unless maxWidth or maxHeight say otherwise, and
+// encoded at a higher quality.
 func (in ScreenshotInput) Reading() bool { return in.Purpose == PurposeRead || in.Text }
 
 // ReadScreenInput is read_screen's input.
@@ -651,15 +658,15 @@ func desktopInput(op string) map[string]interface{} {
 			"description": "Part of the last full screenshot, in its pixels (never a zoomed picture's), to capture again in more detail. The zoomed picture does not change what later coordinates refer to. Leave out for the whole display."}
 		purpose := enum(PurposeAct, PurposeRead)
 		purpose["default"] = PurposeAct
-		purpose["description"] = "act for a quick picture to see where things are and click. read to read the text on screen: the whole display at its full resolution and sharper, so text is legible without zooming in, but a larger picture."
+		purpose["description"] = fmt.Sprintf("act for a quick picture to see where things are and click. read to read the text on screen: the whole display larger (at most %d pixels on its longer edge) and sharper, so text is legible without zooming in, but a larger picture; a region at its full detail.", ReadScreenshotEdge)
 		properties["purpose"] = purpose
 		properties["text"] = map[string]interface{}{"type": "boolean", "default": false,
 			"description": "Also recognize the text in the picture (OCR) and return it as lines, each with its text and centre x, y in the full screenshot's pixels. " +
-				"Use it to read an app whose text read_screen can't get, such as one that exposes no accessibility tree. It takes the picture as purpose read does."}
+				"Use it to read an app whose text read_screen can't get, such as one that exposes no accessibility tree. It takes the picture as purpose read does, and recognizes the text at the screen's own resolution."}
 		properties["maxWidth"] = map[string]interface{}{"type": "integer", "minimum": MinimumScreenshotEdge, "maximum": MaximumScreenshotEdge,
-			"description": fmt.Sprintf("%d when left out, the screen's own width with purpose read.", DefaultScreenshotWidth)}
+			"description": fmt.Sprintf("%d when left out, %d with purpose read or text; up to %d for the screen's full resolution.", DefaultScreenshotWidth, ReadScreenshotEdge, MaximumScreenshotEdge)}
 		properties["maxHeight"] = map[string]interface{}{"type": "integer", "minimum": MinimumScreenshotEdge, "maximum": MaximumScreenshotEdge,
-			"description": fmt.Sprintf("%d when left out, the screen's own height with purpose read.", DefaultScreenshotHeight)}
+			"description": fmt.Sprintf("%d when left out, %d with purpose read or text; up to %d for the screen's full resolution.", DefaultScreenshotHeight, ReadScreenshotEdge, MaximumScreenshotEdge)}
 		format := enum(FormatJPEG, FormatPNG)
 		format["default"] = FormatJPEG
 		format["description"] = "Leave it jpeg: it is much smaller and faster. png only when you must read tiny text exactly, and then for a region."
