@@ -25,6 +25,7 @@ type Conversation struct {
 	session     live.Session
 	caps        live.Caps
 	model       string
+	turns       live.Turns
 	fingerprint string
 	observe     func(live.Event)
 
@@ -59,11 +60,14 @@ type round struct {
 	text  map[string]string
 }
 
-// Open dials a session for frame's Run. observe, when set, sees every
-// event of the session (the person's transcript, speech starts) as the
-// Conversation reads it; it must not block.
-func Open(ctx context.Context, d live.Dialer, frame *remoteloop.Frame, observe func(live.Event)) (*Conversation, error) {
+// Open dials a session for frame's Run with turns: push to talk, or
+// hands free with the session finding where the person stops talking.
+// observe, when set, sees every event of the session (the person's
+// transcript, speech starts) as the Conversation reads it; it must not
+// block.
+func Open(ctx context.Context, d live.Dialer, frame *remoteloop.Frame, turns live.Turns, observe func(live.Event)) (*Conversation, error) {
 	config := Config(frame)
+	config.Turns = turns
 	session, err := d.Dial(ctx, config)
 	if err != nil {
 		return nil, err
@@ -83,7 +87,7 @@ func Open(ctx context.Context, d live.Dialer, frame *remoteloop.Frame, observe f
 }
 
 func newConversation(session live.Session, config live.Config, observe func(live.Event)) *Conversation {
-	return &Conversation{session: session, caps: session.Caps(), model: config.Model, fingerprint: Fingerprint(config),
+	return &Conversation{session: session, caps: session.Caps(), model: config.Model, turns: config.Turns, fingerprint: Fingerprint(config),
 		observe: observe, seen: map[string]bool{}, pending: map[string]bool{}, changed: make(chan struct{}), seeding: true}
 }
 
@@ -93,13 +97,19 @@ func (c *Conversation) Caps() live.Caps { return c.caps }
 // Model is the session's live model.
 func (c *Conversation) Model() string { return c.model }
 
-// Fits reports whether frame's Run can run on this session: same model,
-// instructions and tools, the session alive, and nothing of the chat but
+// Fits reports whether frame's Run, with the person talking by turns, can
+// run on this session: same model, instructions, tools and turns, the
+// session alive, and nothing of the chat but
 // people's messages has happened without it (a step handed back and run
 // with the standard model, a compaction). Calls it made and never had
 // answered are fine: the first step sends their results.
-func (c *Conversation) Fits(frame *remoteloop.Frame) bool {
-	if frame == nil || Fingerprint(Config(frame)) != c.fingerprint {
+func (c *Conversation) Fits(frame *remoteloop.Frame, turns live.Turns) bool {
+	if frame == nil {
+		return false
+	}
+	config := Config(frame)
+	config.Turns = turns
+	if Fingerprint(config) != c.fingerprint {
 		return false
 	}
 	c.mu.Lock()
@@ -134,9 +144,10 @@ func (c *Conversation) StartTask() {
 	c.heard = false
 }
 
-// Press is push to talk pressed: a full-duplex model hears the person
-// from now (unmuted); a model with manual turns gets their audio until
-// Release.
+// Press is push to talk pressed, or in a hands-free call the app hearing
+// the person start: a full-duplex model hears the person from now
+// (unmuted); a model with manual turns gets their audio until Release or,
+// when the session detects turns, until it hears them stop.
 func (c *Conversation) Press() error {
 	c.mu.Lock()
 	c.pressed = true
@@ -151,9 +162,17 @@ func (c *Conversation) Press() error {
 // person (muted; it ends their turn itself); on a model with manual turns
 // the person's turn ends and the model answers. On a fresh session whose
 // first step has not sent the start screen yet, the turn ends right after
-// it does.
-func (c *Conversation) Release() error {
+// it does. In a hands-free call it is the app hanging up mid-sentence.
+func (c *Conversation) Release() error { return c.endTurn(false) }
+
+// endTurn is Release; whenPressed skips it when no turn is open, so a
+// session hearing the person stop after a Release ends nothing twice.
+func (c *Conversation) endTurn(whenPressed bool) error {
 	c.mu.Lock()
+	if whenPressed && !c.pressed {
+		c.mu.Unlock()
+		return nil
+	}
 	c.pressed = false
 	wait := c.caps.ManualTurns && c.seeding
 	if wait {
@@ -211,9 +230,21 @@ func (c *Conversation) pump() {
 		if c.observe != nil {
 			c.observe(e)
 		}
+		if e.Kind == live.EventSpeechStopped && c.caps.AutoTurns {
+			c.speechStopped()
+		}
 		c.take(e)
 	}
 	c.fail(&live.Error{Code: live.CodeConnectionLost, Message: "the live session ended"})
+}
+
+// speechStopped ends the person's turn where the session heard them stop,
+// as Release would. A turn the session can't end fails the conversation:
+// the step waiting on its answer would otherwise wait forever.
+func (c *Conversation) speechStopped() {
+	if err := c.endTurn(true); err != nil {
+		c.fail(err)
+	}
 }
 
 func (c *Conversation) take(e live.Event) {

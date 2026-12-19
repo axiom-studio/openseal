@@ -92,7 +92,8 @@ func (d *fakeDialer) Dial(_ context.Context, c live.Config) (live.Session, error
 }
 
 var realtime = live.Caps{ManualTurns: true, TextTurns: true, SyncTools: true, ImageItems: true}
-var duplex = live.Caps{FullDuplex: true, MaxFPS: 1}
+var handsFree = live.Caps{ManualTurns: true, AutoTurns: true, TextTurns: true, SyncTools: true, ImageItems: true}
+var duplex = live.Caps{FullDuplex: true, AutoTurns: true, MaxFPS: 1}
 
 const sessionID = "session-1"
 
@@ -148,9 +149,14 @@ func secondRequest() models.ModelStepRequest {
 
 func open(t *testing.T, caps live.Caps) (*Conversation, *fakeSession, *fakeDialer) {
 	t.Helper()
+	return openTurns(t, caps, live.TurnsManual, nil)
+}
+
+func openTurns(t *testing.T, caps live.Caps, turns live.Turns, observe func(live.Event)) (*Conversation, *fakeSession, *fakeDialer) {
+	t.Helper()
 	fake := newFake(caps)
 	dialer := &fakeDialer{session: fake}
-	conv, err := Open(t.Context(), dialer, testFrame(), nil)
+	conv, err := Open(t.Context(), dialer, testFrame(), turns, observe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,7 +346,7 @@ func TestASessionFailureEndsTheStep(t *testing.T) {
 	if !errors.As(err, &failed) || failed.Code != live.CodeSessionsFull {
 		t.Fatalf("err = %v; want live_sessions_full", err)
 	}
-	if conv.Fits(testFrame()) {
+	if conv.Fits(testFrame(), live.TurnsManual) {
 		t.Fatal("a failed session fits a run")
 	}
 }
@@ -355,22 +361,129 @@ func TestFits(t *testing.T) {
 		&models.SessionEntry{ID: models.SessionEntryID(sessionID, models.AssistantEntryKey("step-1")), Type: models.SessionEntryAssistant},
 		&models.SessionEntry{ID: "t1", Type: models.SessionEntryTool, ToolCallID: "c1"},
 		&models.SessionEntry{ID: "m3", Type: models.SessionEntryUser})
-	if !conv.Fits(next) {
+	if !conv.Fits(next, live.TurnsManual) {
 		t.Fatal("the next run of the chat does not fit; its own steps and a new message are all it missed")
 	}
 	other := testFrame()
 	other.Path.Entries = append(other.Path.Entries, &models.SessionEntry{ID: "std", Type: models.SessionEntryAssistant})
-	if conv.Fits(other) {
+	if conv.Fits(other, live.TurnsManual) {
 		t.Fatal("a run continued by the standard model fits")
 	}
 	changed := testFrame()
 	changed.Request.Tools = changed.Request.Tools[:1]
-	if conv.Fits(changed) {
+	if conv.Fits(changed, live.TurnsManual) {
 		t.Fatal("a run with other tools fits")
+	}
+	if conv.Fits(next, live.TurnsAuto) {
+		t.Fatal("a push to talk session fits a hands-free run")
 	}
 	wrong := testFrame()
 	wrong.LiveModel = "google/gemini-live-duplex-1"
 	if _, err := conv.Host(wrong); err == nil {
 		t.Fatal("a host for another model")
 	}
+}
+
+func TestOpenAsksForTheTurns(t *testing.T) {
+	_, _, dialer := openTurns(t, handsFree, live.TurnsAuto, nil)
+	if dialer.config.Turns != live.TurnsAuto {
+		t.Fatalf("dialed turns %q", dialer.config.Turns)
+	}
+	manual, auto := Config(testFrame()), Config(testFrame())
+	auto.Turns = live.TurnsAuto
+	if Fingerprint(manual) == Fingerprint(auto) {
+		t.Fatal("push to talk and hands-free sessions share a fingerprint")
+	}
+}
+
+// waitFor waits until the session was asked for want.
+func waitFor(t *testing.T, fake *fakeSession, want string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if fake.calls() == want {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("sent %q, want %q", fake.calls(), want)
+}
+
+func TestHeardSpeechEndsTheTurn(t *testing.T) {
+	var mu sync.Mutex
+	var seen []live.EventKind
+	conv, fake, _ := openTurns(t, handsFree, live.TurnsAuto, func(e live.Event) {
+		mu.Lock()
+		seen = append(seen, e.Kind)
+		mu.Unlock()
+	})
+	_ = conv.seeded() // a warm session
+	_ = conv.Press()
+	_ = conv.Audio([]byte{1})
+	fake.events <- live.Event{Kind: live.EventSpeechStarted}
+	fake.events <- live.Event{Kind: live.EventSpeechStopped}
+	waitFor(t, fake, "audio end")
+	// The turn is over: audio waits for the next press, and the app's
+	// own release (or a second stop) ends nothing twice.
+	_ = conv.Audio([]byte{2})
+	fake.events <- live.Event{Kind: live.EventSpeechStopped}
+	respond(fake, live.Usage{}, live.Event{Kind: live.EventText, ItemID: "r", Text: "Hi", Final: true})
+	waitRounds(t, conv, 1)
+	if got := fake.calls(); got != "audio end" {
+		t.Fatalf("sent %q", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) < 3 || seen[0] != live.EventSpeechStarted || seen[1] != live.EventSpeechStopped {
+		t.Fatalf("observed %v", seen)
+	}
+	// Hanging up mid-sentence still ends the turn.
+	_ = conv.Press()
+	_ = conv.Release()
+	if got := fake.calls(); got != "audio end end" {
+		t.Fatalf("release sent %q", got)
+	}
+}
+
+func TestSpeechHeardWhileSeedingEndsTheTurnAfterTheStartScreen(t *testing.T) {
+	conv, fake, _ := openTurns(t, handsFree, live.TurnsAuto, nil)
+	h, _ := conv.Host(testFrame())
+	conv.StartTask()
+	_ = conv.Press()
+	_ = conv.Audio([]byte{1})
+	fake.events <- live.Event{Kind: live.EventSpeechStopped}
+	waitPressed(t, conv, false)
+	respond(fake, live.Usage{}, call("c1", "computer_click"))
+	step(t, h, firstRequest())
+	if got := fake.calls(); got != "audio text:Screen at start image:start end" {
+		t.Fatalf("first step sent %q", got)
+	}
+}
+
+func TestSpeechStopsOnlyEndTurnsOfAutoSessions(t *testing.T) {
+	conv, fake, _ := open(t, realtime)
+	_ = conv.seeded()
+	_ = conv.Press()
+	_ = conv.Audio([]byte{1})
+	fake.events <- live.Event{Kind: live.EventSpeechStopped}
+	respond(fake, live.Usage{}, live.Event{Kind: live.EventText, ItemID: "r", Text: "x", Final: true})
+	waitRounds(t, conv, 1)
+	if got := fake.calls(); got != "audio" {
+		t.Fatalf("push to talk sent %q on a speech stop", got)
+	}
+}
+
+func waitPressed(t *testing.T, conv *Conversation, want bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		conv.mu.Lock()
+		got := conv.pressed
+		conv.mu.Unlock()
+		if got == want {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("pressed stayed %v", !want)
 }

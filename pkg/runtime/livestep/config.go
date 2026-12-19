@@ -17,7 +17,8 @@ import (
 // frame's tools (the server narrows them; this package never names one)
 // and the chat so far as silent history. The message the Run answers is
 // left out: it reaches the session as the person's voice or, at the first
-// step, as text.
+// step, as text. Turns is left to Open: it is how the person talks, not
+// part of the Run.
 func Config(frame *remoteloop.Frame) live.Config {
 	instructions, _ := llm.SystemPrompt(frame.Request.System, frame.Request.Tools)
 	config := live.Config{Model: frame.LiveModel, Instructions: instructions}
@@ -47,14 +48,16 @@ func Config(frame *remoteloop.Frame) live.Config {
 }
 
 // Fingerprint names what a session was started with that a later Run must
-// share to reuse it: model, instructions and tools. History is not part
-// of it; a reused session has heard the chat itself.
+// share to reuse it: model, instructions, tools and turns (a push to talk
+// session can't serve a hands-free call, nor the reverse). History is not
+// part of it; a reused session has heard the chat itself.
 func Fingerprint(c live.Config) string {
 	data, _ := json.Marshal(struct {
 		Model        string      `json:"model"`
 		Instructions string      `json:"instructions"`
 		Tools        []live.Tool `json:"tools"`
-	}{c.Model, c.Instructions, c.Tools})
+		Turns        live.Turns  `json:"turns,omitempty"`
+	}{c.Model, c.Instructions, c.Tools, c.Turns})
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
