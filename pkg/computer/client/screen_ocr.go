@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"time"
 
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
+	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
@@ -23,7 +25,9 @@ func noOCR() error {
 // lines are at most workspace.ScreenTextLimit bytes of text; note says when
 // they were cut or none were found.
 func (s *screenControl) recognize(ctx context.Context, picture image.Image, area image.Rectangle, full view) ([]workspace.ScreenTextLine, string, error) {
+	started := time.Now()
 	found, err := s.desktop.Text.ReadText(ctx, picture)
+	steptiming.Since(ctx, "ocr", started)
 	if errors.Is(err, desktop.ErrNoOCR) {
 		return nil, "", callError(bridge.ErrorFailed, screenError(err).Message+" Use read_screen, or read the picture itself.")
 	}

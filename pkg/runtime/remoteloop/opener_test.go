@@ -2,6 +2,7 @@ package remoteloop
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/axiom-studio/openseal/pkg/models"
@@ -128,5 +129,18 @@ func TestDriverKeepsTheModelsFirstStepWhenTheOpenerPasses(t *testing.T) {
 	end, err := (&Driver{Host: host, Calls: calls, Journal: &memoryJournal{}, Recorder: recorder, Opener: opener}).Run(context.Background(), testFrame())
 	if err != nil || end != EndFinished || len(host.Requests) != 2 || len(calls.ran) != 1 || recorder.steps[0].Assistant.Decider != nil {
 		t.Fatalf("end %q, err %v, model calls %d, ran %v", end, err, len(host.Requests), calls.ran)
+	}
+}
+
+func TestDriverLogsWhereEachStepsTimeWent(t *testing.T) {
+	var log strings.Builder
+	host := &modelsteptest.RecordingStepHost{Reply: func(req models.ModelStepRequest) models.ModelStepResult {
+		return modelsteptest.StepResult(req, "")
+	}}
+	if _, err := (&Driver{Host: host, Calls: &countingCalls{}, Journal: &memoryJournal{}, Recorder: &memoryRecorder{}, Log: &log}).Run(context.Background(), testFrame()); err != nil {
+		t.Fatal(err)
+	}
+	if line := log.String(); !strings.Contains(line, "steps: step 0: model ") || !strings.Contains(line, "journal_ms=") {
+		t.Fatalf("log = %q", line)
 	}
 }

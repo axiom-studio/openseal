@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"os"
 	"time"
+
+	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 )
 
 type hostedExecutionTraceKey struct{}
@@ -80,6 +82,9 @@ func observeHostedProviderTiming(ctx context.Context, timing *hostedProviderStre
 	timing.observe(elapsed, output)
 	if firstEvent {
 		TracePhase(ctx, "model.first_event", "provider_elapsed_ms", elapsed.Milliseconds())
+		// From sending the request to the first byte of the reply: the
+		// upload, the gateway and the model's time to start.
+		steptiming.From(ctx).Add("first_event", elapsed)
 	}
 	if firstOutput {
 		TracePhase(ctx, "model.first_output", "provider_elapsed_ms", elapsed.Milliseconds())

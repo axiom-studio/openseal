@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
+	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 )
 
 // Calls runs one governed action on the remote machine and returns its
@@ -156,15 +158,20 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		}
 		var opening *Opening
 		started := d.now()
+		// Where the step's time goes, for its log line: the model call's
+		// phases (llm), the computer's (capture, encode, ocr, read_screen)
+		// and the driver's own.
+		timings := steptiming.New()
+		stepCtx := steptiming.With(ctx, timings)
 		var out agentrun.StepOutput
 		var err error
 		switch {
 		case finishing != nil && len(step.Steering) == 0:
 			step.Assistant = *finishing
 		case index == 0 && d.Opener != nil:
-			opening, out, err = d.first(ctx, frame, local, producer)
+			opening, out, err = d.first(stepCtx, frame, local, producer)
 		default:
-			out, err = producer.Produce(ctx, local.input(index))
+			out, err = producer.Produce(stepCtx, local.input(index))
 		}
 		finishing = nil
 		if err != nil {
@@ -181,11 +188,13 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		}
 		decided := d.now()
 		step.Assistant.Limits = nil
+		saved := d.now()
 		if err := d.Journal.Save(ctx, frame.RunID, step); err != nil {
 			return EndFailed, err
 		}
-		end, done := d.finish(ctx, frame, local, &step)
-		d.logStep(&step, started, decided)
+		timings.Add("journal", d.now().Sub(saved))
+		end, done := d.finish(stepCtx, frame, local, &step)
+		d.logStep(&step, started, decided, timings)
 		if done {
 			return end, nil
 		}
@@ -232,13 +241,27 @@ func (d *Driver) first(ctx context.Context, frame *Frame, local *session, produc
 
 // logStep logs where a step's time went: making it (model call or
 // decision) and running its calls.
-func (d *Driver) logStep(step *Step, started, decided time.Time) {
+func (d *Driver) logStep(step *Step, started, decided time.Time, timings *steptiming.Timings) {
 	by := "model"
 	if step.Assistant.Decider != nil {
 		by = "decider:" + step.Assistant.Decider.By
 	}
-	d.logf("step %d: %s %s, calls %s (%d), %s", step.Index, by, decided.Sub(started).Round(time.Millisecond),
-		d.now().Sub(decided).Round(time.Millisecond), len(step.Assistant.ToolCalls), step.Assistant.Model)
+	phases := timings.Fields()
+	var detail strings.Builder
+	for i := 0; i+1 < len(phases); i += 2 {
+		fmt.Fprintf(&detail, " %v=%v", phases[i], phases[i+1])
+	}
+	d.logf("step %d: %s %s, calls %s (%d) %s, total %s;%s", step.Index, by, decided.Sub(started).Round(time.Millisecond),
+		d.now().Sub(decided).Round(time.Millisecond), len(step.Assistant.ToolCalls), callNames(step), d.now().Sub(started).Round(time.Millisecond), detail.String())
+}
+
+// callNames are the step's calls by tool, such as [computer_act].
+func callNames(step *Step) string {
+	names := make([]string, 0, len(step.Assistant.ToolCalls))
+	for _, call := range step.Assistant.ToolCalls {
+		names = append(names, call.Name)
+	}
+	return "[" + strings.Join(names, " ") + "]"
 }
 
 func (d *Driver) logf(format string, args ...interface{}) {
@@ -307,7 +330,9 @@ func (d *Driver) finish(ctx context.Context, frame *Frame, local *session, step 
 				if ctx.Err() != nil {
 					break
 				}
+				ran := d.now()
 				step.Results = append(step.Results, d.run(ctx, frame, call))
+				steptiming.From(ctx).Add("call", d.now().Sub(ran))
 			}
 			// Stopped between calls: the rest never ran.
 			step.Results = notRun(step, notRunStopped)

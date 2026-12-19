@@ -24,6 +24,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/computer/apps"
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
+	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
@@ -545,6 +546,9 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 		return workspace.ScreenshotResult{}, fingerprint{}, err
 	}
 	captured := time.Now()
+	// The capture includes waiting for the screen to hold still after an
+	// input action (settledFrame).
+	steptiming.From(ctx).Add("capture", captured.Sub(started))
 	qualities := screenshotQualities
 	if in.Region != nil || in.Reading() {
 		qualities = readQualities
@@ -553,6 +557,7 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 	if err != nil {
 		return workspace.ScreenshotResult{}, fingerprint{}, err
 	}
+	steptiming.Since(ctx, "encode", captured)
 	if s.log != nil {
 		// Sending the result is timed by Serve's line for the call.
 		fmt.Fprintf(s.log, "screenshot: %d frame(s) captured and scaled in %s, encoded in %s, %d×%d %s %d KB\n",
@@ -708,6 +713,7 @@ func encodeScreenshot(picture image.Image, format string, qualities []int) ([]by
 }
 
 func (s *screenControl) readScreen(ctx context.Context, in workspace.ReadScreenInput) (workspace.ReadScreenResult, error) {
+	defer steptiming.Since(ctx, "read_screen", time.Now())
 	if in.Scope != "" && in.Scope != workspace.ScopeWindow && in.Scope != workspace.ScopeScreen {
 		return workspace.ReadScreenResult{}, callError(bridge.ErrorFailed, "scope must be window or screen.")
 	}
