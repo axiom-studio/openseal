@@ -3,6 +3,7 @@ package remoteloop
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -58,6 +59,41 @@ func (s *session) GetActionCall(_ context.Context, _ models.Scope, id string) (*
 // capabilities, so the producer appends nothing itself.
 func (s *session) AppendAgentSessionEntries(context.Context, models.AppendAgentSessionEntriesRequest) (*models.AppendAgentSessionEntriesResult, error) {
 	return nil, errors.New("a remote step appends no entries of its own")
+}
+
+// request is what the Run was asked: the text of the trigger's user entry
+// and of every user entry after it (messages read since), in order.
+func (s *session) request() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var parts []string
+	found := false
+	for _, entry := range s.path.Entries {
+		if entry == nil || entry.User == nil {
+			continue
+		}
+		if entry.User.MessageID != "" && entry.User.MessageID == s.frame.Trigger.MessageID {
+			found, parts = true, nil
+		}
+		if text := userText(entry.User); text != "" {
+			parts = append(parts, text)
+		}
+	}
+	if !found && len(parts) > 1 {
+		// No trigger in the path: the newest message is what was asked.
+		parts = parts[len(parts)-1:]
+	}
+	return strings.Join(parts, "\n")
+}
+
+func userText(user *models.UserEntry) string {
+	var texts []string
+	for _, part := range user.Content {
+		if part.Type == models.ContentPartText && strings.TrimSpace(part.Text) != "" {
+			texts = append(texts, strings.TrimSpace(part.Text))
+		}
+	}
+	return strings.Join(texts, "\n")
 }
 
 // sequence is the host step sequence of remote step index.

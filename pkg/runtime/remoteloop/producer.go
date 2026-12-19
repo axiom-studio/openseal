@@ -86,6 +86,9 @@ type Producer struct {
 	Trigger Trigger
 	// ImageInput reports whether the step's model takes pictures.
 	ImageInput func(ctx context.Context, in agentrun.StepInput, req models.ModelStepRequest) bool
+	// DecisionModel is the decision model the remote's decider asks
+	// (Frame.DecisionModel); empty: none.
+	DecisionModel string
 }
 
 var _ agentrun.StepProducer = (*Producer)(nil)
@@ -146,7 +149,7 @@ func (p *Producer) offer(ctx context.Context, in agentrun.StepInput) (*Offered, 
 	frame := Frame{
 		RunID: in.Run.ID, Scope: in.Run.Scope, AgentID: req.AgentID, StepID: in.Step.ID, FirstStep: in.Step.Sequence,
 		DefinitionID: req.DefinitionID, DefinitionVersion: req.DefinitionVersion,
-		Request: req, Path: PathOf(path), MaxSteps: p.MaxSteps, Trigger: p.Trigger,
+		Request: req, Path: PathOf(path), MaxSteps: p.MaxSteps, Trigger: p.Trigger, DecisionModel: p.DecisionModel,
 	}
 	if frame.AgentID == "" {
 		frame.AgentID = in.Run.AssignedAgentID

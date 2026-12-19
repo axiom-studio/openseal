@@ -43,6 +43,25 @@ type Inbox interface {
 	Read(runID string) []models.AgentRunIntervention
 }
 
+// Opener may take a Run's first step without a model call: a decider that
+// sees at once what the request starts with, such as opening an installed
+// app. It is asked once, before the first step's model call, with the
+// words of the request (the trigger and any message read with it).
+type Opener interface {
+	// Open is the first step's call, nil when the model makes the step.
+	Open(ctx context.Context, frame *Frame, request string) *Opening
+}
+
+// Opening is a first step a decider made.
+type Opening struct {
+	// Assistant has one tool call and Decider set (models.AssistantDecider).
+	Assistant models.AssistantEntry
+	// Finish says the call is all the request asks for: when it ran
+	// without a failure and no new message arrived, the Run ends after it
+	// with an empty final step, decided too, and no model step.
+	Finish bool
+}
+
 // Driver runs a Run's steps on the remote machine.
 type Driver struct {
 	// Host makes the model calls: the provider client, the same one the
@@ -55,7 +74,9 @@ type Driver struct {
 	// step's model call sees the messages that arrived before it, and the
 	// step carries them for the host to keep (Step.Steering).
 	Inbox Inbox
-	Now   func() time.Time
+	// Opener, when set, may take the first step (Opener).
+	Opener Opener
+	Now    func() time.Time
 }
 
 // framePreparer gives every step the frame's prepared request; the producer
@@ -110,6 +131,7 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		}
 		index++
 	}
+	var finishing *models.AssistantEntry
 	for ; ; index++ {
 		if ctx.Err() != nil {
 			return EndStopped, nil
@@ -121,14 +143,26 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		if err := local.steer(&step); err != nil {
 			return EndFailed, err
 		}
-		out, err := producer.Produce(ctx, local.input(index))
-		if err != nil {
-			if ctx.Err() != nil {
-				return EndStopped, nil
-			}
-			return EndFailed, err
+		var opening *Opening
+		switch {
+		case finishing != nil && len(step.Steering) == 0:
+			step.Assistant = *finishing
+		case index == 0:
+			opening = d.open(ctx, frame, local, &step)
 		}
-		step.Assistant = *out.Assistant
+		finishing = nil
+		if opening != nil {
+			step.Assistant = opening.Assistant
+		} else if step.Assistant.Decider == nil {
+			out, err := producer.Produce(ctx, local.input(index))
+			if err != nil {
+				if ctx.Err() != nil {
+					return EndStopped, nil
+				}
+				return EndFailed, err
+			}
+			step.Assistant = *out.Assistant
+		}
 		step.Assistant.Limits = nil
 		if err := d.Journal.Save(ctx, frame.RunID, step); err != nil {
 			return EndFailed, err
@@ -136,6 +170,41 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		if end, done := d.finish(ctx, frame, local, &step); done {
 			return end, nil
 		}
+		if opening != nil && opening.Finish && ranWell(&step) {
+			finishing = finalAfter(opening.Assistant)
+		}
+	}
+}
+
+// open asks the Opener for the first step. Its call must be one the
+// remote runs itself; anything else is the model's step.
+func (d *Driver) open(ctx context.Context, frame *Frame, local *session, step *Step) *Opening {
+	if d.Opener == nil {
+		return nil
+	}
+	opening := d.Opener.Open(ctx, frame, local.request())
+	if opening == nil || opening.Assistant.Decider == nil || len(opening.Assistant.ToolCalls) != 1 || !frame.RunsHere(opening.Assistant.ToolCalls[0]) {
+		return nil
+	}
+	return opening
+}
+
+// ranWell reports whether every call of step ran without a failure.
+func ranWell(step *Step) bool {
+	for _, result := range step.Results {
+		if result.NotRun || result.Error != "" {
+			return false
+		}
+	}
+	return !step.Handback && len(step.Results) > 0
+}
+
+// finalAfter is the empty final step after a decided step that was all
+// the request asked for.
+func finalAfter(decided models.AssistantEntry) *models.AssistantEntry {
+	return &models.AssistantEntry{
+		Provider: decided.Provider, Model: decided.Model, Gateway: decided.Gateway, StopReason: models.ModelStopEnd,
+		Decider: &models.AssistantDecider{By: decided.Decider.By},
 	}
 }
 
