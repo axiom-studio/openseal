@@ -618,7 +618,7 @@ func desktopDescription(op string) string {
 	case OpLaunch:
 		return "Open an installed app by its name, such as kitty, Terminal, Google Chrome or Slack, or by what it is (terminal, browser) when only one app is that: one call instead of menus or commands. " +
 			"A running app usually comes to the front. When the name matches no app or several, it fails and lists the ones it could mean. " +
-			"It returns once the app started, without a screenshot: wait_for its window to see it."
+			"It returns once the app started, without a screenshot: opening the app needs nothing after it; wait_for its window only when a next step needs it."
 	case OpAct:
 		return fmt.Sprintf("Do several steps in order in one call, much faster than a call per step: use it for steps you are sure of, such as click a field, type, press enter. "+
 			"Calls in one response run at the same time, so steps that must happen in order go in one act. "+
