@@ -376,9 +376,9 @@ func TestNewStepBindingProviderAndGateway(t *testing.T) {
 		provider models.ModelStepProvider
 		gateway  bool
 	}{
-		{Binding{Provider: CredentialOpenAI, Endpoint: "https://cloud.example/api/v1/llm-gateway/v1/responses", Model: " gpt "}, models.ModelStepProviderResponses, true},
-		{Binding{Provider: CredentialAnthropic, Endpoint: "https://api.anthropic.com", APIKey: "agw.token", Model: "claude"}, models.ModelStepProviderAnthropic, true},
-		{Binding{Provider: CredentialAnthropic, Endpoint: "https://api.anthropic.com", APIKey: "sk-ant", Model: "claude"}, models.ModelStepProviderAnthropic, false},
+		{Binding{Provider: "openai_api", Endpoint: "https://cloud.example/api/v1/llm-gateway/v1/responses", Model: " gpt "}, models.ModelStepProviderResponses, true},
+		{Binding{Provider: "anthropic_api", Endpoint: "https://api.anthropic.com", APIKey: "agw.token", Model: "claude"}, models.ModelStepProviderAnthropic, true},
+		{Binding{Provider: "anthropic_api", Endpoint: "https://api.anthropic.com", APIKey: "sk-ant", Model: "claude"}, models.ModelStepProviderAnthropic, false},
 		{Binding{Provider: "deepseek_api", Endpoint: "https://api.deepseek.com", APIKey: "sk", Model: "deepseek"}, models.ModelStepProviderChat, false},
 	}
 	for _, tc := range cases {

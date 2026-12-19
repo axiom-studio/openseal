@@ -162,7 +162,7 @@ func anthropicHasToolResult(blocks []map[string]any, id string) bool {
 func renderAnthropicTestRequest(t *testing.T, entries []models.SessionEntryView) anthropicTestRequest {
 	t.Helper()
 	binding := llm.Binding{Endpoint: "https://gateway.test/llm-gateway/v1/messages", APIKey: "agw.test", Model: "claude-haiku-test",
-		Provider: llm.CredentialAnthropic, ThinkingMode: llm.ThinkingEnabled}
+		Provider: "anthropic_api", ThinkingMode: llm.ThinkingEnabled}
 	params, _, _, err := Messages{}.Render(anthStepCall(binding, entries))
 	if err != nil {
 		t.Fatalf("render: %v", err)
@@ -257,7 +257,7 @@ func TestCrossReplaySameProviderKeepsNativeBlocks(t *testing.T) {
 		steptest.AssistantView("a1", 2, claude),
 		steptest.ToolView("t1", 3, "toolu_014JCGZfNVAr3hbTjdRj94XC", "lookup_order", "shipped"),
 	}
-	binding := llm.Binding{Endpoint: "https://api.anthropic.test/v1/messages", APIKey: "secret", Model: "claude-test", Provider: llm.CredentialAnthropic}
+	binding := llm.Binding{Endpoint: "https://api.anthropic.test/v1/messages", APIKey: "secret", Model: "claude-test", Provider: "anthropic_api"}
 	call := anthStepCall(binding, entries)
 	if call.Cutoff != 0 {
 		t.Fatalf("cutoff = %d, want 0", call.Cutoff)

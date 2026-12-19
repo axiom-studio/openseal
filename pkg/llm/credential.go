@@ -31,68 +31,12 @@ type Credential struct {
 	DeferredChatTools      bool   `json:"deferredChatTools,omitempty"`
 }
 
-// CredentialGenericLLM is the credential type of a provider configured by
-// its endpoint; with Responses it is called like OpenAI.
-const CredentialGenericLLM = "generic_llm_api"
-
 // Defaults of a credential's settings.
 const (
 	DefaultThinkingEffort       = "automatic"
 	DefaultStructuredOutputMode = "default"
 	DefaultImageInputMode       = "disabled"
 )
-
-// Binding is the binding the credential's calls are sent with: the
-// provider API its type picks, the endpoint of that API and the settings
-// with their defaults. It checks no setting against a catalog; the host
-// that issued the credential did.
-func (c Credential) Binding() (Binding, error) {
-	apiKey := strings.TrimSpace(c.APIKey)
-	if apiKey == "" {
-		return Binding{}, errors.New("model credential has no key")
-	}
-	provider := c.Provider
-	var endpoint string
-	var err error
-	switch {
-	case c.Provider == CredentialOpenAI || (c.Provider == CredentialGenericLLM && c.Responses):
-		endpoint, err = ProviderEndpoint(c.Endpoint, "/responses")
-		provider = CredentialOpenAI
-	case c.Provider == CredentialAnthropic:
-		endpoint, err = ProviderEndpoint(c.Endpoint, "/messages")
-	default:
-		endpoint, err = ProviderEndpoint(c.Endpoint, "/chat/completions")
-	}
-	if err != nil {
-		return Binding{}, err
-	}
-	model := strings.TrimSpace(c.Model)
-	if model == "" {
-		return Binding{}, errors.New("model credential names no model")
-	}
-	binding := Binding{
-		Endpoint: endpoint, APIKey: apiKey, Model: model, Provider: provider,
-		ThinkingMode: strings.TrimSpace(c.ThinkingMode), ThinkingEffort: strings.TrimSpace(c.ThinkingEffort),
-		ServiceTier:          strings.TrimSpace(c.ServiceTier),
-		StructuredOutputMode: strings.TrimSpace(c.StructuredOutputMode), ImageInputMode: strings.TrimSpace(c.ImageInputMode),
-		MaxOutputTokens: c.MaxOutputTokens, OutputAllowance: c.OutputAllowance, ImageInputCatalog: c.ImageInputCatalog,
-		ToolAdditions:     provider == CredentialOpenAI && c.ResponsesToolAdditions,
-		DeferredChatTools: c.DeferredChatTools,
-	}
-	if binding.ThinkingMode == "" {
-		binding.ThinkingMode = ThinkingDefault
-	}
-	if binding.ThinkingEffort == "" {
-		binding.ThinkingEffort = DefaultThinkingEffort
-	}
-	if binding.StructuredOutputMode == "" {
-		binding.StructuredOutputMode = DefaultStructuredOutputMode
-	}
-	if binding.ImageInputMode == "" {
-		binding.ImageInputMode = DefaultImageInputMode
-	}
-	return binding, nil
-}
 
 // ProviderEndpoint is the URL of a provider API (suffix "/responses",
 // "/messages" or "/chat/completions") under value, a base URL or the URL

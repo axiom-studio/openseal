@@ -18,20 +18,33 @@ func TestCredentialBindingPicksTheProviderAPI(t *testing.T) {
 		provider   string
 		api        models.ModelStepProvider
 	}{
-		{llm.Credential{Provider: llm.CredentialOpenAI, APIKey: "k", Endpoint: "https://gw.example/llm-gateway/v1", Model: "gpt"}, "https://gw.example/llm-gateway/v1/responses", llm.CredentialOpenAI, models.ModelStepProviderResponses},
-		{llm.Credential{Provider: llm.CredentialGenericLLM, Responses: true, APIKey: "k", Endpoint: "https://gw.example/v1/chat/completions", Model: "m"}, "https://gw.example/v1/responses", llm.CredentialOpenAI, models.ModelStepProviderResponses},
-		{llm.Credential{Provider: llm.CredentialAnthropic, APIKey: "k", Endpoint: "https://gw.example/v1", Model: "claude"}, "https://gw.example/v1/messages", llm.CredentialAnthropic, models.ModelStepProviderAnthropic},
+		{llm.Credential{Provider: CredentialOpenAI, APIKey: "k", Endpoint: "https://gw.example/llm-gateway/v1", Model: "gpt"}, "https://gw.example/llm-gateway/v1/responses", CredentialOpenAI, models.ModelStepProviderResponses},
+		{llm.Credential{Provider: CredentialGenericLLM, Responses: true, APIKey: "k", Endpoint: "https://gw.example/v1/chat/completions", Model: "m"}, "https://gw.example/v1/responses", CredentialOpenAI, models.ModelStepProviderResponses},
+		{llm.Credential{Provider: CredentialAnthropic, APIKey: "k", Endpoint: "https://gw.example/v1", Model: "claude"}, "https://gw.example/v1/messages", CredentialAnthropic, models.ModelStepProviderAnthropic},
 		{llm.Credential{Provider: "deepseek_api", APIKey: "k", Endpoint: "https://gw.example/v1/", Model: "deepseek"}, "https://gw.example/v1/chat/completions", "deepseek_api", models.ModelStepProviderChat},
 	} {
-		binding, err := test.credential.Binding()
+		binding, err := Binding(test.credential)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if binding.Endpoint != test.endpoint || binding.Provider != test.provider || ProviderAPI(binding) != test.api {
+		if binding.Endpoint != test.endpoint || binding.Provider != test.provider || Step(binding).API() != test.api {
 			t.Errorf("%s: binding = %+v", test.credential.Provider, binding)
 		}
 		if binding.ThinkingMode != llm.ThinkingDefault || binding.ThinkingEffort != llm.DefaultThinkingEffort || binding.StructuredOutputMode != llm.DefaultStructuredOutputMode || binding.ImageInputMode != llm.DefaultImageInputMode {
 			t.Errorf("%s: defaults = %+v", test.credential.Provider, binding)
+		}
+	}
+}
+
+func TestCredentialBindingRefusesAnIncompleteCredential(t *testing.T) {
+	for _, credential := range []llm.Credential{
+		{Provider: CredentialOpenAI, Endpoint: "https://gw.example/v1", Model: "gpt"},
+		{Provider: CredentialOpenAI, APIKey: "k", Endpoint: "https://gw.example/v1"},
+		{Provider: CredentialOpenAI, APIKey: "k", Endpoint: "ftp://gw.example/v1", Model: "gpt"},
+		{Provider: CredentialOpenAI, APIKey: "k", Endpoint: "https://user:pw@gw.example/v1", Model: "gpt"},
+	} {
+		if _, err := Binding(credential); err == nil {
+			t.Errorf("%+v: no error", credential)
 		}
 	}
 }
@@ -48,10 +61,10 @@ func TestClientStepSendsToTheBindingEndpoint(t *testing.T) {
 	}))
 	defer server.Close()
 	asked := 0
-	client := &llm.Client{HTTP: server.Client(), Binding: func(context.Context, models.ModelStepRequest) (llm.Binding, error) {
+	client := Client(server.Client(), func(context.Context, models.ModelStepRequest) (llm.Binding, error) {
 		asked++
-		return llm.Credential{Provider: "deepseek_api", APIKey: "agw.grant", Endpoint: server.URL + "/v1", Model: "m"}.Binding()
-	}, Provider: stepProviderFor}
+		return Binding(llm.Credential{Provider: "deepseek_api", APIKey: "agw.grant", Endpoint: server.URL + "/v1", Model: "m"})
+	})
 	scope := models.Scope{Kind: "tenant", ID: "7"}
 	request := models.ModelStepRequest{
 		APIVersion: models.ModelStepAPIVersion, Purpose: models.ModelStepPurposeStep, Scope: scope, RunID: "run-1", StepID: "step-1",

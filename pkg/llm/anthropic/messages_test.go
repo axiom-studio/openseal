@@ -118,7 +118,7 @@ func newFakeAnthropic(t *testing.T, streams ...string) *fakeAnthropic {
 }
 
 func (f *fakeAnthropic) binding() llm.Binding {
-	return llm.Binding{Endpoint: f.server.URL + "/v1/messages", APIKey: "secret", Model: "claude-test", Provider: llm.CredentialAnthropic}
+	return llm.Binding{Endpoint: f.server.URL + "/v1/messages", APIKey: "secret", Model: "claude-test", Provider: "anthropic_api"}
 }
 
 func (f *fakeAnthropic) client() *http.Client {
@@ -629,7 +629,7 @@ func TestAnthropicStepToolsUnsupportedCode(t *testing.T) {
 		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"This model does not support tool calling."}}`))
 	}))
 	defer server.Close()
-	binding := llm.Binding{Endpoint: server.URL, APIKey: "secret", Model: "claude-test", Provider: llm.CredentialAnthropic}
+	binding := llm.Binding{Endpoint: server.URL, APIKey: "secret", Model: "claude-test", Provider: "anthropic_api"}
 	_, err := Messages{}.Call(context.Background(), steptest.ClientCall(anthStepCall(binding, []models.SessionEntryView{steptest.UserView("u1", 1, "go")}), server.Client()))
 	var failure *modelstep.TurnHostFailure
 	if !errors.As(err, &failure) || failure.Code != llm.FailureToolsUnsupported || failure.Retryable {

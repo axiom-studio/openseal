@@ -129,7 +129,7 @@ func newFakeResponses(t *testing.T, path string, streams ...string) *fakeRespons
 }
 
 func (f *fakeResponses) binding() llm.Binding {
-	return llm.Binding{Endpoint: f.server.URL + f.path, APIKey: "secret", Model: "gpt-test", Provider: llm.CredentialOpenAI}
+	return llm.Binding{Endpoint: f.server.URL + f.path, APIKey: "secret", Model: "gpt-test", Provider: "openai_api"}
 }
 
 func (f *fakeResponses) client() *http.Client {

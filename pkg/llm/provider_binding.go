@@ -12,14 +12,6 @@ import (
 	"github.com/axiom-studio/openseal/pkg/openseal"
 )
 
-// Credential types that pick a binding's provider API (stepProviderOf): the
-// Vault's types for OpenAI (Responses) and Anthropic (Messages). Every other
-// type is called through Chat Completions.
-const (
-	CredentialOpenAI    = "openai_api"
-	CredentialAnthropic = "anthropic_api"
-)
-
 // A binding's thinking modes; "default" leaves thinking to the provider.
 const (
 	ThinkingDefault  = "default"
