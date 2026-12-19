@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/axiom-studio/openseal/pkg/capability"
@@ -236,4 +237,59 @@ func TestOpenerAsksNothingWhenTheRequestNamesNoApp(t *testing.T) {
 func mustInstalled() []apps.App {
 	list, _ := installed(context.Background())
 	return list
+}
+
+func TestOpenerUsesAnAnswerAskedAheadOnTheSameWords(t *testing.T) {
+	asker := &countingAsker{fakeAsker: fakeAsker{reply: answers(choice(questionApp, "e1", 0.99), predicate(questionOnly, 0.2))}}
+	opener := &AppOpener{Decider: newDecider(asker), Installed: installed}
+	opener.Prefetch("Open Spotify!")
+	opening := opener.Open(context.Background(), openerFrame(false), "[Kev (user) · m1 · still talking, may be incomplete]\nopen spotify")
+	if opening == nil || opening.Finish || asker.count() != 1 {
+		t.Fatalf("opening %+v, asked %d; want the answer asked ahead", opening, asker.count())
+	}
+}
+
+func TestOpenerRemembersAFirstStepThatWorkedAndForgetsOneThatDidNot(t *testing.T) {
+	asker := &countingAsker{fakeAsker: fakeAsker{reply: answers(choice(questionApp, "e1", 0.99), predicate(questionOnly, 0.97))}}
+	memory := &FileMemory{Path: t.TempDir() + "/first-steps.json"}
+	opener := &AppOpener{Decider: newDecider(asker), Installed: installed, Memory: memory}
+	first := opener.Open(context.Background(), openerFrame(false), "open spotify")
+	opener.Settled(first, true)
+	if remembered, ok := (&FileMemory{Path: memory.Path}).Recall("open spotify"); !ok || remembered.App != "Spotify" || !remembered.Only {
+		t.Fatalf("remembered %+v, %v", remembered, ok)
+	}
+	again := (&AppOpener{Decider: newDecider(asker), Installed: installed, Memory: memory}).Open(context.Background(), openerFrame(false), "Open Spotify.")
+	if again == nil || again.Assistant.Decider.By != models.DecidedRemembered || !again.Finish || string(again.Assistant.ToolCalls[0].Arguments) != `{"app":"Spotify"}` {
+		t.Fatalf("again %+v", again)
+	}
+	opener2 := &AppOpener{Decider: newDecider(asker), Installed: installed, Memory: memory}
+	third := opener2.Open(context.Background(), openerFrame(false), "open spotify")
+	opener2.Settled(third, false)
+	if _, ok := memory.Recall("open spotify"); ok {
+		t.Fatal("a remembered first step that failed is still remembered")
+	}
+}
+
+func TestRequestKeyIsTheMessagesWords(t *testing.T) {
+	if got := RequestKey("[Kev (user) · m1 · 12:00]\n  Open   Spotify, please! "); got != "open spotify please" {
+		t.Fatalf("key = %q", got)
+	}
+}
+
+// countingAsker is a fakeAsker safe to ask from several goroutines.
+type countingAsker struct {
+	mu sync.Mutex
+	fakeAsker
+}
+
+func (a *countingAsker) Decide(ctx context.Context, req llm.DecisionRequest) (*llm.DecisionReply, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.fakeAsker.Decide(ctx, req)
+}
+
+func (a *countingAsker) count() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.asked)
 }
