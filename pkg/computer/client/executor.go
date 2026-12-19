@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
+	"github.com/axiom-studio/openseal/pkg/computer/desktop"
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
@@ -49,6 +50,12 @@ func (e *Executor) Execute(ctx context.Context, call bridge.Call) bridge.Result 
 		return e.screen.execute(ctx, call)
 	}
 	return Execute(ctx, call)
+}
+
+// Windows lists the windows on the screen, the focused one marked; an
+// error wrapping desktop.ErrUnsupported where this computer can't.
+func (e *Executor) Windows(ctx context.Context) ([]desktop.Window, error) {
+	return e.screen.windows(ctx)
 }
 
 // Close releases the screen control.

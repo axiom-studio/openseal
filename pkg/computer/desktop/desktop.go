@@ -116,3 +116,11 @@ type TextLine struct {
 // ErrNoOCR means this computer cannot recognize text in a picture: its
 // platform has no text recognition, or what it needs is not installed.
 var ErrNoOCR = errors.New("OCR isn't available on this computer")
+
+// Window is a window on the screen as the desktop lists it: its app, its
+// title and whether it has the focus.
+type Window struct {
+	App     string
+	Title   string
+	Focused bool
+}

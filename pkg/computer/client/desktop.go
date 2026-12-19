@@ -68,6 +68,13 @@ type TextReader interface {
 	ReadText(ctx context.Context, picture image.Image) ([]desktop.TextLine, error)
 }
 
+// Windows lists the windows on the screen, the focused one marked, from
+// what the desktop says of them (names and focus, never their contents),
+// so it is cheap.
+type Windows interface {
+	Windows(ctx context.Context) ([]desktop.Window, error)
+}
+
 // Apps finds and opens the apps installed on the computer (apps.System).
 type Apps interface {
 	Installed(ctx context.Context) ([]apps.App, error)
@@ -111,6 +118,8 @@ type Desktop struct {
 	// Apps, when set, opens installed apps by name (launch).
 	Apps   Apps
 	Closer io.Closer
+	// Windows, when set, lists the windows on the screen.
+	Windows Windows
 	// Overlays, when set, are the screen areas (screen coordinates) the
 	// app itself draws over the screen now, such as the agent's own
 	// pointer. They change without the screen changing, so telling
@@ -268,15 +277,8 @@ func (s *screenControl) execute(ctx context.Context, call bridge.Call) bridge.Re
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.opened {
-		if s.open == nil {
-			return failed(call.ID, screenError(desktop.ErrUnsupported))
-		}
-		opened, err := s.open()
-		if err != nil {
-			return failed(call.ID, screenError(err))
-		}
-		s.opened, s.desktop = true, opened
+	if err := s.openLocked(); err != nil {
+		return failed(call.ID, screenError(err))
 	}
 	s.caller = call.Run
 	output, err := s.run(ctx, call)
@@ -292,6 +294,39 @@ func (s *screenControl) execute(ctx context.Context, call bridge.Call) bridge.Re
 		return failed(call.ID, callError(bridge.ErrorFailed, "Could not encode the result."))
 	}
 	return bridge.Result{ID: call.ID, OK: true, Result: encoded}
+}
+
+// openLocked opens the desktop unless it is open; s.mu is held.
+func (s *screenControl) openLocked() error {
+	if s.opened {
+		return nil
+	}
+	if s.open == nil {
+		return desktop.ErrUnsupported
+	}
+	opened, err := s.open()
+	if err != nil {
+		return err
+	}
+	s.opened, s.desktop = true, opened
+	return nil
+}
+
+// windows lists the windows on the screen (Desktop.Windows). It reads the
+// desktop's own list without the screen's lock, so it never waits for an
+// action.
+func (s *screenControl) windows(ctx context.Context) ([]desktop.Window, error) {
+	s.mu.Lock()
+	err := s.openLocked()
+	lister := s.desktop.Windows
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if lister == nil {
+		return nil, unsupported("no list of windows")
+	}
+	return lister.Windows(ctx)
 }
 
 // screenError is a failure as the model reads it: a sentence.

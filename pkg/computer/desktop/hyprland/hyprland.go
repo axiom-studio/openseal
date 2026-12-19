@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop/atspi"
@@ -30,12 +31,16 @@ type Client struct {
 	At        [2]int `json:"at"`
 	Size      [2]int `json:"size"`
 	PID       int    `json:"pid"`
+	Class     string `json:"class"`
 	Title     string `json:"title"`
 	Mapped    bool   `json:"mapped"`
 	Hidden    bool   `json:"hidden"`
 	Workspace struct {
 		ID int `json:"id"`
 	} `json:"workspace"`
+	// FocusHistoryID is 0 for the focused window, then counts up by how
+	// long ago each had the focus.
+	FocusHistoryID int `json:"focusHistoryID"`
 }
 
 type monitor struct {
@@ -120,6 +125,23 @@ func Visible(ctx context.Context) ([]Client, error) {
 		}
 	}
 	return visible, nil
+}
+
+// Windows lists the visible windows from Hyprland's IPC, by app class and
+// title, the most recently focused first.
+type Windows struct{}
+
+func (Windows) Windows(ctx context.Context) ([]desktop.Window, error) {
+	clients, err := Visible(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(clients, func(i, j int) bool { return clients[i].FocusHistoryID < clients[j].FocusHistoryID })
+	windows := make([]desktop.Window, 0, len(clients))
+	for _, c := range clients {
+		windows = append(windows, desktop.Window{App: c.Class, Title: c.Title, Focused: c.FocusHistoryID == 0})
+	}
+	return windows, nil
 }
 
 // placer places AT-SPI windows by the visible Hyprland windows.
