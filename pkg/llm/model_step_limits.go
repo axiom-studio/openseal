@@ -63,24 +63,24 @@ func stepInputEstimate(rendered []byte, imageCount, imageBytes int) int64 {
 // a summary call). 0 means the provider default; the Anthropic adapter
 // resolves its own required max_tokens from there. The source says which
 // limit bound the cap, for the truncation message.
-func stepOutputCap(request models.ModelStepRequest, binding Binding, estimate int64) (int64, hostedOutputLimitSource) {
+func stepOutputCap(request models.ModelStepRequest, binding Binding, estimate int64) (int64, OutputLimitSource) {
 	var limit int64
-	var source hostedOutputLimitSource
-	consider := func(value int64, from hostedOutputLimitSource) {
+	var source OutputLimitSource
+	consider := func(value int64, from OutputLimitSource) {
 		if value > 0 && (limit == 0 || value < limit) {
 			limit, source = value, from
 		}
 	}
-	consider(request.MaxOutputTokens, hostedOutputLimitRun)
-	consider(binding.MaxOutputTokens, hostedOutputLimitProvider)
+	consider(request.MaxOutputTokens, OutputLimitRun)
+	consider(binding.MaxOutputTokens, OutputLimitProvider)
 	if info := stepModelInfo(binding); info.ContextTokens > 0 {
-		consider(info.ContextTokens-estimate, hostedOutputLimitContextEstimate)
+		consider(info.ContextTokens-estimate, OutputLimitContextEstimate)
 	}
 	if request.Purpose == models.ModelStepPurposeSummary {
-		consider(stepSummaryOutputCeiling, hostedOutputLimitSummary)
+		consider(stepSummaryOutputCeiling, OutputLimitSummary)
 	}
 	if limit == 0 {
-		source = hostedOutputLimitNone
+		source = OutputLimitNone
 	}
 	return limit, source
 }

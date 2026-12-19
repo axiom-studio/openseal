@@ -88,8 +88,8 @@ func (f *fakeChat) binding() Binding {
 }
 
 // clientCall is c sent through client.
-func clientCall(c providerCall, client *http.Client) providerCall {
-	c.client = client
+func clientCall(c Call, client *http.Client) Call {
+	c.Client = client
 	return c
 }
 
@@ -124,15 +124,15 @@ func (f *fakeChat) request(t *testing.T, n int) chatTestRequest {
 	return request
 }
 
-func chatStepTestCall(binding Binding, entries []models.SessionEntryView) providerCall {
-	current := newStepBinding(binding, modelStepDigest([]byte(stepTestSystem)), ToolsDigest(stepTestTools))
-	return providerCall{binding: binding, system: stepTestSystem, tools: stepTestTools, entries: entries,
-		cutoff: reasoningCutoff(entries, current, time.Now(), false), maxTokens: 2048, cacheKey: "atlas-session"}
+func chatStepTestCall(binding Binding, entries []models.SessionEntryView) Call {
+	current := NewStepBinding(binding, ModelStepDigest([]byte(stepTestSystem)), ToolsDigest(stepTestTools))
+	return Call{Binding: binding, System: stepTestSystem, Tools: stepTestTools, Entries: entries,
+		Cutoff: ReasoningCutoff(entries, current, time.Now(), false), MaxTokens: 2048, CacheKey: "atlas-session"}
 }
 
-func runChatStep(t *testing.T, fake *fakeChat, call providerCall) *providerOutcome {
+func runChatStep(t *testing.T, fake *fakeChat, call Call) *Outcome {
 	t.Helper()
-	outcome, err := chatStepProvider{}.call(t.Context(), clientCall(call, fake.client()))
+	outcome, err := chatStepProvider{}.Call(t.Context(), clientCall(call, fake.client()))
 	if err != nil {
 		t.Fatalf("chat step: %v", err)
 	}
@@ -155,7 +155,7 @@ func chatReasoningToolStream(field string) string {
 func TestChatStepCapturesDeepSeekReasoningContentFromDeltas(t *testing.T) {
 	fake := newFakeChat(t, chatReasoningToolStream("reasoning_content"))
 	outcome := runChatStep(t, fake, chatStepTestCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "where is order 7?")}))
-	assistant := outcome.assistant
+	assistant := outcome.Assistant
 	if assistant.Native == nil || assistant.Native.ChatReasoningField != "reasoning_content" || assistant.Native.ChatReasoning != "The user wants order 7." {
 		t.Fatalf("native = %#v", assistant.Native)
 	}
@@ -163,8 +163,8 @@ func TestChatStepCapturesDeepSeekReasoningContentFromDeltas(t *testing.T) {
 		assistant.ToolCalls[0].ID != "call_1" || assistant.ToolCalls[0].Name != "lookup_order" || string(assistant.ToolCalls[0].Arguments) != `{"id":"7"}` {
 		t.Fatalf("assistant = %#v", assistant)
 	}
-	if assistant.Text != "Checking the order." || outcome.narration != "Checking the order." {
-		t.Fatalf("text = %q narration = %q", assistant.Text, outcome.narration)
+	if assistant.Text != "Checking the order." || outcome.Narration != "Checking the order." {
+		t.Fatalf("text = %q narration = %q", assistant.Text, outcome.Narration)
 	}
 	if assistant.Provider != models.ModelStepProviderChat || assistant.Model != "deepseek-test" || assistant.Gateway {
 		t.Fatalf("identity = %#v", assistant)
@@ -192,7 +192,7 @@ func TestChatStepReplaysReasoningContentWithinExchange(t *testing.T) {
 	first := runChatStep(t, fake, chatStepTestCall(fake.binding(), []models.SessionEntryView{user}))
 	entries := []models.SessionEntryView{user, anthAssistantView("a1", 2, anthStamped(first)), anthToolView("t1", 3, "call_1", "lookup_order", "shipped")}
 	second := runChatStep(t, fake, chatStepTestCall(fake.binding(), entries))
-	if second.assistant.StopReason != models.ModelStopEnd || second.assistant.Native != nil || second.narration != "" {
+	if second.Assistant.StopReason != models.ModelStopEnd || second.Assistant.Native != nil || second.Narration != "" {
 		t.Fatalf("second = %#v", second)
 	}
 	messages := fake.request(t, 1).Messages
@@ -229,8 +229,8 @@ func TestChatStepDropsReasoningContentBeforeLastUser(t *testing.T) {
 		anthToolView("t2", 5, "call_2", "lookup_order", "pending"),
 	}
 	call := chatStepTestCall(fake.binding(), entries)
-	if call.cutoff != 2 {
-		t.Fatalf("cutoff = %d", call.cutoff)
+	if call.Cutoff != 2 {
+		t.Fatalf("cutoff = %d", call.Cutoff)
 	}
 	runChatStep(t, fake, call)
 	messages := fake.request(t, 0).Messages
@@ -257,14 +257,14 @@ func TestChatStepSplitsSameIndexCallsAndReplaysExtraContent(t *testing.T) {
 	), chatTestDone(chatTestChunk(map[string]any{"content": "Done."}, "stop")))
 	user := anthUserView("u1", 1, "go")
 	first := runChatStep(t, fake, chatStepTestCall(fake.binding(), []models.SessionEntryView{user}))
-	calls := first.assistant.ToolCalls
+	calls := first.Assistant.ToolCalls
 	if len(calls) != 2 || calls[0].ID != "call_a" || calls[0].Name != "lookup_order" || string(calls[0].Arguments) != `{"id":"7"}` ||
 		calls[1].ID != "call_b" || calls[1].Name != "loaded_tool" || string(calls[1].Arguments) != `{}` {
 		t.Fatalf("tool calls = %#v", calls)
 	}
-	if native := first.assistant.Native; native == nil || len(native.ChatToolCallExtras) != 1 ||
+	if native := first.Assistant.Native; native == nil || len(native.ChatToolCallExtras) != 1 ||
 		string(native.ChatToolCallExtras["call_a"]) != `{"google":{"thought_signature":"CiQB"}}` {
-		t.Fatalf("native = %#v", first.assistant.Native)
+		t.Fatalf("native = %#v", first.Assistant.Native)
 	}
 	entries := []models.SessionEntryView{user, anthAssistantView("a1", 2, anthStamped(first)),
 		anthToolView("t1", 3, "call_a", "lookup_order", "ok"), anthToolView("t2", 4, "call_b", "loaded_tool", "ok")}
@@ -288,8 +288,8 @@ func TestChatStepCapturesReasoningFieldVariant(t *testing.T) {
 		chatTestDone(chatTestChunk(map[string]any{"content": "Done."}, "stop")))
 	user := anthUserView("u1", 1, "go")
 	first := runChatStep(t, fake, chatStepTestCall(fake.binding(), []models.SessionEntryView{user}))
-	if first.assistant.Native == nil || first.assistant.Native.ChatReasoningField != "reasoning" || first.assistant.Native.ChatReasoning != "The user wants order 7." {
-		t.Fatalf("native = %#v", first.assistant.Native)
+	if first.Assistant.Native == nil || first.Assistant.Native.ChatReasoningField != "reasoning" || first.Assistant.Native.ChatReasoning != "The user wants order 7." {
+		t.Fatalf("native = %#v", first.Assistant.Native)
 	}
 	entries := []models.SessionEntryView{user, anthAssistantView("a1", 2, anthStamped(first)), anthToolView("t1", 3, "call_1", "lookup_order", "ok")}
 	runChatStep(t, fake, chatStepTestCall(fake.binding(), entries))
@@ -309,7 +309,7 @@ func TestChatStepParallelToolCallsLeftDefault(t *testing.T) {
 		chatTestChunk(map[string]any{}, "tool_calls"),
 	))
 	outcome := runChatStep(t, fake, chatStepTestCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "go")}))
-	if len(outcome.assistant.ToolCalls) != 2 || outcome.assistant.ToolCalls[1].ID != "call_b" || outcome.narration != "" {
+	if len(outcome.Assistant.ToolCalls) != 2 || outcome.Assistant.ToolCalls[1].ID != "call_b" || outcome.Narration != "" {
 		t.Fatalf("outcome = %#v", outcome)
 	}
 	request := fake.request(t, 0)
@@ -324,7 +324,7 @@ func TestChatStepParallelToolCallsLeftDefault(t *testing.T) {
 func TestChatStepIncompleteFinishFails(t *testing.T) {
 	// The stream ends with [DONE] but the choice never reports finish_reason.
 	fake := newFakeChat(t, chatTestDone(chatTestChunk(map[string]any{"content": "partial answer"}, "")))
-	_, err := chatStepProvider{}.call(t.Context(), clientCall(chatStepTestCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "go")}), fake.client()))
+	_, err := chatStepProvider{}.Call(t.Context(), clientCall(chatStepTestCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "go")}), fake.client()))
 	var failure *modelstep.TurnHostFailure
 	if !errors.As(err, &failure) || failure.Code != FailureStreamIncomplete || failure.Retryable {
 		t.Fatalf("incomplete = %v", err)
@@ -339,15 +339,15 @@ func TestChatStepStopReasons(t *testing.T) {
 	)
 	entries := []models.SessionEntryView{anthUserView("u1", 1, "go")}
 	truncated := runChatStep(t, fake, chatStepTestCall(fake.binding(), entries))
-	if !truncated.truncated || truncated.assistant.StopReason != models.ModelStopMaxTokens {
+	if !truncated.Truncated || truncated.Assistant.StopReason != models.ModelStopMaxTokens {
 		t.Fatalf("length = %#v", truncated)
 	}
 	refusal := runChatStep(t, fake, chatStepTestCall(fake.binding(), entries))
-	if refusal.assistant.StopReason != models.ModelStopRefusal {
+	if refusal.Assistant.StopReason != models.ModelStopRefusal {
 		t.Fatalf("content_filter = %#v", refusal)
 	}
-	empty, err := chatStepProvider{}.call(t.Context(), clientCall(chatStepTestCall(fake.binding(), entries), fake.client()))
-	if err != nil || empty.assistant.StopReason != models.ModelStopEnd || empty.assistant.Text != "" {
+	empty, err := chatStepProvider{}.Call(t.Context(), clientCall(chatStepTestCall(fake.binding(), entries), fake.client()))
+	if err != nil || empty.Assistant.StopReason != models.ModelStopEnd || empty.Assistant.Text != "" {
 		t.Fatalf("empty = %#v, %v", empty, err)
 	}
 }
@@ -355,8 +355,8 @@ func TestChatStepStopReasons(t *testing.T) {
 func TestChatStepSummaryToolChoiceNoneSameTools(t *testing.T) {
 	fake := newFakeChat(t, chatTestDone(chatTestChunk(map[string]any{"content": "Objective: ..."}, "stop")))
 	call := chatStepTestCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "go")})
-	call.toolChoiceNone = true
-	call.summaryText = "Write a summary."
+	call.ToolChoiceNone = true
+	call.SummaryText = "Write a summary."
 	runChatStep(t, fake, call)
 	request := fake.request(t, 0)
 	if request.ToolChoice != "none" || len(request.Tools) != len(stepTestTools) {
@@ -411,13 +411,13 @@ func TestChatStepRendersNotesImagesAndCrossProviderEntries(t *testing.T) {
 		t.Fatalf("note = %#v", messages[5])
 	}
 
-	params, images, imageBytes, err := chatStepProvider{}.render(chatStepTestCall(fake.binding(), entries))
+	params, images, imageBytes, err := chatStepProvider{}.Render(chatStepTestCall(fake.binding(), entries))
 	if err != nil || images != 2 || imageBytes != 2*len(image.DataBase64) || params == nil {
 		t.Fatalf("render = %d %d %v", images, imageBytes, err)
 	}
 	omitted := chatStepTestCall(fake.binding(), entries)
-	omitted.omitImages = true
-	_, images, _, err = chatStepProvider{}.render(omitted)
+	omitted.OmitImages = true
+	_, images, _, err = chatStepProvider{}.Render(omitted)
 	if err != nil || images != 0 {
 		t.Fatalf("omitted render = %d %v", images, err)
 	}
@@ -438,7 +438,7 @@ func TestChatStepRecordsGatewayCacheWrites(t *testing.T) {
 			binding.APIKey = "agw.token"
 		}
 		outcome := runChatStep(t, fake, chatStepTestCall(binding, []models.SessionEntryView{anthUserView("u1", 1, "hi")}))
-		got := outcome.assistant.Usage
+		got := outcome.Assistant.Usage
 		wantWrite, wantInput := int64(0), int64(100)
 		if gateway {
 			wantWrite, wantInput = 40, 140
@@ -463,7 +463,7 @@ func TestChatDeferredToolsAtSurface(t *testing.T) {
 	entries := []models.SessionEntryView{anthUserView("u1", 1, "go"), anthAssistantView("a1", 2, calls), load, anthUserView("u2", 4, "next")}
 	render := func(deferred bool) map[string]any {
 		t.Helper()
-		params, _, _, err := renderChatStep(providerCall{binding: Binding{Model: "m", DeferredChatTools: deferred}, system: stepTestSystem, tools: tools, entries: entries})
+		params, _, _, err := renderChatStep(Call{Binding: Binding{Model: "m", DeferredChatTools: deferred}, System: stepTestSystem, Tools: tools, Entries: entries})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -517,8 +517,8 @@ func TestChatStepCutsLeakedDeepSeekCallMarkup(t *testing.T) {
 	leaked := ":::choices{#next}\nchips:\n- id: a\n  label: A\n:::</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>"
 	fake := newFakeChat(t, chatTestDone(chatTestChunk(map[string]any{"content": leaked}, "stop")))
 	outcome := runChatStep(t, fake, chatStepTestCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "go")}))
-	if want := ":::choices{#next}\nchips:\n- id: a\n  label: A\n:::"; outcome.assistant.Text != want {
-		t.Fatalf("text = %q", outcome.assistant.Text)
+	if want := ":::choices{#next}\nchips:\n- id: a\n  label: A\n:::"; outcome.Assistant.Text != want {
+		t.Fatalf("text = %q", outcome.Assistant.Text)
 	}
 }
 
@@ -611,8 +611,8 @@ func TestChatStepPreviewsTextThenToolCalls(t *testing.T) {
 	))
 	preview := &previewEvents{}
 	call := chatStepTestCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "go")})
-	call.preview = preview
-	if _, err := (chatStepProvider{}).call(t.Context(), clientCall(call, fake.client())); err != nil {
+	call.Preview = preview
+	if _, err := (chatStepProvider{}).Call(t.Context(), clientCall(call, fake.client())); err != nil {
 		t.Fatal(err)
 	}
 	if preview.phases() != "text,tools" || preview.last("text") != "text:"+long || preview.last("tools") != "tools:lookup_order({})" {
@@ -625,8 +625,8 @@ func TestChatStepPreviewsReasoningNarrationAndCalls(t *testing.T) {
 	fake := newFakeChat(t, chatReasoningToolStream("reasoning_content"))
 	preview := &previewEvents{}
 	call := chatStepTestCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "go")})
-	call.preview = preview
-	if _, err := (chatStepProvider{}).call(t.Context(), clientCall(call, fake.client())); err != nil {
+	call.Preview = preview
+	if _, err := (chatStepProvider{}).Call(t.Context(), clientCall(call, fake.client())); err != nil {
 		t.Fatal(err)
 	}
 	if preview.phases() != "thinking,text,tools" || preview.last("text") != "text:Checking the order." {

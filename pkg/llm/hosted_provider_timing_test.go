@@ -14,7 +14,7 @@ import (
 )
 
 func TestHostedProviderTimingPreservesFirstObservations(t *testing.T) {
-	var timing hostedProviderStreamTiming
+	var timing StreamTiming
 	timing.observe(0, false)
 	timing.observe(25*time.Millisecond, false)
 	if timing.FirstOutputDeltaMS != nil {
@@ -30,7 +30,7 @@ func TestHostedProviderTimingPreservesFirstObservations(t *testing.T) {
 	if !strings.Contains(log.String(), "provider.first_output_delta_ms=50") {
 		t.Fatalf("timings must log numeric values, not pointer addresses: %s", log.String())
 	}
-	empty, _ := json.Marshal(hostedProviderStreamTiming{})
+	empty, _ := json.Marshal(StreamTiming{})
 	if string(empty) != `{"streamed":false,"first_event_ms":null,"first_output_delta_ms":null}` {
 		t.Fatalf("unobserved timings must be null: %s", empty)
 	}
@@ -48,13 +48,13 @@ func TestHostedChatTimingExcludesReasoning(t *testing.T) {
 	}))
 	defer server.Close()
 	binding := Binding{Endpoint: server.URL + "/v1/chat/completions", APIKey: "test", Model: "model", Provider: "generic_llm_api"}
-	outcome, err := chatStepProvider{}.call(t.Context(), providerCall{
-		client: server.Client(), binding: binding, system: "system", entries: []models.SessionEntryView{anthUserView("u1", 1, "input")}, maxTokens: 2048,
+	outcome, err := chatStepProvider{}.Call(t.Context(), Call{
+		Client: server.Client(), Binding: binding, System: "system", Entries: []models.SessionEntryView{anthUserView("u1", 1, "input")}, MaxTokens: 2048,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	timing := outcome.timing
+	timing := outcome.Timing
 	if timing.FirstEventMS == nil || timing.FirstOutputDeltaMS == nil || *timing.FirstOutputDeltaMS-*timing.FirstEventMS < 20 {
 		t.Fatalf("reasoning counted as output: %+v", timing)
 	}

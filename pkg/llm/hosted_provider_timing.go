@@ -9,13 +9,13 @@ import (
 // event is not output. Nil means unobserved, rather than zero milliseconds.
 // Buffered responses normalized to SSE may produce their first delta only
 // when the complete response is available.
-type hostedProviderStreamTiming struct {
+type StreamTiming struct {
 	Streamed           bool   `json:"streamed"`
 	FirstEventMS       *int64 `json:"first_event_ms"`
 	FirstOutputDeltaMS *int64 `json:"first_output_delta_ms"`
 }
 
-func (t hostedProviderStreamTiming) LogValue() slog.Value {
+func (t StreamTiming) LogValue() slog.Value {
 	value := func(ms *int64) any {
 		if ms == nil {
 			return nil
@@ -29,7 +29,7 @@ func (t hostedProviderStreamTiming) LogValue() slog.Value {
 	)
 }
 
-func (t *hostedProviderStreamTiming) observe(elapsed time.Duration, output bool) {
+func (t *StreamTiming) observe(elapsed time.Duration, output bool) {
 	t.Streamed = true
 	ms := elapsed.Milliseconds()
 	if t.FirstEventMS == nil {

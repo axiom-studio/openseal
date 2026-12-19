@@ -25,7 +25,7 @@ import (
 )
 
 func openAISDKClient(client *http.Client, provider Binding, suffix string) (openai.Client, error) {
-	baseURL, err := hostedSDKBaseURL(provider.Endpoint, suffix)
+	baseURL, err := SDKBaseURL(provider.Endpoint, suffix)
 	if err != nil {
 		return openai.Client{}, err
 	}
@@ -37,7 +37,7 @@ func openAISDKClient(client *http.Client, provider Binding, suffix string) (open
 	), nil
 }
 
-func hostedSDKBaseURL(endpoint, suffix string) (string, error) {
+func SDKBaseURL(endpoint, suffix string) (string, error) {
 	trimmed := strings.TrimRight(strings.TrimSpace(endpoint), "/")
 	suffix = "/" + strings.Trim(suffix, "/")
 	if strings.HasSuffix(trimmed, suffix) {
@@ -49,11 +49,11 @@ func hostedSDKBaseURL(endpoint, suffix string) (string, error) {
 	return trimmed + "/", nil
 }
 
-// hostedGatewayCost is the call's cost in credits as the gateway reports it
+// GatewayCost is the call's cost in credits as the gateway reports it
 // (usage.cost, passed as raw JSON), or zero when the call was not billed in
 // credits. The SDKs keep fields they have no type for as raw JSON in
 // usage.JSON.ExtraFields and never mark them Valid.
-func hostedGatewayCost(raw string) float64 {
+func GatewayCost(raw string) float64 {
 	cost, err := strconv.ParseFloat(raw, 64)
 	if err != nil || cost < 0 {
 		return 0
@@ -145,7 +145,7 @@ func hostedHTTP2StreamError(err error) bool {
 // hostedProviderMessageMaxRunes characters.
 func hostedSDKErrorWithDiagnostics(ctx context.Context, provider Binding, surface string, err error, nativeTools ...workspace.Operation) error {
 	failure := hostedSDKError(err, nativeTools...)
-	fields := append(append(hostedTurnIdentityFields(ctx), hostedModelAttemptFields(ctx)...), "provider", provider.Provider, "model", provider.Model, "surface", surface,
+	fields := append(append(StepIdentityFields(ctx), hostedModelAttemptFields(ctx)...), "provider", provider.Provider, "model", provider.Model, "surface", surface,
 		"native_tools", len(nativeTools), "structured_output", provider.StructuredOutputMode)
 	var openAIErr *openai.Error
 	var anthropicErr *anthropic.Error
@@ -155,9 +155,9 @@ func hostedSDKErrorWithDiagnostics(ctx context.Context, provider Binding, surfac
 		if strings.TrimSpace(message) == "" {
 			message = openAIErr.RawJSON()
 		}
-		fields = append(fields, "status", openAIErr.StatusCode, "type", hostedDiagnosticIdentifier(openAIErr.Type),
-			"code", hostedDiagnosticIdentifier(openAIErr.Code), "param", hostedDiagnosticParameter(openAIErr.Param),
-			"hint", hostedDiagnosticHint(openAIErr.Message), "provider_message", hostedProviderMessage(provider, message))
+		fields = append(fields, "status", openAIErr.StatusCode, "type", DiagnosticIdentifier(openAIErr.Type),
+			"code", DiagnosticIdentifier(openAIErr.Code), "param", DiagnosticParameter(openAIErr.Param),
+			"hint", DiagnosticHint(openAIErr.Message), "provider_message", ProviderMessage(provider, message))
 	case errors.As(err, &anthropicErr):
 		var envelope struct {
 			Error struct {
@@ -171,9 +171,9 @@ func hostedSDKErrorWithDiagnostics(ctx context.Context, provider Binding, surfac
 		if strings.TrimSpace(message) == "" {
 			message = anthropicErr.RawJSON()
 		}
-		fields = append(fields, "status", anthropicErr.StatusCode, "type", hostedDiagnosticIdentifier(envelope.Error.Type),
-			"param", hostedDiagnosticParameter(envelope.Error.Param), "hint", hostedDiagnosticHint(envelope.Error.Message),
-			"provider_message", hostedProviderMessage(provider, message))
+		fields = append(fields, "status", anthropicErr.StatusCode, "type", DiagnosticIdentifier(envelope.Error.Type),
+			"param", DiagnosticParameter(envelope.Error.Param), "hint", DiagnosticHint(envelope.Error.Message),
+			"provider_message", ProviderMessage(provider, message))
 	default:
 		fields = append(fields, "category", "transport", "transport_kind", hostedTransportKind(err), "error_type", hostedRootErrorType(err))
 	}
@@ -197,10 +197,10 @@ func hostedSDKErrorWithDiagnostics(ctx context.Context, provider Binding, surfac
 // hostedProviderMessageMaxRunes bounds a provider error message in logs.
 const hostedProviderMessageMaxRunes = 500
 
-// hostedProviderMessage prepares a provider's error message for a log line:
+// ProviderMessage prepares a provider's error message for a log line:
 // whitespace collapsed to one line, the request's credential redacted and the
 // result truncated.
-func hostedProviderMessage(provider Binding, message string) string {
+func ProviderMessage(provider Binding, message string) string {
 	message = strings.Join(strings.Fields(message), " ")
 	if provider.APIKey != "" {
 		message = redactProviderSecret(message, provider.APIKey)
@@ -242,7 +242,7 @@ func redactProviderSecret(message, secret string) string {
 	return out.String()
 }
 
-func hostedDiagnosticIdentifier(value string) string {
+func DiagnosticIdentifier(value string) string {
 	if value == "" || len(value) > 64 {
 		return ""
 	}
@@ -255,7 +255,7 @@ func hostedDiagnosticIdentifier(value string) string {
 	return value
 }
 
-func hostedDiagnosticParameter(value string) string {
+func DiagnosticParameter(value string) string {
 	if value == "" || len(value) > 128 {
 		return ""
 	}
@@ -269,7 +269,7 @@ func hostedDiagnosticParameter(value string) string {
 	return value
 }
 
-func hostedDiagnosticHint(message string) string {
+func DiagnosticHint(message string) string {
 	message = strings.ToLower(message)
 	for _, hint := range []string{"max_completion_tokens", "max_output_tokens", "max_tokens", "reasoning_effort", "response_format", "tool_choice", "parallel_tool_calls", "context_length", "image_url", "model", "tools"} {
 		if strings.Contains(message, hint) {
@@ -282,7 +282,7 @@ func hostedDiagnosticHint(message string) string {
 func hostedSDKError(err error, nativeTools ...workspace.Operation) error {
 	var openAIErr *openai.Error
 	if errors.As(err, &openAIErr) {
-		if len(nativeTools) > 0 && hostedProviderRejectsNativeTools(openAIErr.StatusCode, openAIErr.Param, openAIErr.Message, openAIErr.Code) {
+		if len(nativeTools) > 0 && RejectsNativeTools(openAIErr.StatusCode, openAIErr.Param, openAIErr.Message, openAIErr.Code) {
 			return errHostedNativeToolsUnsupported
 		}
 		// The provider's own body carries details, such as which input a model
@@ -304,7 +304,7 @@ func hostedSDKError(err error, nativeTools ...workspace.Operation) error {
 				} `json:"error"`
 			}
 			if json.Unmarshal([]byte(anthropicErr.RawJSON()), &body) == nil &&
-				hostedProviderRejectsNativeTools(anthropicErr.StatusCode, body.Error.Param, body.Error.Message, body.Error.Type) {
+				RejectsNativeTools(anthropicErr.StatusCode, body.Error.Param, body.Error.Message, body.Error.Type) {
 				return errHostedNativeToolsUnsupported
 			}
 		}
@@ -335,7 +335,7 @@ func hostedTransportTransient(err error) bool {
 	return errors.As(err, &opErr)
 }
 
-func hostedProviderRejectsNativeTools(status int, param, message, code string) bool {
+func RejectsNativeTools(status int, param, message, code string) bool {
 	if status != http.StatusBadRequest && status != http.StatusUnprocessableEntity {
 		return false
 	}

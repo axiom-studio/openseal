@@ -21,9 +21,9 @@ import (
 // (section 06 §7.1).
 type anthropicStepProvider struct{}
 
-var _ stepProvider = anthropicStepProvider{}
+var _ StepProvider = anthropicStepProvider{}
 
-func (anthropicStepProvider) render(c providerCall) (any, int, int, error) {
+func (anthropicStepProvider) Render(c Call) (any, int, int, error) {
 	params, images, imageBytes, err := renderAnthropicStep(c)
 	if err != nil {
 		return nil, 0, 0, err
@@ -31,52 +31,52 @@ func (anthropicStepProvider) render(c providerCall) (any, int, int, error) {
 	return params, images, imageBytes, nil
 }
 
-func (anthropicStepProvider) call(ctx context.Context, c providerCall) (*providerOutcome, error) {
+func (anthropicStepProvider) Call(ctx context.Context, c Call) (*Outcome, error) {
 	params, _, _, err := renderAnthropicStep(c)
 	if err != nil {
 		return nil, err
 	}
-	baseURL, err := hostedSDKBaseURL(c.binding.Endpoint, "/v1/messages")
+	baseURL, err := SDKBaseURL(c.Binding.Endpoint, "/v1/messages")
 	if err != nil {
 		return nil, err
 	}
-	client := anthropic.NewClient(anthropicoption.WithAPIKey(c.binding.APIKey), anthropicoption.WithBaseURL(baseURL),
-		anthropicoption.WithHTTPClient(c.client), anthropicoption.WithMaxRetries(0))
+	client := anthropic.NewClient(anthropicoption.WithAPIKey(c.Binding.APIKey), anthropicoption.WithBaseURL(baseURL),
+		anthropicoption.WithHTTPClient(c.Client), anthropicoption.WithMaxRetries(0))
 	return streamAnthropicStep(ctx, client, c, params)
 }
 
 // renderAnthropicStep builds the Messages request for a step. It also returns
 // the number of images rendered and their base64 bytes.
-func renderAnthropicStep(c providerCall) (anthropic.MessageNewParams, int, int, error) {
+func renderAnthropicStep(c Call) (anthropic.MessageNewParams, int, int, error) {
 	messages, images, imageBytes, err := anthropicStepMessages(c)
 	if err != nil {
 		return anthropic.MessageNewParams{}, 0, 0, err
 	}
 	maxTokens, _ := anthropicStepMaxTokens(c)
 	params := anthropic.MessageNewParams{
-		Model:     anthropic.Model(c.binding.Model),
+		Model:     anthropic.Model(c.Binding.Model),
 		MaxTokens: maxTokens,
-		System:    []anthropic.TextBlockParam{{Text: c.system}},
+		System:    []anthropic.TextBlockParam{{Text: c.System}},
 		Messages:  messages,
 	}
-	tools, err := anthropicStepTools(c.tools)
+	tools, err := anthropicStepTools(c.Tools)
 	if err != nil {
 		return anthropic.MessageNewParams{}, 0, 0, err
 	}
 	params.Tools = tools
-	if c.cacheKey != "" {
-		params.Metadata.UserID = anthropicparam.NewOpt(c.cacheKey)
+	if c.CacheKey != "" {
+		params.Metadata.UserID = anthropicparam.NewOpt(c.CacheKey)
 	}
 	if len(params.Tools) > 0 {
 		// Parallel tool use is allowed; the kernel orders the calls (§4.5).
-		if c.toolChoiceNone {
+		if c.ToolChoiceNone {
 			none := anthropic.NewToolChoiceNoneParam()
 			params.ToolChoice.OfNone = &none
 		} else {
 			params.ToolChoice.OfAuto = &anthropic.ToolChoiceAutoParam{}
 		}
 	}
-	switch c.binding.ThinkingMode {
+	switch c.Binding.ThinkingMode {
 	case ThinkingEnabled:
 		adaptive := anthropic.NewThinkingConfigAdaptiveParam()
 		params.Thinking.OfAdaptive = &adaptive
@@ -100,7 +100,7 @@ func renderAnthropicStep(c providerCall) (anthropic.MessageNewParams, int, int, 
 // schema keywords in a map it encodes in random order, which changed the
 // tool bytes, and so the cached prefix, between identical requests.
 func anthropicStepTools(tools []models.ModelStepTool) ([]anthropic.ToolUnionParam, error) {
-	start := stepStartTools(tools)
+	start := StartTools(tools)
 	out := make([]anthropic.ToolUnionParam, 0, len(tools))
 	for i, tool := range start {
 		raw, err := anthropicToolJSON(tool, false, i == len(start)-1)
@@ -154,19 +154,19 @@ func anthropicToolJSON(tool models.ModelStepTool, deferred, breakpoint bool) (js
 // from: the executor's cap, else the gateway allowance, else the catalog's
 // model maximum. source is empty when the executor's cap applies; 0 means no
 // limit is known, which planStepCall refuses before the call is sent.
-func anthropicStepMaxTokens(c providerCall) (int64, hostedOutputLimitSource) {
-	if c.maxTokens > 0 {
-		return c.maxTokens, ""
+func anthropicStepMaxTokens(c Call) (int64, OutputLimitSource) {
+	if c.MaxTokens > 0 {
+		return c.MaxTokens, ""
 	}
-	if allowance := c.binding.OutputAllowance; allowance != nil {
+	if allowance := c.Binding.OutputAllowance; allowance != nil {
 		if allowance.Tokens > 0 {
-			return allowance.Tokens, hostedOutputLimitProvider
+			return allowance.Tokens, OutputLimitProvider
 		}
 		if allowance.ModelLimits != nil && allowance.ModelLimits.MaxOutputTokens > 0 {
-			return allowance.ModelLimits.MaxOutputTokens, hostedOutputLimitModelMaximum
+			return allowance.ModelLimits.MaxOutputTokens, OutputLimitModelMaximum
 		}
 	}
-	return 0, hostedOutputLimitNone
+	return 0, OutputLimitNone
 }
 
 // anthropicOutputLimitUnknown fails a Messages step whose max_tokens cannot be
@@ -174,7 +174,7 @@ func anthropicStepMaxTokens(c providerCall) (int64, hostedOutputLimitSource) {
 func anthropicOutputLimitUnknown(binding Binding) error {
 	model := strings.TrimSpace(binding.Model)
 	where := "set the maximum output tokens on its Vault provider"
-	if stepBindingUsesGateway(binding) {
+	if UsesGateway(binding) {
 		where = "add token limits to the gateway catalog"
 	}
 	return modelstep.NewTurnHostFailure(FailureOutputLimitUnknown, "no output limit known for "+model+"; "+where, false)
@@ -197,8 +197,7 @@ func (t *anthropicUserTurn) text(text string) {
 }
 
 // anthropicStepMessages renders the entries as Messages API messages.
-func anthropicStepMessages(c providerCall) ([]anthropic.MessageParam, int, int, error) {
-	current := stepBinding{provider: models.ModelStepProviderAnthropic}
+func anthropicStepMessages(c Call) ([]anthropic.MessageParam, int, int, error) {
 	var (
 		messages   []anthropic.MessageParam
 		user       anthropicUserTurn
@@ -216,33 +215,33 @@ func anthropicStepMessages(c providerCall) ([]anthropic.MessageParam, int, int, 
 	// surfaced maps each declared surfaced tool to its surfacing entry; a
 	// tool_reference to anything else would name an undeclared tool.
 	surfaced := map[string]string{}
-	for _, tool := range c.tools {
+	for _, tool := range c.Tools {
 		if tool.Surface != "" {
 			surfaced[tool.Name] = tool.Surface
 		}
 	}
 	image := func(part models.ContentPart) (*anthropic.ImageBlockParam, error) {
-		if _, err := stepImageMedia(part); err != nil {
+		if _, err := ImageMedia(part); err != nil {
 			return nil, err
 		}
 		images++
 		imageBytes += len(part.DataBase64)
 		return anthropic.NewImageBlockBase64(part.MediaType, part.DataBase64).OfImage, nil
 	}
-	for i := range c.entries {
-		entry := &c.entries[i]
+	for i := range c.Entries {
+		entry := &c.Entries[i]
 		switch entry.Type {
 		case models.SessionEntryUser:
 			if entry.User == nil {
 				continue
 			}
-			user.text(stepAuthorPrefix(entry.User.Author))
+			user.text(AuthorPrefix(entry.User.Author))
 			for _, part := range entry.User.Content {
-				if text, ok := stepPartText(part); ok {
+				if text, ok := PartText(part); ok {
 					user.text(text)
 					continue
 				}
-				if c.omitImages {
+				if c.OmitImages {
 					user.text(ImageOmittedText)
 					continue
 				}
@@ -253,15 +252,15 @@ func anthropicStepMessages(c providerCall) ([]anthropic.MessageParam, int, int, 
 				user.content = append(user.content, anthropic.ContentBlockParamUnion{OfImage: block})
 			}
 		case models.SessionEntryNote:
-			user.text(stepNoteText(entry.Note))
+			user.text(NoteText(entry.Note))
 		case models.SessionEntryCompaction:
-			user.text(stepCompactionText(entry.Compaction))
+			user.text(CompactionText(entry.Compaction))
 		case models.SessionEntryTool:
 			if entry.Tool == nil {
 				continue
 			}
 			result := anthropic.ToolResultBlockParam{ToolUseID: anthropicToolUseID(entry.Tool.CallID)}
-			if stepToolResultIsError(entry.Tool) {
+			if ToolResultIsError(entry.Tool) {
 				result.IsError = anthropicparam.NewOpt(true)
 			}
 			// A result that surfaces tools may hold only tool_reference
@@ -269,7 +268,7 @@ func anthropicStepMessages(c providerCall) ([]anthropic.MessageParam, int, int, 
 			// ("Tool definitions ... cannot be mixed with other content").
 			// That result's text and images follow as the user's content.
 			surfaces := len(entry.Surfaces) > 0
-			text := stepToolEntryText(c, entry)
+			text := ToolEntryText(c, entry)
 			switch {
 			case text == "":
 			case surfaces:
@@ -277,7 +276,7 @@ func anthropicStepMessages(c providerCall) ([]anthropic.MessageParam, int, int, 
 			default:
 				result.Content = append(result.Content, anthropic.ToolResultBlockParamContentUnion{OfText: &anthropic.TextBlockParam{Text: text}})
 			}
-			if !c.omitImages {
+			if !c.OmitImages {
 				for _, part := range entry.Tool.Result.Content {
 					if part.Type != models.ContentPartImage {
 						continue
@@ -308,7 +307,7 @@ func anthropicStepMessages(c providerCall) ([]anthropic.MessageParam, int, int, 
 				continue
 			}
 			flush()
-			blocks, err := anthropicAssistantBlocks(entry, current, c.cutoff)
+			blocks, err := anthropicAssistantBlocks(entry, c.Cutoff)
 			if err != nil {
 				return nil, 0, 0, err
 			}
@@ -318,7 +317,7 @@ func anthropicStepMessages(c providerCall) ([]anthropic.MessageParam, int, int, 
 		case models.SessionEntryModelChange:
 		}
 	}
-	user.text(c.summaryText)
+	user.text(c.SummaryText)
 	flush()
 	return messages, images, imageBytes, nil
 }
@@ -326,10 +325,10 @@ func anthropicStepMessages(c providerCall) ([]anthropic.MessageParam, int, int, 
 // anthropicAssistantBlocks renders one assistant entry. An Anthropic entry
 // replays its native blocks in order, verbatim, with thinking dropped at or
 // before the cutoff; any other entry gets the neutral render.
-func anthropicAssistantBlocks(entry *models.SessionEntryView, current stepBinding, cutoff int64) ([]anthropic.ContentBlockParamUnion, error) {
+func anthropicAssistantBlocks(entry *models.SessionEntryView, cutoff int64) ([]anthropic.ContentBlockParamUnion, error) {
 	assistant := entry.Assistant
-	if sameStepProvider(assistant.Provider, models.ModelStepProviderAnthropic) && assistant.Native != nil && len(assistant.Native.Anthropic) > 0 {
-		raw := anthropicReplayBlocks(assistant.Native, stepReplaysReasoning(entry, current, cutoff))
+	if SameProvider(assistant.Provider, models.ModelStepProviderAnthropic) && assistant.Native != nil && len(assistant.Native.Anthropic) > 0 {
+		raw := anthropicReplayBlocks(assistant.Native, ReplaysReasoning(entry, models.ModelStepProviderAnthropic, cutoff))
 		blocks := make([]anthropic.ContentBlockParamUnion, 0, len(raw))
 		for _, block := range raw {
 			var union anthropic.ContentBlockUnion
@@ -425,10 +424,10 @@ func anthropicMarkLastCacheable(message *anthropic.MessageParam, skip *anthropic
 
 // streamAnthropicStep streams one Messages call and accumulates the step's
 // assistant entry.
-func streamAnthropicStep(ctx context.Context, client anthropic.Client, c providerCall, params anthropic.MessageNewParams) (*providerOutcome, error) {
+func streamAnthropicStep(ctx context.Context, client anthropic.Client, c Call, params anthropic.MessageNewParams) (*Outcome, error) {
 	started := time.Now()
 	var message anthropic.Message
-	var timing hostedProviderStreamTiming
+	var timing StreamTiming
 	stream := client.Messages.NewStreaming(ctx, params)
 	defer stream.Close()
 	stopped := false
@@ -449,12 +448,12 @@ func streamAnthropicStep(ctx context.Context, client anthropic.Client, c provide
 		case anthropic.ContentBlockStartEvent:
 			toolStart = typed.ContentBlock.Type == "tool_use"
 			if typed.ContentBlock.Type == "thinking" || typed.ContentBlock.Type == "redacted_thinking" {
-				c.previewer().Thinking(ctx)
+				c.Previewer().Thinking(ctx)
 			}
 		case anthropic.ContentBlockDeltaEvent:
 			switch delta := typed.Delta.AsAny().(type) {
 			case anthropic.ThinkingDelta:
-				c.previewer().Thinking(ctx)
+				c.Previewer().Thinking(ctx)
 			case anthropic.TextDelta:
 				output = delta.Text != ""
 				streamed.WriteString(delta.Text)
@@ -470,39 +469,39 @@ func streamAnthropicStep(ctx context.Context, client anthropic.Client, c provide
 				}
 			}
 		case anthropic.MessageDeltaEvent:
-			if reported := hostedGatewayCost(typed.Usage.JSON.ExtraFields["cost"].Raw()); reported > 0 {
+			if reported := GatewayCost(typed.Usage.JSON.ExtraFields["cost"].Raw()); reported > 0 {
 				cost = reported
 			}
 		case anthropic.MessageStopEvent:
 			stopped = true
 		}
-		observeHostedProviderTiming(ctx, &timing, time.Since(started), output)
+		ObserveTiming(ctx, &timing, time.Since(started), output)
 		if err := message.Accumulate(event); err != nil {
 			return nil, modelstep.NewTurnHostFailure("provider_response_failed", "The model provider ended the response with an error.", true)
 		}
 		if output || toolStart {
-			if err := anthropicStepPreview(ctx, c.preview, message, streamed.String()); err != nil {
+			if err := anthropicStepPreview(ctx, c.Preview, message, streamed.String()); err != nil {
 				return nil, err
 			}
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return nil, stepProviderError(ctx, c.binding, "messages", err, c.tools)
+		return nil, ProviderError(ctx, c.Binding, "messages", err, c.Tools)
 	}
 	if !stopped || message.StopReason == "" {
-		return nil, stepStreamIncompleteFailure()
+		return nil, StreamIncompleteFailure()
 	}
 	duration := time.Since(started).Milliseconds()
-	outcome, err := anthropicStepOutcome(ctx, c.binding, message, invalidInput)
+	outcome, err := anthropicStepOutcome(ctx, c.Binding, message, invalidInput)
 	if err != nil {
 		return nil, err
 	}
-	outcome.timing = timing
-	outcome.usage.Cost = cost
-	stepUsageFromTiming(&outcome.usage, timing, duration)
-	outcome.assistant.Usage = outcome.usage
-	TracePhase(ctx, "model.token_usage", "input_tokens", outcome.usage.InputTokens, "output_tokens", outcome.usage.OutputTokens,
-		"cache_read_input_tokens", outcome.usage.CacheReadTokens, "cache_write_input_tokens", outcome.usage.CacheWriteTokens)
+	outcome.Timing = timing
+	outcome.Usage.Cost = cost
+	UsageFromTiming(&outcome.Usage, timing, duration)
+	outcome.Assistant.Usage = outcome.Usage
+	TracePhase(ctx, "model.token_usage", "input_tokens", outcome.Usage.InputTokens, "output_tokens", outcome.Usage.OutputTokens,
+		"cache_read_input_tokens", outcome.Usage.CacheReadTokens, "cache_write_input_tokens", outcome.Usage.CacheWriteTokens)
 	return outcome, nil
 }
 
@@ -526,8 +525,8 @@ func anthropicStepPreview(ctx context.Context, preview Preview, message anthropi
 }
 
 // anthropicStepOutcome turns a completed message into the step's outcome.
-func anthropicStepOutcome(ctx context.Context, binding Binding, message anthropic.Message, invalidInput map[int]json.RawMessage) (*providerOutcome, error) {
-	outcome := &providerOutcome{}
+func anthropicStepOutcome(ctx context.Context, binding Binding, message anthropic.Message, invalidInput map[int]json.RawMessage) (*Outcome, error) {
+	outcome := &Outcome{}
 	native := make([]json.RawMessage, 0, len(message.Content))
 	var narration strings.Builder
 	seenToolUse := false
@@ -548,47 +547,47 @@ func anthropicStepOutcome(ctx context.Context, binding Binding, message anthropi
 			if raw, ok := invalidInput[index]; ok {
 				arguments = raw
 			}
-			outcome.assistant.ToolCalls = append(outcome.assistant.ToolCalls, models.ModelToolCall{ID: typed.ID, Name: typed.Name, Arguments: arguments})
+			outcome.Assistant.ToolCalls = append(outcome.Assistant.ToolCalls, models.ModelToolCall{ID: typed.ID, Name: typed.Name, Arguments: arguments})
 		}
 	}
 	text := strings.TrimSpace(anthropicMessageText(message))
-	calls := len(outcome.assistant.ToolCalls)
+	calls := len(outcome.Assistant.ToolCalls)
 	switch message.StopReason {
 	case anthropic.StopReasonMaxTokens:
-		outcome.truncated = true
-		outcome.assistant.StopReason = models.ModelStopMaxTokens
+		outcome.Truncated = true
+		outcome.Assistant.StopReason = models.ModelStopMaxTokens
 	case anthropic.StopReasonRefusal:
-		outcome.assistant.StopReason = models.ModelStopRefusal
+		outcome.Assistant.StopReason = models.ModelStopRefusal
 	default:
 		// tool_use, end_turn, stop_sequence and pause_turn: what the message
 		// holds decides.
 		if calls > 0 {
-			outcome.assistant.StopReason = models.ModelStopToolCalls
+			outcome.Assistant.StopReason = models.ModelStopToolCalls
 		} else {
-			outcome.assistant.StopReason = models.ModelStopEnd
+			outcome.Assistant.StopReason = models.ModelStopEnd
 		}
 	}
 	// The entry records the binding's model, not the id the provider
 	// reports: an alias binding (claude-x) is answered by a dated id
 	// (claude-x-20250101), and reasoning replay compares the entry's model
 	// with the binding's.
-	outcome.reported = strings.TrimSpace(string(message.Model))
-	if reported := outcome.reported; reported != "" && !strings.EqualFold(reported, binding.Model) {
+	outcome.Reported = strings.TrimSpace(string(message.Model))
+	if reported := outcome.Reported; reported != "" && !strings.EqualFold(reported, binding.Model) {
 		TracePhase(ctx, "model.reported_model", "binding_model", binding.Model, "reported_model", reported)
 	}
-	outcome.assistant.Provider = models.ModelStepProviderAnthropic
-	outcome.assistant.Model = binding.Model
-	outcome.assistant.Gateway = stepBindingUsesGateway(binding)
-	outcome.assistant.Text = text
+	outcome.Assistant.Provider = models.ModelStepProviderAnthropic
+	outcome.Assistant.Model = binding.Model
+	outcome.Assistant.Gateway = UsesGateway(binding)
+	outcome.Assistant.Text = text
 	if len(native) > 0 {
-		outcome.assistant.Native = &models.AssistantNative{Anthropic: native}
+		outcome.Assistant.Native = &models.AssistantNative{Anthropic: native}
 	}
 	if calls > 0 {
-		outcome.narration = strings.TrimSpace(narration.String())
+		outcome.Narration = strings.TrimSpace(narration.String())
 	}
 	// Anthropic reports cached prompt tokens outside input_tokens. Budgets
 	// count every prompt token; the cache split is recorded separately.
-	outcome.usage = models.ModelStepUsage{
+	outcome.Usage = models.ModelStepUsage{
 		InputTokens:      message.Usage.InputTokens + message.Usage.CacheCreationInputTokens + message.Usage.CacheReadInputTokens,
 		OutputTokens:     message.Usage.OutputTokens,
 		CacheReadTokens:  message.Usage.CacheReadInputTokens,

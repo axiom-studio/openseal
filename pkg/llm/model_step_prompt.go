@@ -137,7 +137,7 @@ func stepToolAction(tool models.ModelStepTool) string {
 // into that load's result instead (stepSurfaceGuidance), so a load never
 // changes the system prompt.
 func stepBrowserGuidance(tools []models.ModelStepTool) string {
-	return strings.Join(stepBrowserGuidanceParts(stepStartTools(tools), stepCanAskUser(tools)), " ")
+	return strings.Join(stepBrowserGuidanceParts(StartTools(tools), stepCanAskUser(tools)), " ")
 }
 
 // stepBrowserGuidanceParts is the ordered live-browser guidance the offered

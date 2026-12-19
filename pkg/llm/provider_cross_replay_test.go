@@ -165,7 +165,7 @@ func renderAnthropicTestRequest(t *testing.T, entries []models.SessionEntryView)
 	t.Helper()
 	binding := Binding{Endpoint: "https://gateway.test/llm-gateway/v1/messages", APIKey: "agw.test", Model: "claude-haiku-test",
 		Provider: CredentialAnthropic, ThinkingMode: ThinkingEnabled}
-	params, _, _, err := anthropicStepProvider{}.render(anthStepCall(binding, entries))
+	params, _, _, err := anthropicStepProvider{}.Render(anthStepCall(binding, entries))
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -260,7 +260,7 @@ func TestCrossReplayAnthropicHistoryToResponsesIsValid(t *testing.T) {
 		anthUserView("u2", 4, "And when does it arrive?"),
 	}
 	fake := newFakeResponses(t, "/v1/responses")
-	params, _, _, err := responsesStepProvider{}.render(rsStepCall(fake.binding(), entries))
+	params, _, _, err := responsesStepProvider{}.Render(rsStepCall(fake.binding(), entries))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestCrossReplaySameProviderKeepsNativeBlocks(t *testing.T) {
 		json.RawMessage(`{"id":"toolu_014JCGZfNVAr3hbTjdRj94XC","input":{"id":"42"},"name":"lookup_order","type":"tool_use"}`),
 	}
 	claude := models.AssistantEntry{Provider: models.ModelStepProviderAnthropic, Model: "claude-test", StopReason: models.ModelStopToolCalls,
-		SystemDigest: modelStepDigest([]byte(stepTestSystem)), ToolsDigest: ToolsDigest(stepTestTools),
+		SystemDigest: ModelStepDigest([]byte(stepTestSystem)), ToolsDigest: ToolsDigest(stepTestTools),
 		Text: "Looking up the order.", ToolCalls: []models.ModelToolCall{toolCall("toolu_014JCGZfNVAr3hbTjdRj94XC", "lookup_order", `{"id":"42"}`)},
 		Native: &models.AssistantNative{Anthropic: native}}
 	entries := []models.SessionEntryView{
@@ -306,8 +306,8 @@ func TestCrossReplaySameProviderKeepsNativeBlocks(t *testing.T) {
 	}
 	binding := Binding{Endpoint: "https://api.anthropic.test/v1/messages", APIKey: "secret", Model: "claude-test", Provider: CredentialAnthropic}
 	call := anthStepCall(binding, entries)
-	if call.cutoff != 0 {
-		t.Fatalf("cutoff = %d, want 0", call.cutoff)
+	if call.Cutoff != 0 {
+		t.Fatalf("cutoff = %d, want 0", call.Cutoff)
 	}
 	params, _, _, err := renderAnthropicStep(call)
 	if err != nil {

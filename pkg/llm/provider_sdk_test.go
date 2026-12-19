@@ -43,20 +43,20 @@ func TestHostedProviderDiagnosticsDoNotRetainRawErrorText(t *testing.T) {
 		{"bearer/token", ""},
 		{"", ""},
 	} {
-		if got := hostedDiagnosticIdentifier(test.value); got != test.want {
+		if got := DiagnosticIdentifier(test.value); got != test.want {
 			t.Fatalf("identifier %q = %q, want %q", test.value, got, test.want)
 		}
 	}
-	if got := hostedDiagnosticParameter("tools[0].function.parameters"); got != "tools[0].function.parameters" {
+	if got := DiagnosticParameter("tools[0].function.parameters"); got != "tools[0].function.parameters" {
 		t.Fatalf("safe parameter = %q", got)
 	}
-	if got := hostedDiagnosticParameter("tools[0] bearer sk-private-secret"); got != "" {
+	if got := DiagnosticParameter("tools[0] bearer sk-private-secret"); got != "" {
 		t.Fatalf("unsafe parameter retained: %q", got)
 	}
-	if got := hostedDiagnosticHint("Unsupported parameter: 'max_tokens'. Secret sk-private-secret"); got != "max_tokens" {
+	if got := DiagnosticHint("Unsupported parameter: 'max_tokens'. Secret sk-private-secret"); got != "max_tokens" {
 		t.Fatalf("diagnostic hint = %q", got)
 	}
-	if got := hostedDiagnosticHint("Secret sk-private-secret"); got != "" {
+	if got := DiagnosticHint("Secret sk-private-secret"); got != "" {
 		t.Fatalf("raw message leaked into hint: %q", got)
 	}
 }
@@ -74,7 +74,7 @@ func TestNativeToolRejectionRequiresExplicitUnsupportedSignal(t *testing.T) {
 		{"unrelated rejection", "", "This model does not support images", "unsupported_parameter", 400, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := hostedProviderRejectsNativeTools(test.status, test.param, test.message, test.code); got != test.want {
+			if got := RejectsNativeTools(test.status, test.param, test.message, test.code); got != test.want {
 				t.Fatalf("native tool rejection = %t, want %t", got, test.want)
 			}
 		})

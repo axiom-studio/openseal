@@ -28,8 +28,8 @@ import (
 //     instructions and messages, so a load breaks the cached prefix after
 //     the tools.
 
-// stepStartTools returns the tools callable from the first entry, in order.
-func stepStartTools(tools []opensealmodels.ModelStepTool) []opensealmodels.ModelStepTool {
+// StartTools returns the tools callable from the first entry, in order.
+func StartTools(tools []opensealmodels.ModelStepTool) []opensealmodels.ModelStepTool {
 	out := make([]opensealmodels.ModelStepTool, 0, len(tools))
 	for _, tool := range tools {
 		if tool.Surface == "" {
@@ -39,9 +39,9 @@ func stepStartTools(tools []opensealmodels.ModelStepTool) []opensealmodels.Model
 	return out
 }
 
-// surfacedBy maps each surfacing entry id to the tools it surfaced, in
+// SurfacedBy maps each surfacing entry id to the tools it surfaced, in
 // request order (the kernel orders them as the entry lists them).
-func surfacedBy(tools []opensealmodels.ModelStepTool) map[string][]opensealmodels.ModelStepTool {
+func SurfacedBy(tools []opensealmodels.ModelStepTool) map[string][]opensealmodels.ModelStepTool {
 	var out map[string][]opensealmodels.ModelStepTool
 	for _, tool := range tools {
 		if tool.Surface == "" {
@@ -61,12 +61,12 @@ func surfacedBy(tools []opensealmodels.ModelStepTool) map[string][]opensealmodel
 // depends only on the request, so each entry renders the same text on every
 // step and the cached prefix holds.
 func stepSurfaceGuidance(tools []opensealmodels.ModelStepTool, entries []opensealmodels.SessionEntryView) map[string]string {
-	surfaced := surfacedBy(tools)
+	surfaced := SurfacedBy(tools)
 	if len(surfaced) == 0 {
 		return nil
 	}
 	canAsk := stepCanAskUser(tools)
-	offered := stepStartTools(tools)
+	offered := StartTools(tools)
 	given := stepBrowserGuidanceParts(offered, canAsk)
 	var out map[string]string
 	for i := range entries {
@@ -93,12 +93,12 @@ func stepSurfaceGuidance(tools []opensealmodels.ModelStepTool, entries []opensea
 	return out
 }
 
-// stepToolEntryText is a tool entry's result text as every adapter sends it:
+// ToolEntryText is a tool entry's result text as every adapter sends it:
 // the result's non-image parts, then the live-browser guidance its surfaced
 // tools add, if any.
-func stepToolEntryText(c providerCall, entry *opensealmodels.SessionEntryView) string {
-	text := stepToolResultText(entry.Tool.Result.Content, c.omitImages)
-	if guidance := c.surfaceGuidance[entry.ID]; guidance != "" {
+func ToolEntryText(c Call, entry *opensealmodels.SessionEntryView) string {
+	text := stepToolResultText(entry.Tool.Result.Content, c.OmitImages)
+	if guidance := c.SurfaceGuidance[entry.ID]; guidance != "" {
 		if text == "" {
 			return guidance
 		}

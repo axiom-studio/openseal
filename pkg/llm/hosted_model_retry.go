@@ -92,7 +92,7 @@ func retryModelCall[T any](ctx context.Context, binding Binding, resetPreview fu
 		if errors.As(err, &failure) {
 			code = failure.Code
 		}
-		slog.WarnContext(ctx, "hosted model call retrying", append(hostedTurnIdentityFields(ctx), "provider", binding.Provider, "model", binding.Model,
+		slog.WarnContext(ctx, "hosted model call retrying", append(StepIdentityFields(ctx), "provider", binding.Provider, "model", binding.Model,
 			"attempt", attempt+1, "failure_code", code, "delay_ms", delay.Milliseconds())...)
 		// The failed attempt may have streamed a provisional answer. Reset it
 		// so the retry's preview starts clean.

@@ -71,24 +71,24 @@ type Binding struct {
 	Routed bool
 }
 
-type hostedOutputLimitSource string
+type OutputLimitSource string
 
 // Where a call's output cap came from: the smallest of the Run's per-step
 // reservation, the binding's per-call allowance, the room the context leaves
 // and the summary ceiling; for Messages without any of those, the model's
 // documented maximum; none when the call has no cap.
 const (
-	hostedOutputLimitProvider        hostedOutputLimitSource = "provider"
-	hostedOutputLimitRun             hostedOutputLimitSource = "run"
-	hostedOutputLimitContextEstimate hostedOutputLimitSource = "model_context_estimate"
-	hostedOutputLimitSummary         hostedOutputLimitSource = "summary"
-	hostedOutputLimitModelMaximum    hostedOutputLimitSource = "model_maximum"
-	hostedOutputLimitNone            hostedOutputLimitSource = "none"
+	OutputLimitProvider        OutputLimitSource = "provider"
+	OutputLimitRun             OutputLimitSource = "run"
+	OutputLimitContextEstimate OutputLimitSource = "model_context_estimate"
+	OutputLimitSummary         OutputLimitSource = "summary"
+	OutputLimitModelMaximum    OutputLimitSource = "model_maximum"
+	OutputLimitNone            OutputLimitSource = "none"
 )
 
 type hostedOutputLimit struct {
 	tokens  int64 // Maximum for one provider call.
-	source  hostedOutputLimitSource
+	source  OutputLimitSource
 	gateway bool // the binding's allowance was granted by the Cloud gateway
 }
 
@@ -96,12 +96,12 @@ type hostedOutputLimit struct {
 // run loop keeps and resumes from (stop reason max_tokens): its text stays,
 // and its tool calls and native blocks go. The last call was being written
 // when the output stopped, and a provider replays native blocks only whole.
-func keepCutOffText(ctx context.Context, outcome *providerOutcome, outputCap int64) {
-	slog.WarnContext(ctx, "model step output cut off; keeping its text", append(hostedTurnIdentityFields(ctx),
-		"output_tokens", outcome.usage.OutputTokens, "output_cap", outputCap, "dropped_tool_calls", len(outcome.assistant.ToolCalls))...)
-	outcome.assistant.ToolCalls = nil
-	outcome.assistant.Native = nil
-	outcome.assistant.StopReason = models.ModelStopMaxTokens
+func keepCutOffText(ctx context.Context, outcome *Outcome, outputCap int64) {
+	slog.WarnContext(ctx, "model step output cut off; keeping its text", append(StepIdentityFields(ctx),
+		"output_tokens", outcome.Usage.OutputTokens, "output_cap", outputCap, "dropped_tool_calls", len(outcome.Assistant.ToolCalls))...)
+	outcome.Assistant.ToolCalls = nil
+	outcome.Assistant.Native = nil
+	outcome.Assistant.StopReason = models.ModelStopMaxTokens
 }
 
 // hostedProviderOutputTruncatedFailure names the cap that stopped the call
@@ -111,26 +111,26 @@ func keepCutOffText(ctx context.Context, outcome *providerOutcome, outputCap int
 // own, and the message says so rather than naming the cap.
 func hostedProviderOutputTruncatedFailure(outputLimit hostedOutputLimit, outputTokens int64) error {
 	n := outputLimit.tokens
-	ownLimit := outputLimit.source == hostedOutputLimitProvider || outputLimit.source == hostedOutputLimitModelMaximum
+	ownLimit := outputLimit.source == OutputLimitProvider || outputLimit.source == OutputLimitModelMaximum
 	if ownLimit && outputTokens > 0 && n > 0 && outputTokens < n*9/10 {
 		return &openseal.TurnHostFailure{Code: openseal.TurnHostOutputTruncated, OutputLimitTokens: n, OutputTokens: outputTokens, Message: fmt.Sprintf(
 			"The provider stopped the model's output at %d tokens, below the %d it was allowed; this model's real per-call output limit is lower than configured.", outputTokens, n)}
 	}
 	var message string
 	switch outputLimit.source {
-	case hostedOutputLimitRun:
+	case OutputLimitRun:
 		message = fmt.Sprintf("Model output was truncated at %d tokens by the Run budget; increase the Agent work output budget.", n)
-	case hostedOutputLimitProvider:
+	case OutputLimitProvider:
 		if outputLimit.gateway {
 			message = fmt.Sprintf("Model output was truncated at %d tokens by the gateway's per-call output allowance for this model.", n)
 		} else {
 			message = fmt.Sprintf("Model output was truncated at %d tokens by the provider's per-call output allowance; increase the Vault provider maximum output tokens.", n)
 		}
-	case hostedOutputLimitContextEstimate:
+	case OutputLimitContextEstimate:
 		message = fmt.Sprintf("Model output was truncated at %d tokens, the room the model's context window left after the conversation.", n)
-	case hostedOutputLimitSummary:
+	case OutputLimitSummary:
 		message = fmt.Sprintf("The conversation summary was truncated at its %d-token ceiling.", n)
-	case hostedOutputLimitModelMaximum:
+	case OutputLimitModelMaximum:
 		message = fmt.Sprintf("Model output was truncated at %d tokens, the model's maximum output.", n)
 	default:
 		message = "Model output stopped at the provider's own output maximum before producing a complete Agent turn."

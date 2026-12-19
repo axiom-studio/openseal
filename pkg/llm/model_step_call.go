@@ -34,7 +34,7 @@ const (
 const NarrationLimit = 2000
 
 // stepProviderFor picks the adapter for the binding's provider API.
-func stepProviderFor(binding Binding) stepProvider {
+func stepProviderFor(binding Binding) StepProvider {
 	switch ProviderAPI(binding) {
 	case models.ModelStepProviderResponses:
 		return responsesStepProvider{}
@@ -59,14 +59,14 @@ type stepCallPlan struct {
 	estimate    int64
 	images      int
 	outputCap   int64 // the cap sent (Anthropic: its resolved max_tokens)
-	limitSource hostedOutputLimitSource
+	limitSource OutputLimitSource
 }
 
 // planStepCall renders the call once to estimate its input, refuses input
 // that cannot fit the model, and sets the call's output cap (§9.1).
-func planStepCall(provider stepProvider, request models.ModelStepRequest, c *providerCall) (stepCallPlan, error) {
-	c.maxTokens = 0
-	params, images, imageBytes, err := provider.render(*c)
+func planStepCall(provider StepProvider, request models.ModelStepRequest, c *Call) (stepCallPlan, error) {
+	c.MaxTokens = 0
+	params, images, imageBytes, err := provider.Render(*c)
 	if err != nil {
 		return stepCallPlan{}, err
 	}
@@ -75,15 +75,15 @@ func planStepCall(provider stepProvider, request models.ModelStepRequest, c *pro
 		return stepCallPlan{}, fmt.Errorf("marshal model step params: %w", err)
 	}
 	plan := stepCallPlan{estimate: stepInputEstimate(rendered, images, imageBytes), images: images}
-	if limit := stepModelInputLimit(c.binding); limit > 0 && plan.estimate > limit {
-		return plan, stepContextExceeded(c.binding, plan.estimate, limit)
+	if limit := stepModelInputLimit(c.Binding); limit > 0 && plan.estimate > limit {
+		return plan, stepContextExceeded(c.Binding, plan.estimate, limit)
 	}
-	c.maxTokens, plan.limitSource = stepOutputCap(request, c.binding, plan.estimate)
-	plan.outputCap = c.maxTokens
+	c.MaxTokens, plan.limitSource = stepOutputCap(request, c.Binding, plan.estimate)
+	plan.outputCap = c.MaxTokens
 	if _, anthropic := provider.(anthropicStepProvider); anthropic {
 		tokens, source := anthropicStepMaxTokens(*c)
 		if tokens == 0 {
-			return plan, anthropicOutputLimitUnknown(c.binding)
+			return plan, anthropicOutputLimitUnknown(c.Binding)
 		}
 		if source != "" {
 			plan.outputCap, plan.limitSource = tokens, source
@@ -104,28 +104,28 @@ func RunStep(ctx context.Context, client *http.Client, binding Binding, request 
 	provider := stepProviderFor(binding)
 	system, systemDigest := SystemPrompt(request.System, request.Tools)
 	toolsDigest := ToolsDigest(request.Tools)
-	current := newStepBinding(binding, systemDigest, toolsDigest)
+	current := NewStepBinding(binding, systemDigest, toolsDigest)
 	now := time.Now()
 	summary := request.Purpose == models.ModelStepPurposeSummary
-	call := providerCall{
-		client:          client,
-		binding:         binding,
-		system:          system,
-		tools:           request.Tools,
-		entries:         request.Entries,
-		cutoff:          reasoningCutoff(request.Entries, current, now, false),
-		toolChoiceNone:  summary,
-		cacheKey:        CacheKey(request),
-		summaryText:     stepSummaryUserText(request),
-		surfaceGuidance: stepSurfaceGuidance(request.Tools, request.Entries),
+	call := Call{
+		Client:          client,
+		Binding:         binding,
+		System:          system,
+		Tools:           request.Tools,
+		Entries:         request.Entries,
+		Cutoff:          ReasoningCutoff(request.Entries, current, now, false),
+		ToolChoiceNone:  summary,
+		CacheKey:        CacheKey(request),
+		SummaryText:     stepSummaryUserText(request),
+		SurfaceGuidance: stepSurfaceGuidance(request.Tools, request.Entries),
 	}
 	if !summary {
-		call.preview = preview
+		call.Preview = preview
 	}
 
 	attempts := 0
 	var corrected stepCorrections
-	var outcome *providerOutcome
+	var outcome *Outcome
 	var plan stepCallPlan
 	for {
 		var err error
@@ -136,24 +136,24 @@ func RunStep(ctx context.Context, client *http.Client, binding Binding, request 
 			return nil, err
 		}
 		// One line per call so a truncation can be traced from the run's logs.
-		slog.InfoContext(ctx, "model step output cap", append(append(hostedTurnIdentityFields(ctx),
+		slog.InfoContext(ctx, "model step output cap", append(append(StepIdentityFields(ctx),
 			"model", binding.Model, "gateway", current.gateway, "output_cap", plan.outputCap, "cap_source", string(plan.limitSource)),
 			stepAllowanceFields(binding)...)...)
 		startHostedModelTrace(ctx, 0)
 		var calls int
 		var gatewayCap atomic.Int64
 		providerStart := time.Now()
-		outcome, calls, err = retryModelCall(withGatewayOutputCap(ctx, &gatewayCap), binding, call.previewer().Restart, func(ctx context.Context) (*providerOutcome, error) {
-			return provider.call(ctx, call)
+		outcome, calls, err = retryModelCall(withGatewayOutputCap(ctx, &gatewayCap), binding, call.Previewer().Restart, func(ctx context.Context) (*Outcome, error) {
+			return provider.Call(ctx, call)
 		})
 		steptiming.Since(ctx, "provider", providerStart)
 		attempts += calls
 		// The gateway lowered the limit (an Automatic route): the call ran
 		// with that one, so logs and a cutoff name it.
 		if applied := gatewayCap.Load(); applied > 0 && (plan.outputCap == 0 || applied < plan.outputCap) {
-			slog.InfoContext(ctx, "model step output cap lowered by the gateway", append(hostedTurnIdentityFields(ctx),
+			slog.InfoContext(ctx, "model step output cap lowered by the gateway", append(StepIdentityFields(ctx),
 				"model", binding.Model, "asked", plan.outputCap, "applied", applied)...)
-			plan.outputCap, plan.limitSource = applied, hostedOutputLimitProvider
+			plan.outputCap, plan.limitSource = applied, OutputLimitProvider
 		}
 		if err != nil {
 			err = stepContextRejection(binding, plan.estimate, err)
@@ -162,15 +162,15 @@ func RunStep(ctx context.Context, client *http.Client, binding Binding, request 
 			}
 			continue
 		}
-		if outcome.truncated {
-			if summary || strings.TrimSpace(outcome.assistant.Text) == "" {
-				return nil, hostedProviderOutputTruncatedFailure(hostedOutputLimit{tokens: plan.outputCap, source: plan.limitSource, gateway: current.gateway}, outcome.usage.OutputTokens)
+		if outcome.Truncated {
+			if summary || strings.TrimSpace(outcome.Assistant.Text) == "" {
+				return nil, hostedProviderOutputTruncatedFailure(hostedOutputLimit{tokens: plan.outputCap, source: plan.limitSource, gateway: current.gateway}, outcome.Usage.OutputTokens)
 			}
 			keepCutOffText(ctx, outcome, plan.outputCap)
 			break
 		}
 		if summary {
-			if len(outcome.assistant.ToolCalls) == 0 {
+			if len(outcome.Assistant.ToolCalls) == 0 {
 				break
 			}
 			if corrected.summaryTools {
@@ -179,18 +179,18 @@ func RunStep(ctx context.Context, client *http.Client, binding Binding, request 
 			corrected.summaryTools = true
 			continue
 		}
-		if invalid := stepInvalidToolArguments(outcome.assistant.ToolCalls); len(invalid) > 0 {
+		if invalid := stepInvalidToolArguments(outcome.Assistant.ToolCalls); len(invalid) > 0 {
 			if !corrected.toolArguments {
 				corrected.toolArguments = true
-				if err := call.previewer().Restart(ctx); err != nil {
+				if err := call.Previewer().Restart(ctx); err != nil {
 					return nil, err
 				}
-				slog.InfoContext(ctx, "model step retrying invalid tool arguments", append(hostedTurnIdentityFields(ctx), "provider", binding.Provider, "model", binding.Model, "calls", len(invalid))...)
+				slog.InfoContext(ctx, "model step retrying invalid tool arguments", append(StepIdentityFields(ctx), "provider", binding.Provider, "model", binding.Model, "calls", len(invalid))...)
 				continue
 			}
 			for index, reason := range invalid {
-				outcome.assistant.ToolCalls[index].Arguments = json.RawMessage("{}")
-				outcome.assistant.ToolCalls[index].ArgumentsError = reason
+				outcome.Assistant.ToolCalls[index].Arguments = json.RawMessage("{}")
+				outcome.Assistant.ToolCalls[index].ArgumentsError = reason
 			}
 		}
 		break
@@ -200,8 +200,8 @@ func RunStep(ctx context.Context, client *http.Client, binding Binding, request 
 
 // correctStepFailure decides whether a failed call gets one of the bounded
 // in-step corrections (§9.3) and, if so, changes the call for the retry.
-func correctStepFailure(ctx context.Context, request models.ModelStepRequest, current stepBinding, now time.Time,
-	plan stepCallPlan, call *providerCall, corrected *stepCorrections, err error) bool {
+func correctStepFailure(ctx context.Context, request models.ModelStepRequest, current StepBinding, now time.Time,
+	plan stepCallPlan, call *Call, corrected *stepCorrections, err error) bool {
 	var failure *modelstep.TurnHostFailure
 	if !errors.As(err, &failure) || ctx.Err() != nil {
 		return false
@@ -212,22 +212,22 @@ func correctStepFailure(ctx context.Context, request models.ModelStepRequest, cu
 			return false
 		}
 		corrected.reasoning = true
-		dropped := reasoningCutoff(request.Entries, current, now, true)
-		if dropped <= call.cutoff {
+		dropped := ReasoningCutoff(request.Entries, current, now, true)
+		if dropped <= call.Cutoff {
 			return false
 		}
-		call.cutoff = dropped
-		slog.WarnContext(ctx, "model step reasoning dropped", append(hostedTurnIdentityFields(ctx), "provider", call.binding.Provider, "model", call.binding.Model, "gateway", current.gateway)...)
+		call.Cutoff = dropped
+		slog.WarnContext(ctx, "model step reasoning dropped", append(StepIdentityFields(ctx), "provider", call.Binding.Provider, "model", call.Binding.Model, "gateway", current.gateway)...)
 	case FailureImageUnsupported:
-		if corrected.images || plan.images == 0 || call.omitImages {
+		if corrected.images || plan.images == 0 || call.OmitImages {
 			return false
 		}
 		corrected.images = true
-		call.omitImages = true
+		call.OmitImages = true
 	default:
 		return false
 	}
-	if err := call.previewer().Restart(ctx); err != nil {
+	if err := call.Previewer().Restart(ctx); err != nil {
 		return false
 	}
 	return true
@@ -260,15 +260,15 @@ func stepInvalidToolArguments(calls []models.ModelToolCall) map[int]string {
 }
 
 // stepResult builds the step's result from the final outcome.
-func stepResult(request models.ModelStepRequest, binding Binding, current stepBinding, outcome *providerOutcome,
-	plan stepCallPlan, call providerCall, attempts int, started time.Time) (*models.ModelStepResult, error) {
-	assistant := outcome.assistant
+func stepResult(request models.ModelStepRequest, binding Binding, current StepBinding, outcome *Outcome,
+	plan stepCallPlan, call Call, attempts int, started time.Time) (*models.ModelStepResult, error) {
+	assistant := outcome.Assistant
 	assistant.Provider = current.provider
 	assistant.Model = current.model
 	assistant.Gateway = current.gateway
 	assistant.SystemDigest = current.systemDigest
 	assistant.ToolsDigest = current.toolsDigest
-	assistant.Usage = outcome.usage
+	assistant.Usage = outcome.Usage
 	assistant.Usage.Attempts = max(attempts, 1)
 	assistant.Usage.DurationMS = time.Since(started).Milliseconds()
 	if request.Purpose == models.ModelStepPurposeSummary {
@@ -279,14 +279,14 @@ func stepResult(request models.ModelStepRequest, binding Binding, current stepBi
 	}
 	narration := ""
 	if len(assistant.ToolCalls) > 0 {
-		narration = Narration(outcome.narration)
+		narration = Narration(outcome.Narration)
 	}
 	model := stepModelInfo(binding)
 	model.MaxOutputTokens = plan.outputCap
 	// The step reports the model that served it: Automatic's pick, not the
 	// router. The assistant entry keeps the binding's model for replay.
-	if current.gateway && binding.Routed && outcome.reported != "" {
-		model.Model = outcome.reported
+	if current.gateway && binding.Routed && outcome.Reported != "" {
+		model.Model = outcome.Reported
 	}
 	return &models.ModelStepResult{
 		APIVersion: models.ModelStepAPIVersion,
@@ -296,8 +296,8 @@ func stepResult(request models.ModelStepRequest, binding Binding, current stepBi
 		Model:      model,
 		Render: models.ModelStepRenderInfo{
 			EstimatedInputTokens:    plan.estimate,
-			ReasoningCutoffSequence: call.cutoff,
-			ImagesOmitted:           call.omitImages,
+			ReasoningCutoffSequence: call.Cutoff,
+			ImagesOmitted:           call.OmitImages,
 		},
 	}, nil
 }

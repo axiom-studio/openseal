@@ -13,8 +13,8 @@ import (
 
 var entriesTestNow = time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
 
-func entriesTestBinding(provider models.ModelStepProvider) stepBinding {
-	return stepBinding{provider: provider, model: "model-a", systemDigest: "sha256:sys", toolsDigest: "sha256:tools"}
+func entriesTestBinding(provider models.ModelStepProvider) StepBinding {
+	return StepBinding{provider: provider, model: "model-a", systemDigest: "sha256:sys", toolsDigest: "sha256:tools"}
 }
 
 func userView(seq int64) models.SessionEntryView {
@@ -24,7 +24,7 @@ func userView(seq int64) models.SessionEntryView {
 	}
 }
 
-func assistantView(seq int64, binding stepBinding, mutate func(*models.AssistantEntry)) models.SessionEntryView {
+func assistantView(seq int64, binding StepBinding, mutate func(*models.AssistantEntry)) models.SessionEntryView {
 	assistant := &models.AssistantEntry{
 		Provider: binding.provider, Model: binding.model,
 		SystemDigest: binding.systemDigest, ToolsDigest: binding.toolsDigest,
@@ -44,10 +44,10 @@ func TestReasoningCutoffModelChange(t *testing.T) {
 		assistantView(3, current, func(a *models.AssistantEntry) { a.Provider = models.ModelStepProviderResponses }),
 		assistantView(4, current, func(a *models.AssistantEntry) { a.Model = "MODEL-A" }),
 	}
-	if got := reasoningCutoff(entries, current, entriesTestNow, false); got != 3 {
+	if got := ReasoningCutoff(entries, current, entriesTestNow, false); got != 3 {
 		t.Fatalf("cutoff = %d, want 3", got)
 	}
-	if got := reasoningCutoff(entries[:1], current, entriesTestNow, false); got != 0 {
+	if got := ReasoningCutoff(entries[:1], current, entriesTestNow, false); got != 0 {
 		t.Fatalf("cutoff without assistants = %d, want 0", got)
 	}
 }
@@ -60,7 +60,7 @@ func TestReasoningCutoffModelChangeEntry(t *testing.T) {
 		{ID: "m3", Sequence: 3, Type: models.SessionEntryModelChange, CreatedAt: entriesTestNow, ModelChange: &models.ModelChangeEntry{Provider: "anthropic", Model: "model-a"}},
 		assistantView(4, current, nil),
 	}
-	if got := reasoningCutoff(entries, current, entriesTestNow, false); got != 3 {
+	if got := ReasoningCutoff(entries, current, entriesTestNow, false); got != 3 {
 		t.Fatalf("cutoff = %d, want 3", got)
 	}
 }
@@ -72,7 +72,7 @@ func TestReasoningCutoffAnthropicToolsDigestChange(t *testing.T) {
 		assistantView(2, current, func(a *models.AssistantEntry) { a.ToolsDigest = "sha256:old" }),
 		assistantView(3, current, nil),
 	}
-	if got := reasoningCutoff(entries, current, entriesTestNow, false); got != 2 {
+	if got := ReasoningCutoff(entries, current, entriesTestNow, false); got != 2 {
 		t.Fatalf("anthropic cutoff = %d, want 2", got)
 	}
 	// Only Anthropic signatures bind the tool set.
@@ -82,7 +82,7 @@ func TestReasoningCutoffAnthropicToolsDigestChange(t *testing.T) {
 			userView(1),
 			assistantView(2, other, func(a *models.AssistantEntry) { a.ToolsDigest = "sha256:old" }),
 		}
-		if got := reasoningCutoff(list, other, entriesTestNow, false); got != 0 {
+		if got := ReasoningCutoff(list, other, entriesTestNow, false); got != 0 {
 			t.Fatalf("%s cutoff = %d, want 0", provider, got)
 		}
 	}
@@ -96,7 +96,7 @@ func TestReasoningCutoffSystemDigestChange(t *testing.T) {
 		assistantView(3, current, func(a *models.AssistantEntry) { a.SystemDigest = "sha256:old" }),
 		assistantView(4, current, nil),
 	}
-	if got := reasoningCutoff(entries, current, entriesTestNow, false); got != 3 {
+	if got := ReasoningCutoff(entries, current, entriesTestNow, false); got != 3 {
 		t.Fatalf("cutoff = %d, want 3", got)
 	}
 }
@@ -111,7 +111,7 @@ func TestReasoningCutoffKeptTailBeforeCompaction(t *testing.T) {
 			assistantView(8, current, nil),
 			assistantView(11, current, nil),
 		}
-		if got := reasoningCutoff(entries, current, entriesTestNow, false); got != 8 {
+		if got := ReasoningCutoff(entries, current, entriesTestNow, false); got != 8 {
 			t.Fatalf("%s cutoff = %d, want 8", provider, got)
 		}
 	}
@@ -136,11 +136,11 @@ func TestReasoningCutoffGatewayTTL23h(t *testing.T) {
 	edge := assistantView(3, current, nil)
 	edge.CreatedAt = entriesTestNow.Add(-23 * time.Hour)
 	entries := []models.SessionEntryView{userView(1), old, edge, assistantView(4, current, nil)}
-	if got := reasoningCutoff(entries, current, entriesTestNow, false); got != 2 {
+	if got := ReasoningCutoff(entries, current, entriesTestNow, false); got != 2 {
 		t.Fatalf("gateway cutoff = %d, want 2", got)
 	}
 	current.gateway = false
-	if got := reasoningCutoff(entries, current, entriesTestNow, false); got != 0 {
+	if got := ReasoningCutoff(entries, current, entriesTestNow, false); got != 0 {
 		t.Fatalf("direct cutoff = %d, want 0", got)
 	}
 }
@@ -154,23 +154,23 @@ func TestReasoningCutoffGatewayCap128(t *testing.T) {
 	// 135 items: 7 over the cap rounds up to one block of 64, which is
 	// dropped by the entry at 4 (5 + 10 + 60), keeping 60.
 	entries := []models.SessionEntryView{userView(1), withItems(2, 5), withItems(3, 10), withItems(4, 60), withItems(5, 60)}
-	if got := reasoningCutoff(entries, current, entriesTestNow, false); got != 4 {
+	if got := ReasoningCutoff(entries, current, entriesTestNow, false); got != 4 {
 		t.Fatalf("cutoff = %d, want 4", got)
 	}
 	// Reasoning already dropped by another rule does not count: after a
 	// model change at 3 only 60 + 60 remain.
 	entries = []models.SessionEntryView{userView(1), withItems(2, 100), stepModelChangeView("m3", 3), withItems(4, 60), withItems(5, 60)}
-	if got := reasoningCutoff(entries, current, entriesTestNow, false); got != 3 {
+	if got := ReasoningCutoff(entries, current, entriesTestNow, false); got != 3 {
 		t.Fatalf("cutoff after model change = %d, want 3", got)
 	}
 	// Exactly 128 fits.
 	entries = []models.SessionEntryView{userView(1), withItems(2, 64), withItems(3, 64)}
-	if got := reasoningCutoff(entries, current, entriesTestNow, false); got != 0 {
+	if got := ReasoningCutoff(entries, current, entriesTestNow, false); got != 0 {
 		t.Fatalf("cutoff at cap = %d, want 0", got)
 	}
 	current.gateway = false
 	entries = []models.SessionEntryView{userView(1), withItems(2, 100), withItems(3, 100)}
-	if got := reasoningCutoff(entries, current, entriesTestNow, false); got != 0 {
+	if got := ReasoningCutoff(entries, current, entriesTestNow, false); got != 0 {
 		t.Fatalf("direct cutoff = %d, want 0", got)
 	}
 }
@@ -185,7 +185,7 @@ func TestReasoningCutoffGatewayCapMovesInBlocks(t *testing.T) {
 	var cutoffs []int64
 	for seq := int64(2); seq < 2+80; seq++ {
 		entries = append(entries, assistantView(seq, current, func(a *models.AssistantEntry) { a.Native = responsesNative(4) }))
-		cutoff := reasoningCutoff(entries, current, entriesTestNow, false)
+		cutoff := ReasoningCutoff(entries, current, entriesTestNow, false)
 		kept := 0
 		for _, entry := range entries {
 			if entry.Assistant != nil && entry.Sequence > cutoff {
@@ -215,7 +215,7 @@ func TestReasoningCutoffChatBeforeLastUser(t *testing.T) {
 		userView(4),
 		assistantView(5, current, nil),
 	}
-	if got := reasoningCutoff(entries, current, entriesTestNow, false); got != 3 {
+	if got := ReasoningCutoff(entries, current, entriesTestNow, false); got != 3 {
 		t.Fatalf("chat cutoff = %d, want 3", got)
 	}
 	responses := entriesTestBinding(models.ModelStepProviderResponses)
@@ -224,7 +224,7 @@ func TestReasoningCutoffChatBeforeLastUser(t *testing.T) {
 			entries[i].Assistant.Provider = responses.provider
 		}
 	}
-	if got := reasoningCutoff(entries, responses, entriesTestNow, false); got != 0 {
+	if got := ReasoningCutoff(entries, responses, entriesTestNow, false); got != 0 {
 		t.Fatalf("responses cutoff = %d, want 0", got)
 	}
 }
@@ -233,14 +233,14 @@ func TestReasoningCutoffGatewayAnthropicDropsAll(t *testing.T) {
 	current := entriesTestBinding(models.ModelStepProviderAnthropic)
 	current.gateway = true
 	entries := []models.SessionEntryView{userView(1), assistantView(2, current, nil), userView(3)}
-	if got := reasoningCutoff(entries, current, entriesTestNow, false); got != 3 {
+	if got := ReasoningCutoff(entries, current, entriesTestNow, false); got != 3 {
 		t.Fatalf("gateway anthropic cutoff = %d, want 3", got)
 	}
 	current.gateway = false
-	if got := reasoningCutoff(entries, current, entriesTestNow, true); got != 3 {
+	if got := ReasoningCutoff(entries, current, entriesTestNow, true); got != 3 {
 		t.Fatalf("dropAll cutoff = %d, want 3", got)
 	}
-	if got := reasoningCutoff(entries, current, entriesTestNow, false); got != 0 {
+	if got := ReasoningCutoff(entries, current, entriesTestNow, false); got != 0 {
 		t.Fatalf("direct cutoff = %d, want 0", got)
 	}
 }
@@ -289,13 +289,13 @@ func TestReasoningCutoffIsLeadingRun(t *testing.T) {
 				entries = append(entries, entry)
 			}
 		}
-		cutoff := reasoningCutoff(entries, current, entriesTestNow, false)
+		cutoff := ReasoningCutoff(entries, current, entriesTestNow, false)
 		seenReplayed := false
 		for i := range entries {
 			if entries[i].Type != models.SessionEntryAssistant {
 				continue
 			}
-			replayed := stepReplaysReasoning(&entries[i], current, cutoff)
+			replayed := ReplaysReasoning(&entries[i], current.provider, cutoff)
 			if replayed {
 				seenReplayed = true
 			} else if seenReplayed && entries[i].Sequence <= cutoff {
@@ -365,9 +365,9 @@ func TestNewStepBindingProviderAndGateway(t *testing.T) {
 		{Binding{Provider: "deepseek_api", Endpoint: "https://api.deepseek.com", APIKey: "sk", Model: "deepseek"}, models.ModelStepProviderChat, false},
 	}
 	for _, tc := range cases {
-		got := newStepBinding(tc.binding, "sha256:s", "sha256:t")
+		got := NewStepBinding(tc.binding, "sha256:s", "sha256:t")
 		if got.provider != tc.provider || got.gateway != tc.gateway || got.model != strings.TrimSpace(tc.binding.Model) || got.systemDigest != "sha256:s" || got.toolsDigest != "sha256:t" {
-			t.Fatalf("newStepBinding(%+v) = %+v", tc.binding, got)
+			t.Fatalf("NewStepBinding(%+v) = %+v", tc.binding, got)
 		}
 	}
 }
@@ -390,16 +390,16 @@ func TestAnthropicReplayBlocksDropsOnlyReasoning(t *testing.T) {
 }
 
 func TestStepEntryConversions(t *testing.T) {
-	if got := stepCompactionText(&models.CompactionEntryView{Summary: "The conversation was compacted.\n\nObjective: x"}); got != "The conversation was compacted.\n\nObjective: x" {
+	if got := CompactionText(&models.CompactionEntryView{Summary: "The conversation was compacted.\n\nObjective: x"}); got != "The conversation was compacted.\n\nObjective: x" {
 		t.Fatalf("compaction text = %q", got)
 	}
-	if got := stepNoteText(&models.NoteEntryView{Kind: "run_context", Text: "card pending"}); got != "[Host note] card pending" {
+	if got := NoteText(&models.NoteEntryView{Kind: "run_context", Text: "card pending"}); got != "[Host note] card pending" {
 		t.Fatalf("note text = %q", got)
 	}
-	if got := stepAuthorPrefix(&models.EntryAuthor{Kind: models.EntryAuthorPerson, Label: "Ada"}); got != "[Ada]\n" {
+	if got := AuthorPrefix(&models.EntryAuthor{Kind: models.EntryAuthorPerson, Label: "Ada"}); got != "[Ada]\n" {
 		t.Fatalf("author prefix = %q", got)
 	}
-	if got := stepAuthorPrefix(nil); got != "" {
+	if got := AuthorPrefix(nil); got != "" {
 		t.Fatalf("nil author prefix = %q", got)
 	}
 	parts := []models.ContentPart{
@@ -419,17 +419,17 @@ func TestStepEntryConversions(t *testing.T) {
 		models.ToolEntryError:       true,
 		models.ToolEntryInterrupted: true,
 	} {
-		if got := stepToolResultIsError(&models.ToolEntryView{State: state}); got != want {
+		if got := ToolResultIsError(&models.ToolEntryView{State: state}); got != want {
 			t.Fatalf("isError(%s) = %v", state, got)
 		}
 	}
-	if !stepToolResultIsError(&models.ToolEntryView{State: models.ToolEntryCompleted, Result: models.ToolResultView{IsError: true}}) {
+	if !ToolResultIsError(&models.ToolEntryView{State: models.ToolEntryCompleted, Result: models.ToolResultView{IsError: true}}) {
 		t.Fatalf("result IsError ignored")
 	}
 }
 
 // A load only adds surfaced tools, so the digest Anthropic reasoning replay
-// compares (reasoningCutoff (b)) does not change.
+// compares (ReasoningCutoff (b)) does not change.
 func TestToolsDigestIgnoresSurfaced(t *testing.T) {
 	before := []models.ModelStepTool{stepTestTools[0], stepTestTools[1]}
 	surfaced := stepTestTools[2]

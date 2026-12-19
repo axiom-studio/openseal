@@ -25,11 +25,11 @@ func limitsTestFailure(t *testing.T, err error) *modelstep.TurnHostFailure {
 func TestStepOutputCapLeavesAnUnboundedCallToTheProvider(t *testing.T) {
 	chat := Binding{Provider: "deepseek_api", Model: "deepseek-chat"}
 	request := models.ModelStepRequest{Purpose: models.ModelStepPurposeStep}
-	if limit, source := stepOutputCap(request, chat, 100); limit != 0 || source != hostedOutputLimitNone {
+	if limit, source := stepOutputCap(request, chat, 100); limit != 0 || source != OutputLimitNone {
 		t.Fatalf("unbounded chat cap = %d %s", limit, source)
 	}
 	request.Purpose = models.ModelStepPurposeSummary
-	if limit, source := stepOutputCap(request, chat, 100); limit != stepSummaryOutputCeiling || source != hostedOutputLimitSummary {
+	if limit, source := stepOutputCap(request, chat, 100); limit != stepSummaryOutputCeiling || source != OutputLimitSummary {
 		t.Fatalf("summary cap = %d %s", limit, source)
 	}
 }
@@ -38,15 +38,15 @@ func TestStepOutputCapLeavesAnUnboundedCallToTheProvider(t *testing.T) {
 // below the cap applied its own, a Vault binding points at its setting and
 // a call without any cap names the provider's maximum.
 func TestOutputTruncatedFailureNamesTheLimitThatApplied(t *testing.T) {
-	failure := limitsTestFailure(t, hostedProviderOutputTruncatedFailure(hostedOutputLimit{tokens: 384000, source: hostedOutputLimitProvider, gateway: true}, 32768))
+	failure := limitsTestFailure(t, hostedProviderOutputTruncatedFailure(hostedOutputLimit{tokens: 384000, source: OutputLimitProvider, gateway: true}, 32768))
 	if !strings.Contains(failure.Message, "at 32768 tokens, below the 384000") || failure.OutputTokens != 32768 || failure.OutputLimitTokens != 384000 {
 		t.Fatalf("provider stop = %#v", failure)
 	}
-	failure = limitsTestFailure(t, hostedProviderOutputTruncatedFailure(hostedOutputLimit{tokens: 4096, source: hostedOutputLimitProvider}, 0))
+	failure = limitsTestFailure(t, hostedProviderOutputTruncatedFailure(hostedOutputLimit{tokens: 4096, source: OutputLimitProvider}, 0))
 	if !strings.Contains(failure.Message, "at 4096 tokens") || !strings.Contains(failure.Message, "Vault provider maximum") {
 		t.Fatalf("vault truncation = %#v", failure)
 	}
-	failure = limitsTestFailure(t, hostedProviderOutputTruncatedFailure(hostedOutputLimit{source: hostedOutputLimitNone, gateway: true}, 0))
+	failure = limitsTestFailure(t, hostedProviderOutputTruncatedFailure(hostedOutputLimit{source: OutputLimitNone, gateway: true}, 0))
 	if !strings.Contains(failure.Message, "provider's own output maximum") {
 		t.Fatalf("uncapped truncation = %#v", failure)
 	}

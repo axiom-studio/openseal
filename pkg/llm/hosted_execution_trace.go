@@ -45,7 +45,7 @@ func StepIdentity(ctx context.Context) (runID, stepID string, ok bool) {
 	return identity.runID, identity.turnID, ok
 }
 
-func hostedTurnIdentityFields(ctx context.Context) []any {
+func StepIdentityFields(ctx context.Context) []any {
 	identity, _ := ctx.Value(hostedTurnIdentityKey{}).(hostedTurnIdentity)
 	return []any{"run_id", identity.runID, "turn_id", identity.turnID}
 }
@@ -76,7 +76,7 @@ func retryHostedModelTrace(ctx context.Context, attempt int) {
 	TracePhase(ctx, "model.retried")
 }
 
-func observeHostedProviderTiming(ctx context.Context, timing *hostedProviderStreamTiming, elapsed time.Duration, output bool) {
+func ObserveTiming(ctx context.Context, timing *StreamTiming, elapsed time.Duration, output bool) {
 	firstEvent := timing.FirstEventMS == nil
 	firstOutput := output && timing.FirstOutputDeltaMS == nil
 	timing.observe(elapsed, output)

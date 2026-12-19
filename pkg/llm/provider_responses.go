@@ -18,9 +18,9 @@ import (
 // (section 06 §7.2).
 type responsesStepProvider struct{}
 
-var _ stepProvider = responsesStepProvider{}
+var _ StepProvider = responsesStepProvider{}
 
-func (responsesStepProvider) render(c providerCall) (any, int, int, error) {
+func (responsesStepProvider) Render(c Call) (any, int, int, error) {
 	params, images, imageBytes, err := renderResponsesStep(c)
 	if err != nil {
 		return nil, 0, 0, err
@@ -28,12 +28,12 @@ func (responsesStepProvider) render(c providerCall) (any, int, int, error) {
 	return params, images, imageBytes, nil
 }
 
-func (responsesStepProvider) call(ctx context.Context, c providerCall) (*providerOutcome, error) {
+func (responsesStepProvider) Call(ctx context.Context, c Call) (*Outcome, error) {
 	params, _, _, err := renderResponsesStep(c)
 	if err != nil {
 		return nil, err
 	}
-	client, err := openAISDKClient(c.client, c.binding, "/responses")
+	client, err := openAISDKClient(c.Client, c.Binding, "/responses")
 	if err != nil {
 		return nil, err
 	}
@@ -43,33 +43,33 @@ func (responsesStepProvider) call(ctx context.Context, c providerCall) (*provide
 
 // renderResponsesStep builds the Responses request for a step. It also
 // returns the number of images rendered and their base64 bytes.
-func renderResponsesStep(c providerCall) (responses.ResponseNewParams, int, int, error) {
+func renderResponsesStep(c Call) (responses.ResponseNewParams, int, int, error) {
 	input, images, imageBytes, err := responsesStepInput(c)
 	if err != nil {
 		return responses.ResponseNewParams{}, 0, 0, err
 	}
 	params := responses.ResponseNewParams{
-		Model:        shared.ResponsesModel(c.binding.Model),
-		Instructions: param.NewOpt(c.system),
+		Model:        shared.ResponsesModel(c.Binding.Model),
+		Instructions: param.NewOpt(c.System),
 		// The complete history is sent on every step; the gateway inspects
 		// it, so no previous_response_id and nothing stored server-side.
 		Store:   param.NewOpt(false),
 		Include: []responses.ResponseIncludable{responses.ResponseIncludableReasoningEncryptedContent},
 	}
 	params.Input.OfInputItemList = input
-	if c.cacheKey != "" {
-		params.PromptCacheKey = param.NewOpt(c.cacheKey)
+	if c.CacheKey != "" {
+		params.PromptCacheKey = param.NewOpt(c.CacheKey)
 	}
-	if c.maxTokens > 0 {
-		params.MaxOutputTokens = param.NewOpt(c.maxTokens)
+	if c.MaxTokens > 0 {
+		params.MaxOutputTokens = param.NewOpt(c.MaxTokens)
 	}
 	// With tool additions, surfaced tools are declared where they surface
 	// (responsesStepInput); otherwise the list grows at its end, which
 	// changes the bytes ahead of the instructions and input, so the cached
 	// prefix ends at the tools (see model_step_surface.go).
-	tools := c.tools
-	if c.binding.ToolAdditions {
-		tools = stepStartTools(tools)
+	tools := c.Tools
+	if c.Binding.ToolAdditions {
+		tools = StartTools(tools)
 	}
 	for _, tool := range tools {
 		function := responses.ToolParamOfFunction(tool.Name, tool.InputSchema, false)
@@ -80,25 +80,24 @@ func renderResponsesStep(c providerCall) (responses.ResponseNewParams, int, int,
 	}
 	// Parallel tool calls stay at the provider default; the kernel orders
 	// the calls (§4.5).
-	if len(params.Tools) > 0 && c.toolChoiceNone {
+	if len(params.Tools) > 0 && c.ToolChoiceNone {
 		params.ToolChoice.OfToolChoiceMode = param.NewOpt(responses.ToolChoiceOptionsNone)
 	}
-	switch c.binding.ThinkingMode {
+	switch c.Binding.ThinkingMode {
 	case ThinkingEnabled:
 		params.Reasoning.Effort = shared.ReasoningEffortMedium
 	case ThinkingDisabled:
 		params.Reasoning.Effort = shared.ReasoningEffort("none")
 	}
-	if c.binding.ThinkingEffort != "" && c.binding.ThinkingEffort != "automatic" {
-		params.Reasoning.Effort = shared.ReasoningEffort(c.binding.ThinkingEffort)
+	if c.Binding.ThinkingEffort != "" && c.Binding.ThinkingEffort != "automatic" {
+		params.Reasoning.Effort = shared.ReasoningEffort(c.Binding.ThinkingEffort)
 	}
-	params.ServiceTier = responses.ResponseNewParamsServiceTier(c.binding.ServiceTier)
+	params.ServiceTier = responses.ResponseNewParamsServiceTier(c.Binding.ServiceTier)
 	return params, images, imageBytes, nil
 }
 
 // responsesStepInput renders the entries as Responses input items.
-func responsesStepInput(c providerCall) (responses.ResponseInputParam, int, int, error) {
-	current := stepBinding{provider: models.ModelStepProviderResponses}
+func responsesStepInput(c Call) (responses.ResponseInputParam, int, int, error) {
 	var (
 		items      responses.ResponseInputParam
 		images     int
@@ -109,7 +108,7 @@ func responsesStepInput(c providerCall) (responses.ResponseInputParam, int, int,
 		toolImages responses.ResponseInputMessageContentListParam
 	)
 	image := func(part models.ContentPart) (responses.ResponseInputContentUnionParam, error) {
-		detail, err := stepImageMedia(part)
+		detail, err := ImageMedia(part)
 		if err != nil {
 			return responses.ResponseInputContentUnionParam{}, err
 		}
@@ -127,8 +126,8 @@ func responsesStepInput(c providerCall) (responses.ResponseInputParam, int, int,
 	// additions are the tools the tool results since the last assistant
 	// entry surfaced, declared after those results and their images.
 	var surfaced map[string][]models.ModelStepTool
-	if c.binding.ToolAdditions {
-		surfaced = surfacedBy(c.tools)
+	if c.Binding.ToolAdditions {
+		surfaced = SurfacedBy(c.Tools)
 	}
 	var additions []models.ModelStepTool
 	flushToolImages := func() error {
@@ -146,8 +145,8 @@ func responsesStepInput(c providerCall) (responses.ResponseInputParam, int, int,
 		}
 		return nil
 	}
-	for i := range c.entries {
-		entry := &c.entries[i]
+	for i := range c.Entries {
+		entry := &c.Entries[i]
 		if entry.Type != models.SessionEntryTool {
 			if err := flushToolImages(); err != nil {
 				return nil, 0, 0, err
@@ -159,17 +158,17 @@ func responsesStepInput(c providerCall) (responses.ResponseInputParam, int, int,
 				continue
 			}
 			var parts responses.ResponseInputMessageContentListParam
-			if prefix := stepAuthorPrefix(entry.User.Author); prefix != "" {
+			if prefix := AuthorPrefix(entry.User.Author); prefix != "" {
 				parts = append(parts, responses.ResponseInputContentParamOfInputText(prefix))
 			}
 			for _, part := range entry.User.Content {
-				if text, ok := stepPartText(part); ok {
+				if text, ok := PartText(part); ok {
 					if text != "" {
 						parts = append(parts, responses.ResponseInputContentParamOfInputText(text))
 					}
 					continue
 				}
-				if c.omitImages {
+				if c.OmitImages {
 					parts = append(parts, responses.ResponseInputContentParamOfInputText(ImageOmittedText))
 					continue
 				}
@@ -183,17 +182,17 @@ func responsesStepInput(c providerCall) (responses.ResponseInputParam, int, int,
 				items = append(items, responses.ResponseInputItemParamOfMessage(parts, responses.EasyInputMessageRoleUser))
 			}
 		case models.SessionEntryNote:
-			userText(stepNoteText(entry.Note))
+			userText(NoteText(entry.Note))
 		case models.SessionEntryCompaction:
-			userText(stepCompactionText(entry.Compaction))
+			userText(CompactionText(entry.Compaction))
 		case models.SessionEntryTool:
 			if entry.Tool == nil {
 				continue
 			}
-			text := stepToolEntryText(c, entry)
+			text := ToolEntryText(c, entry)
 			items = append(items, responses.ResponseInputItemParamOfFunctionCallOutput(entry.Tool.CallID, text))
 			additions = append(additions, surfaced[entry.ID]...)
-			if c.omitImages {
+			if c.OmitImages {
 				continue
 			}
 			first := true
@@ -215,14 +214,14 @@ func responsesStepInput(c providerCall) (responses.ResponseInputParam, int, int,
 			if entry.Assistant == nil {
 				continue
 			}
-			items = append(items, responsesAssistantItems(entry, current, c.cutoff)...)
+			items = append(items, responsesAssistantItems(entry, c.Cutoff)...)
 		case models.SessionEntryModelChange:
 		}
 	}
 	if err := flushToolImages(); err != nil {
 		return nil, 0, 0, err
 	}
-	userText(c.summaryText)
+	userText(c.SummaryText)
 	return items, images, imageBytes, nil
 }
 
@@ -252,9 +251,9 @@ func responsesAdditionalTools(tools []models.ModelStepTool) (responses.ResponseI
 // other entry gets the neutral render: an assistant message with the text and
 // one function_call per call, all without item ids, because the API rejects
 // an fc_ id whose reasoning item is missing.
-func responsesAssistantItems(entry *models.SessionEntryView, current stepBinding, cutoff int64) []responses.ResponseInputItemUnionParam {
+func responsesAssistantItems(entry *models.SessionEntryView, cutoff int64) []responses.ResponseInputItemUnionParam {
 	assistant := entry.Assistant
-	if stepReplaysReasoning(entry, current, cutoff) && assistant.Native != nil && len(assistant.Native.Responses) > 0 {
+	if ReplaysReasoning(entry, models.ModelStepProviderResponses, cutoff) && assistant.Native != nil && len(assistant.Native.Responses) > 0 {
 		items := make([]responses.ResponseInputItemUnionParam, 0, len(assistant.Native.Responses))
 		for _, raw := range assistant.Native.Responses {
 			items = append(items, param.Override[responses.ResponseInputItemUnionParam](raw))
@@ -285,11 +284,11 @@ type responsesEventStream interface {
 
 // streamResponsesStep streams one Responses call and accumulates the step's
 // assistant entry from the terminal response.
-func streamResponsesStep(ctx context.Context, stream responsesEventStream, c providerCall) (*providerOutcome, error) {
+func streamResponsesStep(ctx context.Context, stream responsesEventStream, c Call) (*Outcome, error) {
 	defer stream.Close()
 	started := time.Now()
 	var response responses.Response
-	var timing hostedProviderStreamTiming
+	var timing StreamTiming
 	var streamed strings.Builder
 	terminal := false
 	// The preview sees the function calls as they stream: names from
@@ -303,26 +302,26 @@ func streamResponsesStep(ctx context.Context, stream responsesEventStream, c pro
 		switch typed := event.AsAny().(type) {
 		case responses.ResponseOutputItemAddedEvent:
 			if typed.Item.Type == "reasoning" {
-				c.previewer().Thinking(ctx)
+				c.Previewer().Thinking(ctx)
 			}
 			if typed.Item.Type == "function_call" {
 				previewCallIndex[typed.OutputIndex] = len(previewCalls)
 				previewCalls = append(previewCalls, models.ModelToolCall{ID: typed.Item.CallID, Name: typed.Item.Name})
-				previewErr = c.previewer().ToolCalls(ctx, previewCalls)
+				previewErr = c.Previewer().ToolCalls(ctx, previewCalls)
 			}
 		case responses.ResponseReasoningSummaryTextDeltaEvent:
-			c.previewer().Thinking(ctx)
+			c.Previewer().Thinking(ctx)
 		case responses.ResponseTextDeltaEvent:
 			output = typed.Delta != ""
 			streamed.WriteString(typed.Delta)
 			if len(previewCalls) == 0 && output {
-				previewErr = c.previewer().Text(ctx, streamed.String())
+				previewErr = c.Previewer().Text(ctx, streamed.String())
 			}
 		case responses.ResponseFunctionCallArgumentsDeltaEvent:
 			output = typed.Delta != ""
 			if index, ok := previewCallIndex[typed.OutputIndex]; ok && output {
 				previewCalls[index].Arguments = append(previewCalls[index].Arguments, typed.Delta...)
-				previewErr = c.previewer().ToolCalls(ctx, previewCalls)
+				previewErr = c.Previewer().ToolCalls(ctx, previewCalls)
 			}
 		case responses.ResponseCompletedEvent:
 			response = typed.Response
@@ -332,41 +331,41 @@ func streamResponsesStep(ctx context.Context, stream responsesEventStream, c pro
 			terminal = true
 		case responses.ResponseFailedEvent:
 			code := string(typed.Response.Error.Code)
-			slog.WarnContext(ctx, "model step Responses stream failed", append(hostedTurnIdentityFields(ctx), "model", c.binding.Model, "code", code,
-				"provider_message", hostedProviderMessage(c.binding, typed.Response.Error.Message))...)
+			slog.WarnContext(ctx, "model step Responses stream failed", append(StepIdentityFields(ctx), "model", c.Binding.Model, "code", code,
+				"provider_message", ProviderMessage(c.Binding, typed.Response.Error.Message))...)
 			return nil, hostedResponsesStreamFailure(code)
 		case responses.ResponseErrorEvent:
-			slog.WarnContext(ctx, "model step Responses stream error", append(hostedTurnIdentityFields(ctx), "model", c.binding.Model, "code", typed.Code,
-				"provider_message", hostedProviderMessage(c.binding, typed.Message))...)
+			slog.WarnContext(ctx, "model step Responses stream error", append(StepIdentityFields(ctx), "model", c.Binding.Model, "code", typed.Code,
+				"provider_message", ProviderMessage(c.Binding, typed.Message))...)
 			return nil, hostedResponsesStreamFailure(typed.Code)
 		}
-		observeHostedProviderTiming(ctx, &timing, time.Since(started), output)
+		ObserveTiming(ctx, &timing, time.Since(started), output)
 		if previewErr != nil {
 			return nil, previewErr
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return nil, stepProviderError(ctx, c.binding, "responses", err, c.tools)
+		return nil, ProviderError(ctx, c.Binding, "responses", err, c.Tools)
 	}
 	if !terminal {
-		return nil, stepStreamIncompleteFailure()
+		return nil, StreamIncompleteFailure()
 	}
 	duration := time.Since(started).Milliseconds()
-	outcome, err := responsesStepOutcome(ctx, c.binding, response)
+	outcome, err := responsesStepOutcome(ctx, c.Binding, response)
 	if err != nil {
 		return nil, err
 	}
-	outcome.timing = timing
-	stepUsageFromTiming(&outcome.usage, timing, duration)
-	outcome.assistant.Usage = outcome.usage
-	TracePhase(ctx, "model.token_usage", "input_tokens", outcome.usage.InputTokens, "output_tokens", outcome.usage.OutputTokens,
-		"reasoning_tokens", outcome.usage.ReasoningTokens, "cache_read_input_tokens", outcome.usage.CacheReadTokens)
+	outcome.Timing = timing
+	UsageFromTiming(&outcome.Usage, timing, duration)
+	outcome.Assistant.Usage = outcome.Usage
+	TracePhase(ctx, "model.token_usage", "input_tokens", outcome.Usage.InputTokens, "output_tokens", outcome.Usage.OutputTokens,
+		"reasoning_tokens", outcome.Usage.ReasoningTokens, "cache_read_input_tokens", outcome.Usage.CacheReadTokens)
 	return outcome, nil
 }
 
 // responsesStepOutcome turns a terminal response into the step's outcome.
-func responsesStepOutcome(ctx context.Context, binding Binding, response responses.Response) (*providerOutcome, error) {
-	outcome := &providerOutcome{}
+func responsesStepOutcome(ctx context.Context, binding Binding, response responses.Response) (*Outcome, error) {
+	outcome := &Outcome{}
 	native := make([]json.RawMessage, 0, len(response.Output))
 	var narration strings.Builder
 	seenCall, refused := false, false
@@ -390,49 +389,49 @@ func responsesStepOutcome(ctx context.Context, binding Binding, response respons
 			}
 		case "function_call":
 			seenCall = true
-			outcome.assistant.ToolCalls = append(outcome.assistant.ToolCalls,
+			outcome.Assistant.ToolCalls = append(outcome.Assistant.ToolCalls,
 				models.ModelToolCall{ID: item.CallID, Name: item.Name, Arguments: json.RawMessage(item.Arguments)})
 		}
 	}
 	text := strings.TrimSpace(response.OutputText())
-	calls := len(outcome.assistant.ToolCalls)
+	calls := len(outcome.Assistant.ToolCalls)
 	incomplete := string(response.Status) == "incomplete"
 	switch {
 	case incomplete && response.IncompleteDetails.Reason == "content_filter", refused:
-		outcome.assistant.StopReason = models.ModelStopRefusal
+		outcome.Assistant.StopReason = models.ModelStopRefusal
 	case incomplete:
 		// max_output_tokens, or an incomplete response without a reason:
 		// the output was cut off.
-		outcome.truncated = true
-		outcome.assistant.StopReason = models.ModelStopMaxTokens
+		outcome.Truncated = true
+		outcome.Assistant.StopReason = models.ModelStopMaxTokens
 	case calls > 0:
-		outcome.assistant.StopReason = models.ModelStopToolCalls
+		outcome.Assistant.StopReason = models.ModelStopToolCalls
 	default:
-		outcome.assistant.StopReason = models.ModelStopEnd
+		outcome.Assistant.StopReason = models.ModelStopEnd
 	}
 	// The entry records the binding's model, so reasoning replay keeps
 	// matching when the provider reports a dated id for an alias binding.
-	outcome.reported = strings.TrimSpace(string(response.Model))
-	if reported := outcome.reported; reported != "" && !strings.EqualFold(reported, binding.Model) {
+	outcome.Reported = strings.TrimSpace(string(response.Model))
+	if reported := outcome.Reported; reported != "" && !strings.EqualFold(reported, binding.Model) {
 		TracePhase(ctx, "model.reported_model", "binding_model", binding.Model, "reported_model", reported)
 	}
-	outcome.assistant.Provider = models.ModelStepProviderResponses
-	outcome.assistant.Model = binding.Model
-	outcome.assistant.Gateway = stepBindingUsesGateway(binding)
-	outcome.assistant.Text = text
+	outcome.Assistant.Provider = models.ModelStepProviderResponses
+	outcome.Assistant.Model = binding.Model
+	outcome.Assistant.Gateway = UsesGateway(binding)
+	outcome.Assistant.Text = text
 	if len(native) > 0 {
-		outcome.assistant.Native = &models.AssistantNative{Responses: native}
+		outcome.Assistant.Native = &models.AssistantNative{Responses: native}
 	}
 	if calls > 0 {
-		outcome.narration = strings.TrimSpace(narration.String())
+		outcome.Narration = strings.TrimSpace(narration.String())
 	}
 	// Responses input_tokens already include the cached prompt tokens.
-	outcome.usage = models.ModelStepUsage{
+	outcome.Usage = models.ModelStepUsage{
 		InputTokens:     response.Usage.InputTokens,
 		OutputTokens:    response.Usage.OutputTokens,
 		ReasoningTokens: response.Usage.OutputTokensDetails.ReasoningTokens,
 		CacheReadTokens: response.Usage.InputTokensDetails.CachedTokens,
-		Cost:            hostedGatewayCost(response.Usage.JSON.ExtraFields["cost"].Raw()),
+		Cost:            GatewayCost(response.Usage.JSON.ExtraFields["cost"].Raw()),
 	}
 	return outcome, nil
 }

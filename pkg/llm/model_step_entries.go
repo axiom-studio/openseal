@@ -12,10 +12,10 @@ import (
 	"github.com/axiom-studio/openseal/pkg/models"
 )
 
-// stepBinding is what a model step is about to be rendered for: the provider
-// API, the bound model and the prefix digests. reasoningCutoff compares every
+// StepBinding is what a model step is about to be rendered for: the provider
+// API, the bound model and the prefix digests. ReasoningCutoff compares every
 // stored assistant entry against it.
-type stepBinding struct {
+type StepBinding struct {
 	provider     models.ModelStepProvider
 	model        string // binding model
 	gateway      bool   // produced through the AxiomCloud gateway
@@ -23,12 +23,12 @@ type stepBinding struct {
 	toolsDigest  string
 }
 
-// newStepBinding describes a resolved provider binding for one step.
-func newStepBinding(binding Binding, systemDigest, toolsDigest string) stepBinding {
-	return stepBinding{
+// NewStepBinding describes a resolved provider binding for one step.
+func NewStepBinding(binding Binding, systemDigest, toolsDigest string) StepBinding {
+	return StepBinding{
 		provider:     ProviderAPI(binding),
 		model:        strings.TrimSpace(binding.Model),
-		gateway:      stepBindingUsesGateway(binding),
+		gateway:      UsesGateway(binding),
 		systemDigest: systemDigest,
 		toolsDigest:  toolsDigest,
 	}
@@ -49,15 +49,15 @@ func ProviderAPI(binding Binding) models.ModelStepProvider {
 	}
 }
 
-// stepBindingUsesGateway reports whether calls go through the AxiomCloud LLM
+// UsesGateway reports whether calls go through the AxiomCloud LLM
 // gateway, either by its endpoint or by a gateway grant token.
-func stepBindingUsesGateway(binding Binding) bool {
+func UsesGateway(binding Binding) bool {
 	return strings.Contains(binding.Endpoint, "/llm-gateway/") || strings.HasPrefix(binding.APIKey, "agw.")
 }
 
-// modelStepDigest is the "sha256:<hex>" digest used for the system text and
+// ModelStepDigest is the "sha256:<hex>" digest used for the system text and
 // the tool list.
-func modelStepDigest(data []byte) string {
+func ModelStepDigest(data []byte) string {
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
@@ -70,7 +70,7 @@ func modelStepDigest(data []byte) string {
 // encoding/json, so the digest does not depend on map order. Group and
 // Capability are not part of it.
 func ToolsDigest(tools []models.ModelStepTool) string {
-	tools = stepStartTools(tools)
+	tools = StartTools(tools)
 	type digestTool struct {
 		Name        string      `json:"name"`
 		Description string      `json:"description"`
@@ -87,7 +87,7 @@ func ToolsDigest(tools []models.ModelStepTool) string {
 		// still produce a stable, distinct value.
 		data = []byte("unmarshalable:" + err.Error())
 	}
-	return modelStepDigest(data)
+	return ModelStepDigest(data)
 }
 
 const (
@@ -99,13 +99,13 @@ const (
 	stepGatewayEncryptedReasoningCap = 128
 )
 
-// reasoningCutoff returns the highest Sequence whose reasoning must not be
+// ReasoningCutoff returns the highest Sequence whose reasoning must not be
 // replayed; every assistant entry with Sequence <= cutoff renders without
 // reasoning. 0 = replay all eligible reasoning.
 //
 // The cutoff is the maximum of every value an entry forces (section 06 §6),
 // so the reasoning that is dropped is always a leading run by sequence.
-func reasoningCutoff(entries []models.SessionEntryView, current stepBinding, now time.Time, dropAll bool) int64 {
+func ReasoningCutoff(entries []models.SessionEntryView, current StepBinding, now time.Time, dropAll bool) int64 {
 	var maxSequence, compactionSequence, lastUserSequence int64
 	for i := range entries {
 		entry := &entries[i]
@@ -156,7 +156,7 @@ func reasoningCutoff(entries []models.SessionEntryView, current stepBinding, now
 		assistant := entry.Assistant
 		s := entry.Sequence
 		// (a) model or provider changed.
-		if !sameStepProvider(assistant.Provider, current.provider) || !strings.EqualFold(strings.TrimSpace(assistant.Model), strings.TrimSpace(current.model)) {
+		if !SameProvider(assistant.Provider, current.provider) || !strings.EqualFold(strings.TrimSpace(assistant.Model), strings.TrimSpace(current.model)) {
 			force(s)
 			continue
 		}
@@ -198,12 +198,12 @@ func reasoningCutoff(entries []models.SessionEntryView, current stepBinding, now
 // dropped, D being T-cap rounded up to a whole block, and the cutoff is the
 // first assistant entry by which D items are dropped. It depends only on T,
 // so it stays put until T crosses the next block.
-func gatewayReasoningCapCutoff(assistants []*models.SessionEntryView, current stepBinding, cutoff int64) int64 {
+func gatewayReasoningCapCutoff(assistants []*models.SessionEntryView, current StepBinding, cutoff int64) int64 {
 	const block = stepGatewayEncryptedReasoningCap / 2
 	counts := make([]int, len(assistants))
 	total := 0
 	for i, entry := range assistants {
-		if entry.Sequence <= cutoff || !sameStepProvider(entry.Assistant.Provider, current.provider) {
+		if entry.Sequence <= cutoff || !SameProvider(entry.Assistant.Provider, current.provider) {
 			continue
 		}
 		counts[i] = encryptedReasoningItems(entry.Assistant.Native)
@@ -223,7 +223,7 @@ func gatewayReasoningCapCutoff(assistants []*models.SessionEntryView, current st
 	return assistants[len(assistants)-1].Sequence
 }
 
-func sameStepProvider(a, b models.ModelStepProvider) bool {
+func SameProvider(a, b models.ModelStepProvider) bool {
 	return strings.EqualFold(strings.TrimSpace(string(a)), strings.TrimSpace(string(b)))
 }
 
@@ -246,12 +246,12 @@ func encryptedReasoningItems(native *models.AssistantNative) int {
 	return count
 }
 
-// stepReplaysReasoning reports whether an assistant entry is rendered with
-// its provider-native reasoning: it was produced by the current provider and
-// lies after the cutoff.
-func stepReplaysReasoning(entry *models.SessionEntryView, current stepBinding, cutoff int64) bool {
+// ReplaysReasoning reports whether an assistant entry is rendered with
+// its provider-native reasoning: it was produced by provider, the API being
+// rendered, and lies after the cutoff.
+func ReplaysReasoning(entry *models.SessionEntryView, provider models.ModelStepProvider, cutoff int64) bool {
 	return entry != nil && entry.Assistant != nil && entry.Sequence > cutoff &&
-		sameStepProvider(entry.Assistant.Provider, current.provider)
+		SameProvider(entry.Assistant.Provider, provider)
 }
 
 // anthropicReplayBlocks returns an Anthropic assistant entry's native blocks
@@ -280,36 +280,36 @@ func anthropicReplayBlocks(native *models.AssistantNative, keepReasoning bool) [
 
 const ImageOmittedText = "[image omitted]"
 
-// stepAuthorPrefix is the attribution line that opens a user entry written by
+// AuthorPrefix is the attribution line that opens a user entry written by
 // someone other than the Run's requester.
-func stepAuthorPrefix(author *models.EntryAuthor) string {
+func AuthorPrefix(author *models.EntryAuthor) string {
 	if author == nil || strings.TrimSpace(author.Label) == "" {
 		return ""
 	}
 	return "[" + author.Label + "]\n"
 }
 
-// stepNoteText is the user-role text of a kernel note.
-func stepNoteText(note *models.NoteEntryView) string {
+// NoteText is the user-role text of a kernel note.
+func NoteText(note *models.NoteEntryView) string {
 	if note == nil {
 		return ""
 	}
 	return "[Host note] " + note.Text
 }
 
-// stepCompactionText is the user-role text of a compaction entry. The kernel
+// CompactionText is the user-role text of a compaction entry. The kernel
 // already rendered it (CompactionSummaryText), so it is sent verbatim.
-func stepCompactionText(compaction *models.CompactionEntryView) string {
+func CompactionText(compaction *models.CompactionEntryView) string {
 	if compaction == nil {
 		return ""
 	}
 	return compaction.Summary
 }
 
-// stepPartText renders a non-image content part as text. ok is false for
+// PartText renders a non-image content part as text. ok is false for
 // image parts, which each adapter renders in its own form (or replaces with
 // stepImageOmittedText).
-func stepPartText(part models.ContentPart) (text string, ok bool) {
+func PartText(part models.ContentPart) (text string, ok bool) {
 	switch part.Type {
 	case models.ContentPartText:
 		return part.Text, true
@@ -332,9 +332,9 @@ func stepPartText(part models.ContentPart) (text string, ok bool) {
 	}
 }
 
-// stepToolResultIsError reports whether a tool entry renders as an error
+// ToolResultIsError reports whether a tool entry renders as an error
 // result: the result says so, or the call ended in error or was interrupted.
-func stepToolResultIsError(tool *models.ToolEntryView) bool {
+func ToolResultIsError(tool *models.ToolEntryView) bool {
 	if tool == nil {
 		return false
 	}
@@ -346,7 +346,7 @@ func stepToolResultIsError(tool *models.ToolEntryView) bool {
 func stepToolResultText(parts []models.ContentPart, omitImages bool) string {
 	texts := make([]string, 0, len(parts))
 	for _, part := range parts {
-		text, ok := stepPartText(part)
+		text, ok := PartText(part)
 		if !ok {
 			if !omitImages {
 				continue
