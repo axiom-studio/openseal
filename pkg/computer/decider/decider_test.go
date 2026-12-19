@@ -293,3 +293,47 @@ func (a *countingAsker) count() int {
 	defer a.mu.Unlock()
 	return len(a.asked)
 }
+
+func TestNamedFindsAppsHoweverTheRequestWritesThem(t *testing.T) {
+	list := []apps.App{
+		{Name: "Slack", ID: "com.slack.Slack.desktop"}, {Name: "WhatsApp Web", ID: "whatsapp-web.desktop"}, {Name: "ChatGPT", ID: "chatgpt.desktop"},
+		{Name: "Spotify", ID: "spotify.desktop"}, {Name: "Visual Studio Code", ID: "code.desktop", Also: []string{"Text Editor"}},
+	}
+	for request, want := range map[string]string{
+		"[Kev (user) · m1 · still talking, may be incomplete]\n\"Open Slack and": "Slack",
+		"OPEN SLACK!":                    "Slack",
+		"open whats app and message mom": "WhatsApp Web",
+		"openchatgpt":                    "ChatGPT",
+		"can you open spot":              "Spotify",
+		"open code":                      "Visual Studio Code",
+		"open the text editor":           "Visual Studio Code",
+		"open whatsapp web":              "WhatsApp Web",
+	} {
+		named := Named(list, request)
+		found := false
+		for _, app := range named {
+			found = found || app.Name == want
+		}
+		if !found {
+			t.Errorf("Named(%q) = %v; want %s among them", request, named, want)
+		}
+	}
+	if named := Named(list, "what time is it"); len(named) != 0 {
+		t.Errorf("named %v for a request that names no app", named)
+	}
+}
+
+func TestOpenerKeepsItsRequestWhenTheNextWordsAreSomethingElse(t *testing.T) {
+	asker := &countingAsker{fakeAsker: fakeAsker{reply: answers(choice(questionApp, "e1", 0.99), predicate(questionOnly, 0.2))}}
+	list := func(context.Context) ([]apps.App, error) {
+		return []apps.App{{Name: "Slack", ID: "slack.desktop"}}, nil
+	}
+	opener := &AppOpener{Decider: newDecider(asker), Installed: list}
+	opener.Prefetch("open slack and")
+	// The person goes on with the next thing to do, which names no app.
+	opener.Prefetch("find Ranjan's DM")
+	opening := opener.Open(context.Background(), openerFrame(true), "\"Open Slack and")
+	if opening == nil || string(opening.Assistant.ToolCalls[0].Arguments) != `{"app":"Slack"}` {
+		t.Fatalf("opening %+v; want Slack opened from the request's own words", opening)
+	}
+}

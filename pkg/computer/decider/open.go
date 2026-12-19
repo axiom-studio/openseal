@@ -57,6 +57,9 @@ type asking struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	answer firstAnswer
+	// waited counts the first steps waiting on it (Open): newer words
+	// asked ahead don't cancel it then.
+	waited int
 }
 
 // firstAnswer is the decision model's first-step answer: the app (nil
@@ -89,25 +92,31 @@ func (o *AppOpener) Prefetch(words string) {
 	if o == nil || o.Decider == nil || o.Decider.Asker == nil || o.Installed == nil {
 		return
 	}
-	o.ask(RequestKey(words), words)
+	o.ask(RequestKey(words), words, false)
 }
 
 // ask is the decision on key, started now unless it is the one in flight
-// or done.
-func (o *AppOpener) ask(key, words string) *asking {
+// or done; wait marks a first step waiting on it.
+func (o *AppOpener) ask(key, words string, wait bool) *asking {
 	if key == "" {
 		return nil
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.asking != nil && o.asking.key == key {
+		if wait {
+			o.asking.waited++
+		}
 		return o.asking
 	}
-	if o.asking != nil {
+	if o.asking != nil && o.asking.waited == 0 {
 		o.asking.cancel()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), askTimeout)
 	a := &asking{key: key, cancel: cancel, done: make(chan struct{})}
+	if wait {
+		a.waited++
+	}
 	o.asking = a
 	go func() {
 		defer close(a.done)
@@ -185,25 +194,33 @@ func (o *AppOpener) Open(ctx context.Context, frame *remoteloop.Frame, request s
 			}
 		}
 	}
-	a := o.ask(key, request)
-	// Newer words heard meanwhile (Prefetch) replace the decision: the
-	// step follows the freshest one.
+	a := o.ask(key, request, true)
+	// Newer words of the same request heard meanwhile (Prefetch) replace
+	// the decision: the step follows the freshest one. Words that don't
+	// go on from the request's (the next thing the person says) are not
+	// what the step was asked.
 	for {
 		select {
 		case <-a.done:
 		case <-ctx.Done():
+			o.release(a)
 			return nil
 		}
 		o.mu.Lock()
 		latest := o.asking
+		goesOn := latest != a && strings.HasPrefix(latest.key, a.key+" ")
+		if goesOn {
+			latest.waited++
+		}
 		o.mu.Unlock()
-		if latest == a {
+		o.release(a)
+		if !goesOn {
 			break
 		}
 		a = latest
 	}
 	answer := a.answer
-	d.logf("first step: answer for %q ready %s after the step began", key, d.now().Sub(started).Round(time.Millisecond))
+	d.logf("first step: answer for %q (asked on %q) ready %s after the step began", key, a.key, d.now().Sub(started).Round(time.Millisecond))
 	if answer.app == nil || answer.confidence < d.minConfidence() {
 		return nil
 	}
@@ -214,6 +231,13 @@ func (o *AppOpener) Open(ctx context.Context, frame *remoteloop.Frame, request s
 		o.keep(opening, remembering{key: a.key, remembered: Remembered{App: answer.app.Name, Only: only}})
 	}
 	return opening
+}
+
+// release ends a first step's wait on a.
+func (o *AppOpener) release(a *asking) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	a.waited--
 }
 
 // opening is the first step opening app, decided as decider says.
@@ -241,7 +265,7 @@ func (o *AppOpener) keep(opening *remoteloop.Opening, r remembering) {
 // check asks the decision model about a request answered from memory, and
 // forgets the memory when the model is sure of something else.
 func (o *AppOpener) check(key, request string, remembered Remembered) {
-	a := o.ask(key, request)
+	a := o.ask(key, request, false)
 	if a == nil {
 		return
 	}
@@ -277,19 +301,29 @@ func (o *AppOpener) Settled(opening *remoteloop.Opening, ranWell bool) {
 	}
 }
 
-// Named are the installed apps request names: a word of the app's name,
-// or of what it is, is a word of the request. Apps listed twice by name
-// count once.
+// Named are the installed apps request names, so the decision model is
+// asked only about those: a word of the app's name (of three letters or
+// more), of its id or of what it is is a word of the request, its name
+// (or a word of it, of four letters or more) is in the request run
+// together as speech recognition may write it ("openchatgpt", "whats
+// app"), or the request's last word, maybe cut off while the person
+// speaks, begins a word of its name ("open spot"). Case, punctuation and
+// the message's header line don't matter. Apps listed twice by name count
+// once.
 func Named(installed []apps.App, request string) []apps.App {
-	words := map[string]bool{}
-	for _, word := range strings.FieldsFunc(strings.ToLower(request), notWordRune) {
-		words[word] = true
+	said := wordsOf(RequestKey(request))
+	if len(said) == 0 {
+		return nil
+	}
+	heard := phrase{words: map[string]bool{}, joined: strings.Join(said, ""), last: said[len(said)-1]}
+	for _, word := range said {
+		heard.words[word] = true
 	}
 	seen := map[string]bool{}
 	var named []apps.App
 	for _, app := range installed {
 		key := strings.ToLower(app.Name)
-		if seen[key] || !mentions(words, app) {
+		if seen[key] || !heard.mentions(app) {
 			continue
 		}
 		seen[key] = true
@@ -301,12 +335,33 @@ func Named(installed []apps.App, request string) []apps.App {
 	return named
 }
 
-// mentions reports whether words hold a word (of three letters or more)
-// of app's name or of what it is.
-func mentions(words map[string]bool, app apps.App) bool {
-	for _, text := range append([]string{app.Name}, app.Also...) {
-		for _, word := range strings.FieldsFunc(strings.ToLower(text), notWordRune) {
-			if len([]rune(word)) >= 3 && words[word] {
+// phrase is a request's words as Named matches them.
+type phrase struct {
+	words map[string]bool
+	// joined is the words run together; last is the last word.
+	joined, last string
+}
+
+// mentions reports whether the request names app.
+func (p phrase) mentions(app apps.App) bool {
+	name := wordsOf(RequestKey(app.Name))
+	for _, word := range name {
+		switch {
+		case runeCount(word) >= 3 && p.words[word]:
+			return true
+		case runeCount(word) >= 4 && strings.Contains(p.joined, word):
+			return true
+		case runeCount(p.last) >= 3 && strings.HasPrefix(word, p.last):
+			return true
+		}
+	}
+	if whole := strings.Join(name, ""); runeCount(whole) >= 4 && strings.Contains(p.joined, whole) {
+		return true
+	}
+	others := append([]string{idName(app.ID)}, app.Also...)
+	for _, text := range others {
+		for _, word := range wordsOf(RequestKey(text)) {
+			if runeCount(word) >= 3 && p.words[word] {
 				return true
 			}
 		}
@@ -314,9 +369,22 @@ func mentions(words map[string]bool, app apps.App) bool {
 	return false
 }
 
-func notWordRune(r rune) bool {
-	return !(r == '-' || r == '_' || r == '.' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r > 0x7f)
+// idName is the name part of an app's id: "com.slack.Slack.desktop",
+// "/Applications/Slack.app" and "Slack.exe" are Slack.
+func idName(id string) string {
+	id = id[strings.LastIndexAny(id, "/\\")+1:]
+	if bang := strings.IndexByte(id, '!'); bang >= 0 {
+		id = id[:bang]
+	}
+	if dot := strings.LastIndexByte(id, '.'); dot > 0 && len(id)-dot <= 8 {
+		id = id[:dot]
+	}
+	return id[strings.LastIndexByte(id, '.')+1:]
 }
+
+func wordsOf(key string) []string { return strings.Fields(key) }
+
+func runeCount(word string) int { return len([]rune(word)) }
 
 // launchTool is the frame's tool for launch that the remote runs itself.
 func launchTool(frame *remoteloop.Frame) string {
