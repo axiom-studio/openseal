@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/axiom-studio/openseal/pkg/llm/live"
@@ -117,5 +118,24 @@ func TestEventsRoundTrip(t *testing.T) {
 	m, _ := Decode(SessionCreated("s", "m", live.Caps{ManualTurns: true}))
 	if _, ok := DecodeEvent(m); ok || m.Capabilities == nil || !m.Capabilities.ManualTurns || m.Session.Model != "m" {
 		t.Fatalf("session.created: %+v", m)
+	}
+}
+
+func TestTurnsRideTheRequestAndCaps(t *testing.T) {
+	data, _ := json.Marshal(SessionRequest{Model: "m", Turns: live.TurnsAuto})
+	var req SessionRequest
+	if err := json.Unmarshal(data, &req); err != nil || req.Turns != live.TurnsAuto {
+		t.Fatalf("request %s -> %+v, %v", data, req, err)
+	}
+	if manual, _ := json.Marshal(SessionRequest{Model: "m"}); strings.Contains(string(manual), "turns") {
+		t.Fatalf("push to talk request %s names turns", manual)
+	}
+	m, _ := Decode(SessionCreated("s", "m", live.Caps{ManualTurns: true, AutoTurns: true}))
+	if m.Capabilities == nil || !m.Capabilities.AutoTurns {
+		t.Fatalf("session.created: %+v", m)
+	}
+	m, _ = Decode(EncodeEvent(live.Event{Kind: live.EventSpeechStopped, ItemID: "i1"}))
+	if m.Type != TypeSpeechStopped || m.ItemID != "i1" {
+		t.Fatalf("speech stopped = %+v", m)
 	}
 }

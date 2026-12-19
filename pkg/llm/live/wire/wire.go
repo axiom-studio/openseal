@@ -32,7 +32,9 @@ const (
 )
 
 // SessionRequest opens a session. The config is the gateway's from then
-// on: a client can't change it on the socket.
+// on: a client can't change it on the socket. Its turns field picks push
+// to talk or the provider's turn detection, which then reports
+// input_audio_buffer.speech_started and speech_stopped.
 type SessionRequest = live.Config
 
 // Ticket is a session the gateway opened for one client connection.

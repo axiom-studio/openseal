@@ -118,6 +118,10 @@ func (g *fakeGateway) serve(c *websocket.Conn) {
 		if err != nil {
 			continue
 		}
+		if m.Type == wire.TypeAudioCommit {
+			// Apply ignores a commit; the tests still check who sends one.
+			_ = g.session.record("commit")
+		}
 		err = wire.Apply(g.session, m)
 		if errors.Is(err, wire.ErrClose) {
 			usage, _ := g.session.Close(context.Background())
@@ -256,7 +260,7 @@ func TestTurnSession(t *testing.T) {
 	_ = s.SendImage(live.Image{MIME: "image/png", Data: []byte{1, 2}})
 	_ = s.SendText("open it")
 	_ = s.EndTurn()
-	for _, want := range []string{"image image/png 2", "text open it", "end turn"} {
+	for _, want := range []string{"image image/png 2", "text open it", "commit", "end turn"} {
 		if c := g.call(t); c != want {
 			t.Fatalf("call = %q, want %q", c, want)
 		}
@@ -269,6 +273,38 @@ func TestTurnSession(t *testing.T) {
 	if e := next(t, s.Events()); e.Kind != live.EventResponseDone || e.Usage.InputTokens != 9 {
 		t.Fatalf("event = %+v", e)
 	}
+}
+
+func TestAutoTurnSession(t *testing.T) {
+	g := newFakeGateway(t, live.Caps{ManualTurns: true, AutoTurns: true, TextTurns: true})
+	s, err := g.dialer().Dial(context.Background(), live.Config{Model: "gpt-realtime-2.1", Turns: live.TurnsAuto})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(context.Background())
+	if c := <-g.config; c.Turns != live.TurnsAuto {
+		t.Fatalf("the gateway got turns %q", c.Turns)
+	}
+	if !s.Caps().AutoTurns {
+		t.Fatalf("caps = %+v", s.Caps())
+	}
+	g.session.events <- live.Event{Kind: live.EventSpeechStarted, ItemID: "i1"}
+	g.session.events <- live.Event{Kind: live.EventSpeechStopped, ItemID: "i1"}
+	g.session.events <- live.Event{Kind: live.EventTranscript, ItemID: "i1", Text: "open"}
+	g.session.events <- live.Event{Kind: live.EventTranscript, ItemID: "i1", Text: "open it", Final: true}
+	for _, want := range []live.Event{
+		{Kind: live.EventSpeechStarted, ItemID: "i1"}, {Kind: live.EventSpeechStopped, ItemID: "i1"},
+		{Kind: live.EventTranscript, ItemID: "i1", Text: "open"}, {Kind: live.EventTranscript, ItemID: "i1", Text: "open it", Final: true},
+	} {
+		if e := next(t, s.Events()); e.Kind != want.Kind || e.ItemID != want.ItemID || e.Text != want.Text || e.Final != want.Final {
+			t.Fatalf("event = %+v, want %+v", e, want)
+		}
+	}
+	_ = s.EndTurn()
+	if c := g.call(t); c != "end turn" {
+		t.Fatalf("call = %q", c)
+	}
+	g.noCall(t)
 }
 
 func TestDroppedSocket(t *testing.T) {

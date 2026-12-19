@@ -91,10 +91,14 @@ func (s *session) SendText(text string) error {
 }
 
 // EndTurn commits and asks for a response, as an OpenAI Realtime client
-// does; the gateway ends the turn on response.create.
+// does; the gateway ends the turn on response.create. A session that
+// detects turns committed the audio itself, so it only asks.
 func (s *session) EndTurn() error {
 	if !s.caps.ManualTurns {
 		return live.ErrUnsupported
+	}
+	if s.caps.AutoTurns {
+		return s.write(wire.ClientResponse())
 	}
 	return s.write(wire.ClientCommit(), wire.ClientResponse())
 }
