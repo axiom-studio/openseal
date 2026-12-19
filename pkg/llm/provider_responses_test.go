@@ -187,7 +187,7 @@ func inputItemKinds(t *testing.T, items []json.RawMessage) []string {
 }
 
 func rsStepCall(binding Binding, entries []models.SessionEntryView) Call {
-	current := NewStepBinding(binding, ModelStepDigest([]byte(stepTestSystem)), ToolsDigest(stepTestTools))
+	current := NewStepBinding(responsesStepProvider{}, binding, ModelStepDigest([]byte(stepTestSystem)), ToolsDigest(stepTestTools))
 	return Call{Binding: binding, System: stepTestSystem, Tools: stepTestTools, Entries: entries,
 		Cutoff: ReasoningCutoff(entries, current, time.Now(), false), MaxTokens: 2048, CacheKey: "atlas-session-a"}
 }
@@ -584,5 +584,14 @@ func TestResponsesStepPreviewsReasoningNarrationAndCalls(t *testing.T) {
 	}
 	if preview.phases() != "thinking,text,tools" || preview.last("text") != "text:Checking the order." || preview.last("tools") != `tools:lookup_order({"id":"7"})` {
 		t.Fatalf("preview events = %q", preview.events)
+	}
+}
+
+// Through the gateway, Responses reasoning is replayed for 23 hours and at
+// most 128 encrypted items at a time.
+func TestResponsesStepReplayRules(t *testing.T) {
+	want := ReplayRules{GatewayTTL: 23 * time.Hour, GatewayEncryptedCap: 128}
+	if got := (responsesStepProvider{}).Replay(); got != want {
+		t.Fatalf("replay rules = %+v, want %+v", got, want)
 	}
 }

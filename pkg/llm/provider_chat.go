@@ -23,6 +23,14 @@ type chatStepProvider struct{}
 
 var _ StepProvider = chatStepProvider{}
 
+func (chatStepProvider) API() models.ModelStepProvider { return models.ModelStepProviderChat }
+
+// Replay: chat reasoning belongs to the current exchange only.
+func (chatStepProvider) Replay() ReplayRules { return ReplayRules{CurrentExchangeOnly: true} }
+
+// OutputCap keeps the shared cap; 0 leaves the call to the provider default.
+func (chatStepProvider) OutputCap(Call) (int64, OutputLimitSource, error) { return 0, "", nil }
+
 // chatReasoningFields are the non-standard delta fields compatible providers
 // stream their reasoning in, in the order they are checked.
 var chatReasoningFields = []string{"reasoning_content", "reasoning"}
@@ -468,7 +476,7 @@ func streamChatStep(ctx context.Context, client openai.Client, c Call, params op
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return nil, ProviderError(ctx, c.Binding, "chat.completions", err, c.Tools)
+		return nil, ProviderError(ctx, c.Binding, "chat.completions", err, openAIAPIError(err), c.Tools)
 	}
 	completion := acc.ChatCompletion
 	if usage != nil {

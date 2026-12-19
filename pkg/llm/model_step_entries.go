@@ -17,16 +17,19 @@ import (
 // stored assistant entry against it.
 type StepBinding struct {
 	provider     models.ModelStepProvider
+	replay       ReplayRules
 	model        string // binding model
 	gateway      bool   // produced through the AxiomCloud gateway
 	systemDigest string
 	toolsDigest  string
 }
 
-// NewStepBinding describes a resolved provider binding for one step.
-func NewStepBinding(binding Binding, systemDigest, toolsDigest string) StepBinding {
+// NewStepBinding describes a resolved provider binding for one step sent
+// through provider.
+func NewStepBinding(provider StepProvider, binding Binding, systemDigest, toolsDigest string) StepBinding {
 	return StepBinding{
-		provider:     ProviderAPI(binding),
+		provider:     provider.API(),
+		replay:       provider.Replay(),
 		model:        strings.TrimSpace(binding.Model),
 		gateway:      UsesGateway(binding),
 		systemDigest: systemDigest,
@@ -90,15 +93,6 @@ func ToolsDigest(tools []models.ModelStepTool) string {
 	return ModelStepDigest(data)
 }
 
-const (
-	// stepGatewayReasoningTTL is how long reasoning stays replayable through
-	// the gateway; the gateway keeps Responses provenance for 24 hours.
-	stepGatewayReasoningTTL = 23 * time.Hour
-	// stepGatewayEncryptedReasoningCap is the most encrypted reasoning items
-	// the gateway accepts in one request.
-	stepGatewayEncryptedReasoningCap = 128
-)
-
 // ReasoningCutoff returns the highest Sequence whose reasoning must not be
 // replayed; every assistant entry with Sequence <= cutoff renders without
 // reasoning. 0 = replay all eligible reasoning.
@@ -126,7 +120,7 @@ func ReasoningCutoff(entries []models.SessionEntryView, current StepBinding, now
 	// (g) the recovery retry drops everything. A17: the gateway rejects
 	// Anthropic signatures, so Anthropic reasoning is never replayed through
 	// it.
-	if dropAll || (current.gateway && current.provider == models.ModelStepProviderAnthropic) {
+	if dropAll || (current.gateway && current.replay.GatewayDropsAll) {
 		return maxSequence
 	}
 
@@ -136,7 +130,6 @@ func ReasoningCutoff(entries []models.SessionEntryView, current StepBinding, now
 			cutoff = sequence
 		}
 	}
-	gatewayResponses := current.gateway && current.provider == models.ModelStepProviderResponses
 	var assistants []*models.SessionEntryView
 	for i := range entries {
 		entry := &entries[i]
@@ -161,7 +154,7 @@ func ReasoningCutoff(entries []models.SessionEntryView, current StepBinding, now
 			continue
 		}
 		// (b) Anthropic signatures bind the system prompt and the tool set.
-		if current.provider == models.ModelStepProviderAnthropic &&
+		if current.replay.SignsPrefix &&
 			(assistant.SystemDigest != current.systemDigest || assistant.ToolsDigest != current.toolsDigest) {
 			force(s)
 			continue
@@ -172,12 +165,12 @@ func ReasoningCutoff(entries []models.SessionEntryView, current StepBinding, now
 			continue
 		}
 		// (d) gateway provenance expired.
-		if gatewayResponses && now.Sub(entry.CreatedAt) > stepGatewayReasoningTTL {
+		if current.gateway && current.replay.GatewayTTL > 0 && now.Sub(entry.CreatedAt) > current.replay.GatewayTTL {
 			force(s)
 			continue
 		}
 		// (f) chat reasoning belongs to the current exchange only.
-		if current.provider == models.ModelStepProviderChat && s < lastUserSequence {
+		if current.replay.CurrentExchangeOnly && s < lastUserSequence {
 			force(s)
 		}
 	}
@@ -186,20 +179,21 @@ func ReasoningCutoff(entries []models.SessionEntryView, current StepBinding, now
 	// half the cap, so the cutoff moves only once per 64 new items instead
 	// of on every step: each move rewrites an early assistant entry and
 	// ends the cached prefix there.
-	if gatewayResponses {
+	if current.gateway && current.replay.GatewayEncryptedCap > 0 {
 		force(gatewayReasoningCapCutoff(assistants, current, cutoff))
 	}
 	return cutoff
 }
 
 // gatewayReasoningCapCutoff is rule (e): the cutoff that keeps the encrypted
-// reasoning replayed after cutoff within stepGatewayEncryptedReasoningCap, or
+// reasoning replayed after cutoff within the gateway's cap, or
 // 0 when it already fits. With T items replayable, the oldest D items are
 // dropped, D being T-cap rounded up to a whole block, and the cutoff is the
 // first assistant entry by which D items are dropped. It depends only on T,
 // so it stays put until T crosses the next block.
 func gatewayReasoningCapCutoff(assistants []*models.SessionEntryView, current StepBinding, cutoff int64) int64 {
-	const block = stepGatewayEncryptedReasoningCap / 2
+	limit := current.replay.GatewayEncryptedCap
+	block := limit / 2
 	counts := make([]int, len(assistants))
 	total := 0
 	for i, entry := range assistants {
@@ -209,10 +203,10 @@ func gatewayReasoningCapCutoff(assistants []*models.SessionEntryView, current St
 		counts[i] = encryptedReasoningItems(entry.Assistant.Native)
 		total += counts[i]
 	}
-	if total <= stepGatewayEncryptedReasoningCap {
+	if total <= limit {
 		return 0
 	}
-	drop := (total - stepGatewayEncryptedReasoningCap + block - 1) / block * block
+	drop := (total - limit + block - 1) / block * block
 	dropped := 0
 	for i, entry := range assistants {
 		dropped += counts[i]

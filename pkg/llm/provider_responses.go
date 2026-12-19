@@ -20,6 +20,26 @@ type responsesStepProvider struct{}
 
 var _ StepProvider = responsesStepProvider{}
 
+const (
+	// stepGatewayReasoningTTL is how long reasoning stays replayable through
+	// the gateway; the gateway keeps Responses provenance for 24 hours.
+	stepGatewayReasoningTTL = 23 * time.Hour
+	// stepGatewayEncryptedReasoningCap is the most encrypted reasoning items
+	// the gateway accepts in one request.
+	stepGatewayEncryptedReasoningCap = 128
+)
+
+func (responsesStepProvider) API() models.ModelStepProvider { return models.ModelStepProviderResponses }
+
+// Replay: the gateway keeps Responses provenance for a while and takes a
+// bounded number of encrypted reasoning items.
+func (responsesStepProvider) Replay() ReplayRules {
+	return ReplayRules{GatewayTTL: stepGatewayReasoningTTL, GatewayEncryptedCap: stepGatewayEncryptedReasoningCap}
+}
+
+// OutputCap keeps the shared cap; 0 leaves the call to the provider default.
+func (responsesStepProvider) OutputCap(Call) (int64, OutputLimitSource, error) { return 0, "", nil }
+
 func (responsesStepProvider) Render(c Call) (any, int, int, error) {
 	params, images, imageBytes, err := renderResponsesStep(c)
 	if err != nil {
@@ -345,7 +365,7 @@ func streamResponsesStep(ctx context.Context, stream responsesEventStream, c Cal
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return nil, ProviderError(ctx, c.Binding, "responses", err, c.Tools)
+		return nil, ProviderError(ctx, c.Binding, "responses", err, openAIAPIError(err), c.Tools)
 	}
 	if !terminal {
 		return nil, StreamIncompleteFailure()

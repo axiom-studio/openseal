@@ -20,18 +20,25 @@ const stepSummaryOutputCeiling = 16384
 // stepImageTokens is the preflight allowance for one rendered image.
 const stepImageTokens = 1600
 
-// stepModelInfo reports the binding's window as the gateway catalog knows it.
-// MaxOutputTokens is filled by the executor with the cap it used.
-func stepModelInfo(binding Binding) models.ModelStepModelInfo {
-	info := models.ModelStepModelInfo{
-		Provider:         ProviderAPI(binding),
+// stepModelInfo reports the binding's window as the gateway catalog knows it,
+// for the provider API api. MaxOutputTokens is filled by the executor with
+// the cap it used.
+func stepModelInfo(binding Binding, api models.ModelStepProvider) models.ModelStepModelInfo {
+	return models.ModelStepModelInfo{
+		Provider:         api,
 		Model:            strings.TrimSpace(binding.Model),
 		InputLimitTokens: stepModelInputLimit(binding),
+		ContextTokens:    stepContextTokens(binding),
 	}
+}
+
+// stepContextTokens is the model's context window as the gateway catalog
+// knows it; zero is unknown.
+func stepContextTokens(binding Binding) int64 {
 	if allowance := binding.OutputAllowance; allowance != nil && allowance.ModelLimits != nil && allowance.ModelLimits.ContextTokens > 0 {
-		info.ContextTokens = allowance.ModelLimits.ContextTokens
+		return allowance.ModelLimits.ContextTokens
 	}
-	return info
+	return 0
 }
 
 // stepModelInputLimit is the most input the model takes in tokens: the
@@ -73,8 +80,8 @@ func stepOutputCap(request models.ModelStepRequest, binding Binding, estimate in
 	}
 	consider(request.MaxOutputTokens, OutputLimitRun)
 	consider(binding.MaxOutputTokens, OutputLimitProvider)
-	if info := stepModelInfo(binding); info.ContextTokens > 0 {
-		consider(info.ContextTokens-estimate, OutputLimitContextEstimate)
+	if contextTokens := stepContextTokens(binding); contextTokens > 0 {
+		consider(contextTokens-estimate, OutputLimitContextEstimate)
 	}
 	if request.Purpose == models.ModelStepPurposeSummary {
 		consider(stepSummaryOutputCeiling, OutputLimitSummary)

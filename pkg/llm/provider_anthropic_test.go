@@ -190,7 +190,7 @@ func anthAssistantView(id string, sequence int64, assistant models.AssistantEntr
 // stepCall builds the provider call the executor would build: digests and
 // the cutoff computed from the entries.
 func anthStepCall(binding Binding, entries []models.SessionEntryView) Call {
-	current := NewStepBinding(binding, ModelStepDigest([]byte(stepTestSystem)), ToolsDigest(stepTestTools))
+	current := NewStepBinding(anthropicStepProvider{}, binding, ModelStepDigest([]byte(stepTestSystem)), ToolsDigest(stepTestTools))
 	return Call{Binding: binding, System: stepTestSystem, Tools: stepTestTools, Entries: entries,
 		Cutoff: ReasoningCutoff(entries, current, time.Now(), false), MaxTokens: 2048}
 }
@@ -873,5 +873,13 @@ func TestAnthropicStepPreviewsReasoningNarrationAndCalls(t *testing.T) {
 	}
 	if preview.phases() != "thinking,text,tools" || preview.last("text") != "text:Checking the order." {
 		t.Fatalf("preview events = %q", preview.events)
+	}
+}
+
+// Anthropic reasoning is never replayed through the gateway, and its
+// signatures bind the system prompt and the tool set.
+func TestAnthropicStepReplayRules(t *testing.T) {
+	if got, want := (anthropicStepProvider{}).Replay(), (ReplayRules{GatewayDropsAll: true, SignsPrefix: true}); got != want {
+		t.Fatalf("replay rules = %+v, want %+v", got, want)
 	}
 }

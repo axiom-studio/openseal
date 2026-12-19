@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -13,8 +14,24 @@ import (
 
 var entriesTestNow = time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
 
+// stepReplayRules are the replay rules each provider API's adapter reports.
+var stepReplayRules = map[models.ModelStepProvider]ReplayRules{
+	models.ModelStepProviderAnthropic: {GatewayDropsAll: true, SignsPrefix: true},
+	models.ModelStepProviderResponses: {GatewayTTL: 23 * time.Hour, GatewayEncryptedCap: 128},
+	models.ModelStepProviderChat:      {CurrentExchangeOnly: true},
+}
+
+// replayProvider is a StepProvider that only names its API and replay rules.
+type replayProvider struct{ api models.ModelStepProvider }
+
+func (p replayProvider) API() models.ModelStepProvider                  { return p.api }
+func (p replayProvider) Replay() ReplayRules                            { return stepReplayRules[p.api] }
+func (replayProvider) OutputCap(Call) (int64, OutputLimitSource, error) { return 0, "", nil }
+func (replayProvider) Render(Call) (any, int, int, error)               { return nil, 0, 0, nil }
+func (replayProvider) Call(context.Context, Call) (*Outcome, error)     { return nil, nil }
+
 func entriesTestBinding(provider models.ModelStepProvider) StepBinding {
-	return StepBinding{provider: provider, model: "model-a", systemDigest: "sha256:sys", toolsDigest: "sha256:tools"}
+	return StepBinding{provider: provider, replay: stepReplayRules[provider], model: "model-a", systemDigest: "sha256:sys", toolsDigest: "sha256:tools"}
 }
 
 func userView(seq int64) models.SessionEntryView {
@@ -192,7 +209,7 @@ func TestReasoningCutoffGatewayCapMovesInBlocks(t *testing.T) {
 				kept += encryptedReasoningItems(entry.Assistant.Native)
 			}
 		}
-		if kept > stepGatewayEncryptedReasoningCap {
+		if kept > current.replay.GatewayEncryptedCap {
 			t.Fatalf("step %d keeps %d items", seq, kept)
 		}
 		if n := len(cutoffs); n == 0 || cutoffs[n-1] != cutoff {
@@ -365,8 +382,8 @@ func TestNewStepBindingProviderAndGateway(t *testing.T) {
 		{Binding{Provider: "deepseek_api", Endpoint: "https://api.deepseek.com", APIKey: "sk", Model: "deepseek"}, models.ModelStepProviderChat, false},
 	}
 	for _, tc := range cases {
-		got := NewStepBinding(tc.binding, "sha256:s", "sha256:t")
-		if got.provider != tc.provider || got.gateway != tc.gateway || got.model != strings.TrimSpace(tc.binding.Model) || got.systemDigest != "sha256:s" || got.toolsDigest != "sha256:t" {
+		got := NewStepBinding(replayProvider{api: tc.provider}, tc.binding, "sha256:s", "sha256:t")
+		if got.provider != tc.provider || got.replay != stepReplayRules[tc.provider] || got.gateway != tc.gateway || got.model != strings.TrimSpace(tc.binding.Model) || got.systemDigest != "sha256:s" || got.toolsDigest != "sha256:t" {
 			t.Fatalf("NewStepBinding(%+v) = %+v", tc.binding, got)
 		}
 	}

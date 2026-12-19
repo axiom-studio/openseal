@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
@@ -78,11 +79,40 @@ type Outcome struct {
 
 // StepProvider is one provider API adapter (Messages, Responses, Chat).
 type StepProvider interface {
+	// API is the wire name of the provider API, stored on the assistant
+	// entries this adapter writes and compared on replay.
+	API() models.ModelStepProvider
+	// Replay is how far this API's stored reasoning may be replayed.
+	Replay() ReplayRules
+	// OutputCap is the output cap the call is sent with when the adapter
+	// resolves its own (a source is returned), or an error when the API
+	// needs a cap and none is known. A zero source keeps the shared cap.
+	OutputCap(c Call) (tokens int64, source OutputLimitSource, err error)
 	// Render builds the provider request params for the call. imageCount and
 	// imageBytes (base64 bytes) feed the preflight estimate (§9.1).
 	Render(c Call) (params any, imageCount int, imageBytes int, err error)
 	// Call renders, streams and accumulates one provider Call.
 	Call(ctx context.Context, c Call) (*Outcome, error)
+}
+
+// ReplayRules are the provider-specific limits on replaying stored
+// reasoning (section 06 §6); ReasoningCutoff applies them.
+type ReplayRules struct {
+	// GatewayDropsAll: the gateway cannot carry this API's reasoning, so
+	// none is replayed through it (A17: it rejects Anthropic signatures).
+	GatewayDropsAll bool
+	// SignsPrefix: reasoning signatures bind the system prompt and the tool
+	// set, so a change to either drops the reasoning before it.
+	SignsPrefix bool
+	// GatewayTTL is how long reasoning stays replayable through the
+	// gateway; 0 is no limit.
+	GatewayTTL time.Duration
+	// GatewayEncryptedCap is the most encrypted reasoning items the gateway
+	// accepts in one request; 0 is no limit.
+	GatewayEncryptedCap int
+	// CurrentExchangeOnly: reasoning is replayed only after the last user
+	// entry.
+	CurrentExchangeOnly bool
 }
 
 // Failure codes produced by the adapters themselves.
@@ -104,13 +134,13 @@ func stepToolsUnsupportedFailure() error {
 // ProviderError classifies a provider SDK error for a model step: the
 // shared hostedSDKErrorWithDiagnostics mapping, with a tool-support rejection
 // reported as model_tools_unsupported.
-func ProviderError(ctx context.Context, binding Binding, surface string, err error, tools []models.ModelStepTool) error {
+func ProviderError(ctx context.Context, binding Binding, surface string, err error, api *APIError, tools []models.ModelStepTool) error {
 	// The shared classifier only needs to know that tools were offered.
 	operations := make([]workspace.Operation, len(tools))
 	for i, tool := range tools {
 		operations[i] = workspace.Operation{Name: tool.Name}
 	}
-	failure := hostedSDKErrorWithDiagnostics(ctx, binding, surface, err, operations...)
+	failure := hostedSDKErrorWithDiagnostics(ctx, binding, surface, err, api, operations...)
 	if errors.Is(failure, errHostedNativeToolsUnsupported) {
 		return stepToolsUnsupportedFailure()
 	}

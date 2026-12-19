@@ -76,7 +76,7 @@ func TestClientStepSendsToTheBindingEndpoint(t *testing.T) {
 	client := &Client{HTTP: server.Client(), Binding: func(context.Context, models.ModelStepRequest) (Binding, error) {
 		asked++
 		return Credential{Provider: "deepseek_api", APIKey: "agw.grant", Endpoint: server.URL + "/v1", Model: "m"}.Binding()
-	}}
+	}, Provider: stepProviderFor}
 	scope := models.Scope{Kind: "tenant", ID: "7"}
 	request := models.ModelStepRequest{
 		APIVersion: models.ModelStepAPIVersion, Purpose: models.ModelStepPurposeStep, Scope: scope, RunID: "run-1", StepID: "step-1",

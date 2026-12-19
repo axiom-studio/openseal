@@ -125,7 +125,7 @@ func (f *fakeChat) request(t *testing.T, n int) chatTestRequest {
 }
 
 func chatStepTestCall(binding Binding, entries []models.SessionEntryView) Call {
-	current := NewStepBinding(binding, ModelStepDigest([]byte(stepTestSystem)), ToolsDigest(stepTestTools))
+	current := NewStepBinding(chatStepProvider{}, binding, ModelStepDigest([]byte(stepTestSystem)), ToolsDigest(stepTestTools))
 	return Call{Binding: binding, System: stepTestSystem, Tools: stepTestTools, Entries: entries,
 		Cutoff: ReasoningCutoff(entries, current, time.Now(), false), MaxTokens: 2048, CacheKey: "atlas-session"}
 }
@@ -650,4 +650,11 @@ func bodyList(value any) []map[string]any {
 func bodyString(m map[string]any, key string) string {
 	s, _ := m[key].(string)
 	return s
+}
+
+// Chat reasoning is replayed within the current exchange only.
+func TestChatStepReplayRules(t *testing.T) {
+	if got, want := (chatStepProvider{}).Replay(), (ReplayRules{CurrentExchangeOnly: true}); got != want {
+		t.Fatalf("replay rules = %+v, want %+v", got, want)
+	}
 }

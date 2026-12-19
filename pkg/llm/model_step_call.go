@@ -80,14 +80,12 @@ func planStepCall(provider StepProvider, request models.ModelStepRequest, c *Cal
 	}
 	c.MaxTokens, plan.limitSource = stepOutputCap(request, c.Binding, plan.estimate)
 	plan.outputCap = c.MaxTokens
-	if _, anthropic := provider.(anthropicStepProvider); anthropic {
-		tokens, source := anthropicStepMaxTokens(*c)
-		if tokens == 0 {
-			return plan, anthropicOutputLimitUnknown(c.Binding)
-		}
-		if source != "" {
-			plan.outputCap, plan.limitSource = tokens, source
-		}
+	tokens, source, err := provider.OutputCap(*c)
+	if err != nil {
+		return plan, err
+	}
+	if source != "" {
+		plan.outputCap, plan.limitSource = tokens, source
 	}
 	return plan, nil
 }
@@ -98,13 +96,13 @@ type stepCorrections struct {
 	toolArguments, reasoning, images, summaryTools bool
 }
 
-// RunStep runs the step's provider calls through client with
-// preview taking what a non-summary step streams.
-func RunStep(ctx context.Context, client *http.Client, binding Binding, request models.ModelStepRequest, preview Preview, started time.Time) (*models.ModelStepResult, error) {
-	provider := stepProviderFor(binding)
+// RunStep runs the step's provider calls through provider, the adapter for
+// the binding's API, and client, with preview taking what a non-summary
+// step streams.
+func RunStep(ctx context.Context, provider StepProvider, client *http.Client, binding Binding, request models.ModelStepRequest, preview Preview, started time.Time) (*models.ModelStepResult, error) {
 	system, systemDigest := SystemPrompt(request.System, request.Tools)
 	toolsDigest := ToolsDigest(request.Tools)
-	current := NewStepBinding(binding, systemDigest, toolsDigest)
+	current := NewStepBinding(provider, binding, systemDigest, toolsDigest)
 	now := time.Now()
 	summary := request.Purpose == models.ModelStepPurposeSummary
 	call := Call{
@@ -281,7 +279,7 @@ func stepResult(request models.ModelStepRequest, binding Binding, current StepBi
 	if len(assistant.ToolCalls) > 0 {
 		narration = Narration(outcome.Narration)
 	}
-	model := stepModelInfo(binding)
+	model := stepModelInfo(binding, current.provider)
 	model.MaxOutputTokens = plan.outputCap
 	// The step reports the model that served it: Automatic's pick, not the
 	// router. The assistant entry keeps the binding's model for replay.

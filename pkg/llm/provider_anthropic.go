@@ -23,6 +23,24 @@ type anthropicStepProvider struct{}
 
 var _ StepProvider = anthropicStepProvider{}
 
+func (anthropicStepProvider) API() models.ModelStepProvider { return models.ModelStepProviderAnthropic }
+
+// Replay: the gateway rejects Anthropic signatures, and a signature binds
+// the system prompt and the tool set.
+func (anthropicStepProvider) Replay() ReplayRules {
+	return ReplayRules{GatewayDropsAll: true, SignsPrefix: true}
+}
+
+// OutputCap is the required max_tokens (anthropicStepMaxTokens); a call
+// with no known limit is refused before it is sent.
+func (anthropicStepProvider) OutputCap(c Call) (int64, OutputLimitSource, error) {
+	tokens, source := anthropicStepMaxTokens(c)
+	if tokens == 0 {
+		return 0, "", anthropicOutputLimitUnknown(c.Binding)
+	}
+	return tokens, source, nil
+}
+
 func (anthropicStepProvider) Render(c Call) (any, int, int, error) {
 	params, images, imageBytes, err := renderAnthropicStep(c)
 	if err != nil {
@@ -153,7 +171,7 @@ func anthropicToolJSON(tool models.ModelStepTool, deferred, breakpoint bool) (js
 // anthropicStepMaxTokens is the call's required max_tokens and where it came
 // from: the executor's cap, else the gateway allowance, else the catalog's
 // model maximum. source is empty when the executor's cap applies; 0 means no
-// limit is known, which planStepCall refuses before the call is sent.
+// limit is known, which OutputCap refuses before the call is sent.
 func anthropicStepMaxTokens(c Call) (int64, OutputLimitSource) {
 	if c.MaxTokens > 0 {
 		return c.MaxTokens, ""
@@ -486,7 +504,7 @@ func streamAnthropicStep(ctx context.Context, client anthropic.Client, c Call, p
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return nil, ProviderError(ctx, c.Binding, "messages", err, c.Tools)
+		return nil, ProviderError(ctx, c.Binding, "messages", err, anthropicAPIError(err), c.Tools)
 	}
 	if !stopped || message.StopReason == "" {
 		return nil, StreamIncompleteFailure()

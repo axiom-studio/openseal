@@ -16,26 +16,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 	"github.com/axiom-studio/openseal/pkg/workspace"
-	openai "github.com/openai/openai-go"
-	openaioption "github.com/openai/openai-go/option"
 )
-
-func openAISDKClient(client *http.Client, provider Binding, suffix string) (openai.Client, error) {
-	baseURL, err := SDKBaseURL(provider.Endpoint, suffix)
-	if err != nil {
-		return openai.Client{}, err
-	}
-	return openai.NewClient(
-		openaioption.WithAPIKey(provider.APIKey),
-		openaioption.WithBaseURL(baseURL),
-		openaioption.WithHTTPClient(client),
-		openaioption.WithMaxRetries(0),
-	), nil
-}
 
 func SDKBaseURL(endpoint, suffix string) (string, error) {
 	trimmed := strings.TrimRight(strings.TrimSpace(endpoint), "/")
@@ -59,16 +43,6 @@ func GatewayCost(raw string) float64 {
 		return 0
 	}
 	return cost
-}
-
-func anthropicMessageText(message anthropic.Message) string {
-	var result strings.Builder
-	for _, block := range message.Content {
-		if typed, ok := block.AsAny().(anthropic.TextBlock); ok {
-			result.WriteString(typed.Text)
-		}
-	}
-	return result.String()
 }
 
 func validateHostedMedia(attachment models.ContentPart) (string, error) {
@@ -143,38 +117,13 @@ func hostedHTTP2StreamError(err error) bool {
 // explainable. The message is the provider's response, never the request:
 // one line, the request's credential redacted, at most
 // hostedProviderMessageMaxRunes characters.
-func hostedSDKErrorWithDiagnostics(ctx context.Context, provider Binding, surface string, err error, nativeTools ...workspace.Operation) error {
-	failure := hostedSDKError(err, nativeTools...)
+func hostedSDKErrorWithDiagnostics(ctx context.Context, provider Binding, surface string, err error, api *APIError, nativeTools ...workspace.Operation) error {
+	failure := hostedSDKError(err, api, nativeTools...)
 	fields := append(append(StepIdentityFields(ctx), hostedModelAttemptFields(ctx)...), "provider", provider.Provider, "model", provider.Model, "surface", surface,
 		"native_tools", len(nativeTools), "structured_output", provider.StructuredOutputMode)
-	var openAIErr *openai.Error
-	var anthropicErr *anthropic.Error
-	switch {
-	case errors.As(err, &openAIErr):
-		message := openAIErr.Message
-		if strings.TrimSpace(message) == "" {
-			message = openAIErr.RawJSON()
-		}
-		fields = append(fields, "status", openAIErr.StatusCode, "type", DiagnosticIdentifier(openAIErr.Type),
-			"code", DiagnosticIdentifier(openAIErr.Code), "param", DiagnosticParameter(openAIErr.Param),
-			"hint", DiagnosticHint(openAIErr.Message), "provider_message", ProviderMessage(provider, message))
-	case errors.As(err, &anthropicErr):
-		var envelope struct {
-			Error struct {
-				Type    string `json:"type"`
-				Message string `json:"message"`
-				Param   string `json:"param"`
-			} `json:"error"`
-		}
-		_ = json.Unmarshal([]byte(anthropicErr.RawJSON()), &envelope)
-		message := envelope.Error.Message
-		if strings.TrimSpace(message) == "" {
-			message = anthropicErr.RawJSON()
-		}
-		fields = append(fields, "status", anthropicErr.StatusCode, "type", DiagnosticIdentifier(envelope.Error.Type),
-			"param", DiagnosticParameter(envelope.Error.Param), "hint", DiagnosticHint(envelope.Error.Message),
-			"provider_message", ProviderMessage(provider, message))
-	default:
+	if api != nil {
+		fields = append(append(append(fields, "status", api.Status), api.LogFields...), "provider_message", ProviderMessage(provider, api.Message))
+	} else {
 		fields = append(fields, "category", "transport", "transport_kind", hostedTransportKind(err), "error_type", hostedRootErrorType(err))
 	}
 	var classified *modelstep.TurnHostFailure
@@ -183,15 +132,31 @@ func hostedSDKErrorWithDiagnostics(ctx context.Context, provider Binding, surfac
 	}
 	slog.WarnContext(ctx, "hosted model request failed", fields...)
 	var retryAfter time.Duration
-	if openAIErr != nil {
-		retryAfter = hostedRetryAfter(openAIErr.Response)
-	} else if anthropicErr != nil {
-		retryAfter = hostedRetryAfter(anthropicErr.Response)
+	if api != nil {
+		retryAfter = hostedRetryAfter(api.Response)
 	}
 	if retryAfter > 0 {
 		return hostedRetryAfterFailure{error: failure, retryAfter: retryAfter}
 	}
 	return failure
+}
+
+// APIError is an error response a provider SDK returned, as the provider's
+// adapter reads it for the shared classification and failure log.
+type APIError struct {
+	Status int
+	// Body is the provider's error body the failure is classified from.
+	Body []byte
+	// RejectsTools: the provider says the model cannot use tools
+	// (RejectsNativeTools). It counts only when tools were offered.
+	RejectsTools bool
+	// LogFields are the provider's bounded diagnostics (type, code, param,
+	// hint), logged after the status.
+	LogFields []any
+	// Message is the provider's own message, logged redacted and truncated.
+	Message string
+	// Response carries the provider's retry hint headers.
+	Response *http.Response
 }
 
 // hostedProviderMessageMaxRunes bounds a provider error message in logs.
@@ -279,36 +244,12 @@ func DiagnosticHint(message string) string {
 	return ""
 }
 
-func hostedSDKError(err error, nativeTools ...workspace.Operation) error {
-	var openAIErr *openai.Error
-	if errors.As(err, &openAIErr) {
-		if len(nativeTools) > 0 && RejectsNativeTools(openAIErr.StatusCode, openAIErr.Param, openAIErr.Message, openAIErr.Code) {
+func hostedSDKError(err error, api *APIError, nativeTools ...workspace.Operation) error {
+	if api != nil {
+		if len(nativeTools) > 0 && api.RejectsTools {
 			return errHostedNativeToolsUnsupported
 		}
-		// The provider's own body carries details, such as which input a model
-		// does not accept, that the SDK's parsed fields leave out.
-		body := []byte(openAIErr.RawJSON())
-		if !json.Valid(body) {
-			body = []byte(fmt.Sprintf(`{"error":{"message":%q,"type":%q,"code":%q}}`, openAIErr.Message, openAIErr.Type, openAIErr.Code))
-		}
-		return hostedProviderResponseError(openAIErr.StatusCode, body)
-	}
-	var anthropicErr *anthropic.Error
-	if errors.As(err, &anthropicErr) {
-		if len(nativeTools) > 0 {
-			var body struct {
-				Error struct {
-					Message string `json:"message"`
-					Type    string `json:"type"`
-					Param   string `json:"param"`
-				} `json:"error"`
-			}
-			if json.Unmarshal([]byte(anthropicErr.RawJSON()), &body) == nil &&
-				RejectsNativeTools(anthropicErr.StatusCode, body.Error.Param, body.Error.Message, body.Error.Type) {
-				return errHostedNativeToolsUnsupported
-			}
-		}
-		return hostedProviderResponseError(anthropicErr.StatusCode, []byte(anthropicErr.RawJSON()))
+		return hostedProviderResponseError(api.Status, api.Body)
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
@@ -346,37 +287,6 @@ func RejectsNativeTools(status int, param, message, code string) bool {
 	}
 	toolMentioned := strings.Contains(message, "tool calling") || strings.Contains(message, "function calling") || strings.Contains(message, "tools are")
 	return toolMentioned && (strings.Contains(message, "not support") || strings.Contains(message, "unsupported") || strings.Contains(message, "not available"))
-}
-
-// hostedChatCachedTokens reads OpenAI-compatible cache accounting: OpenAI's
-// prompt_tokens_details.cached_tokens, or DeepSeek's prompt_cache_hit_tokens.
-// hostedChatGatewayCacheWriteTokens is the prompt-cache write count the
-// AxiomCloud gateway reports on a Chat Completions usage: it puts cache writes
-// in completion_tokens_details.cached_tokens (its billing convention), outside
-// prompt_tokens and completion_tokens.
-func hostedChatGatewayCacheWriteTokens(usage openai.CompletionUsage) int64 {
-	field, ok := usage.CompletionTokensDetails.JSON.ExtraFields["cached_tokens"]
-	if !ok {
-		return 0
-	}
-	var tokens int64
-	if json.Unmarshal([]byte(field.Raw()), &tokens) != nil || tokens < 0 {
-		return 0
-	}
-	return tokens
-}
-
-func hostedChatCachedTokens(usage openai.CompletionUsage) int64 {
-	if usage.PromptTokensDetails.CachedTokens > 0 {
-		return usage.PromptTokensDetails.CachedTokens
-	}
-	if field, ok := usage.JSON.ExtraFields["prompt_cache_hit_tokens"]; ok {
-		var tokens int64
-		if json.Unmarshal([]byte(field.Raw()), &tokens) == nil && tokens > 0 {
-			return tokens
-		}
-	}
-	return 0
 }
 
 // GatewayOutputCapHeader is the output limit the Cloud gateway sent a call

@@ -23,17 +23,22 @@ type Client struct {
 	// It is asked before every step, so a caller can renew a short-lived
 	// credential between steps.
 	Binding func(ctx context.Context, request models.ModelStepRequest) (Binding, error)
+	// Provider picks the adapter for a step's binding.
+	Provider func(Binding) StepProvider
 }
 
 var defaultHTTP = &http.Client{Transport: http.DefaultTransport}
 
 // Step runs one model step: it validates the request, takes the step's
-// binding and runs the provider calls with RunStep. preview, when not nil,
-// takes what the step streams.
+// binding and its adapter and runs the provider calls with RunStep.
+// preview, when not nil, takes what the step streams.
 func (c *Client) Step(ctx context.Context, request models.ModelStepRequest, preview Preview) (*models.ModelStepResult, error) {
 	started := time.Now()
 	if c == nil || c.Binding == nil {
 		return nil, errors.New("model step client has no binding")
+	}
+	if c.Provider == nil {
+		return nil, errors.New("model step client has no provider")
 	}
 	if err := request.Validate(); err != nil {
 		return nil, modelstep.NewTurnHostFailure(FailureInvalidRequest, err.Error(), false)
@@ -47,7 +52,7 @@ func (c *Client) Step(ctx context.Context, request models.ModelStepRequest, prev
 	if base == nil {
 		base = defaultHTTP
 	}
-	return RunStep(ctx, gatewayHeaderClient(base), binding, request, preview, started)
+	return RunStep(ctx, c.Provider(binding), gatewayHeaderClient(base), binding, request, preview, started)
 }
 
 // gatewayHeaderClient is base with a transport that reports the output
