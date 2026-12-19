@@ -458,7 +458,9 @@ func (d *Driver) run(ctx context.Context, frame *Frame, call models.ModelToolCal
 	action := frame.Action(call.Name)
 	input, err := modelstep.ParseGovernedToolInput(*action, call.Arguments, nil)
 	if err != nil {
-		result.Error = err.Error()
+		// Refused as the host refuses it: the model reads why and calls
+		// again; nothing ran.
+		result.Error, result.NotRun = err.Error(), true
 		return result
 	}
 	output, err := d.Calls.Run(ctx, frame.RunID, action.Action, action.ActionInput(input.Arguments))

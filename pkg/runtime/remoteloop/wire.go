@@ -1,6 +1,7 @@
 package remoteloop
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -167,15 +168,31 @@ func (f *Frame) StepIDAt(sequence int64) string {
 }
 
 // RunsHere reports whether the remote runs call itself: a tool of the
-// frame, with arguments its action takes, aimed at this remote and allowed
-// without asking. Anything else is the host's.
+// frame, with a JSON object for input, aimed at this remote and allowed
+// without asking. Anything else is the host's. A call whose input its
+// action refuses (such as a missing _reviewSummary) is the remote's too:
+// it answers with the refusal, as the host would, without running it.
 func (f *Frame) RunsHere(call models.ModelToolCall) bool {
 	tool := f.toolAction(call.Name)
 	if tool == nil || !tool.Here || call.ArgumentsError != "" || len(call.Arguments) > models.MaxToolArgumentsBytes {
 		return false
 	}
-	input, err := modelstep.ParseGovernedToolInput(tool.Action, call.Arguments, nil)
-	return err == nil && f.aimedHere(input.Arguments) && f.RunsWithoutAsking(tool.Action)
+	arguments, ok := callArguments(tool.Action, call)
+	return ok && f.aimedHere(arguments) && f.RunsWithoutAsking(tool.Action)
+}
+
+// callArguments are call's action arguments, or its input object as the
+// model wrote it when the action refuses that input; ok is false when the
+// input is not a JSON object at all.
+func callArguments(action capability.ModelAction, call models.ModelToolCall) (map[string]interface{}, bool) {
+	if input, err := modelstep.ParseGovernedToolInput(action, call.Arguments, nil); err == nil {
+		return input.Arguments, true
+	}
+	var object map[string]interface{}
+	if err := json.Unmarshal(call.Arguments, &object); err != nil || object == nil {
+		return nil, false
+	}
+	return object, true
 }
 
 // RunsWithoutAsking is the host policy's verdict on action for this Run

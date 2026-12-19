@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -505,5 +506,46 @@ func TestKeeperRefusesALateStepTheRunMovedPastOrThatRanNothing(t *testing.T) {
 	}
 	if len(waiting.wrote)+len(finished.wrote) != 0 {
 		t.Fatal("a refused late step was written")
+	}
+}
+
+// A call whose input its action refuses (here a missing _reviewSummary)
+// is answered on the remote with the refusal, as the host would, instead
+// of handing the Run back for the host to refuse it.
+func TestDriverAnswersARefusedInputItselfAndTheKeeperKeepsIt(t *testing.T) {
+	frame := testFrame()
+	strict := map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{
+		"keys": map[string]interface{}{"type": "string"}, "computer": map[string]interface{}{"type": "string"},
+	}}
+	frame.Actions[0].Action.InputSchema = strict
+	end, calls, recorder, host := drive(t, frame, &memoryJournal{}, func(n int, req models.ModelStepRequest) models.ModelStepResult {
+		if n == 1 {
+			return modelsteptest.StepResult(req, "", keyCall("k"))
+		}
+		return modelsteptest.StepResult(req, "")
+	})
+	if end != EndFinished || len(calls.ran) != 0 || len(host.Requests) != 2 {
+		t.Fatalf("end %q, ran %v, model calls %d; want the refusal answered here and the steps going on", end, calls.ran, len(host.Requests))
+	}
+	first := recorder.steps[0]
+	if first.Handback || len(first.Results) != 1 || !first.Results[0].NotRun || !strings.Contains(first.Results[0].Error, "_reviewSummary") {
+		t.Fatalf("first step %+v; want the call refused for its missing _reviewSummary", first)
+	}
+	if err := CheckSteps(frame, recorder.steps); err != nil {
+		t.Fatalf("the host refuses the steps: %v", err)
+	}
+	store := newKeeperStore()
+	if _, err := (&Keeper{Store: store}).Keep(context.Background(), frame, recorder.steps[:1]); err != nil {
+		t.Fatalf("keep: %v", err)
+	}
+	tool := store.wrote[0].Steps[0].Entries[1]
+	if tool.State != models.ToolEntryError || tool.Tool.Result == nil || tool.Tool.Result.Status != models.ToolResultRefused {
+		t.Fatalf("kept %+v; want the call refused", tool.Tool)
+	}
+	other := testFrame()
+	other.Actions[0].Action.InputSchema = strict
+	elsewhere := models.ModelToolCall{ID: "c", Name: "computer_key", Arguments: json.RawMessage(`{"keys":"a","computer":"Laptop"}`)}
+	if other.RunsHere(elsewhere) {
+		t.Fatal("a refused call aimed at another computer is run here")
 	}
 }
