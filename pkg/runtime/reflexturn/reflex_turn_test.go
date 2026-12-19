@@ -41,7 +41,7 @@ func TestStandardRunKeepsItsAnswer(t *testing.T) {
 // direct-command and act guidance.
 func TestReflexRulesAskForSilentSuccess(t *testing.T) {
 	for _, want := range []string{
-		"no text before or between your tool calls",
+		"Call tools silently: no text before, with or between tool calls",
 		"When it is done, write nothing at all",
 		"call finish in the same response",
 		"never with repeated screenshots or a fixed wait",

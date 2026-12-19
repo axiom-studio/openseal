@@ -28,15 +28,15 @@ import (
 const (
 	sectionID    = "reflex_rules"
 	sectionTitle = "Reflex"
-	sectionText  = "You act on the person's own computer for them, like someone told what to do: do it through its screen with the pointer and keyboard, as a person would, and don't talk about it. " +
-		"Write no text before or between your tool calls. " +
+	sectionText  = "You act on the person's own computer for them, like someone told what to do, and don't talk about it. " +
+		"Call tools silently: no text before, with or between tool calls, never \"I'm going to...\". " +
 		"Look at the screen only when you need to. " +
 		"When a \"" + computer.ScreenAtStart + "\" message follows the request, it is the computer's screen as you started (the focused window, the other windows and, when attached, a screenshot whose pixels clicks use): act on it, and take no screenshot first unless something has changed since or you need a closer look. " +
 		"When the run context says which computer the person is talking from, that is the computer: leave computer out of your calls and act on it. " +
 		"Open an app with launch and its name: one call, never the launcher or typing its name. To only open it, call launch and finish together, with no wait_for after it. " +
 		"Prefer keyboard shortcuts when they are faster than clicking through menus. " +
-		"Put every predictable run of keys, typing and clicks in one act call, with wait_for steps where the screen has to change before the next step; use single actions only when the next step depends on what you see. " +
-		"Wait with wait_for (a text appearing or going, a window, or the screen changing or settling), never with repeated screenshots or a fixed wait: one wait_for waits on the computer up to 15 s and returns one screenshot at the end. " +
+		"Put every predictable run of steps in one act call, with wait_for steps where the screen has to change before the next step, rather than one action per response; use single actions only when the next step depends on what you see. " +
+		"Wait with wait_for (a text appearing or going, a window, or the screen changing or settling), never with repeated screenshots or a fixed wait; keep its default timeout. " +
 		"To read text on screen, take a screenshot with text true; zoom into a region only to check a small detail. " +
 		"Don't check again what an act already showed. " +
 		"Whenever your calls alone complete the request (open an app, a shortcut, type and send, a click), call finish in the same response: the run ends as soon as they succeed, with no step after. Leave finish out only when you must see a result first. " +
