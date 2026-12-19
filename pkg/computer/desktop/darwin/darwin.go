@@ -5,6 +5,7 @@ package darwin
 /*
 #cgo LDFLAGS: -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics
 #include <ApplicationServices/ApplicationServices.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -88,6 +89,9 @@ typedef struct {
 	int has_frame;
 	int focused;
 	int enabled;
+	// ref finds the element again (elements.go): root, then the index of
+	// each child on the way down from it.
+	char *ref;
 } ax_node;
 
 typedef struct {
@@ -96,7 +100,22 @@ typedef struct {
 	int capacity;
 	int limit;
 	int truncated;
+	// root names the walk's root: "w" and the pid for an app's focused
+	// window, "a" and the pid for the app; path[d] is the child index
+	// taken at depth d.
+	char root[24];
+	int path[66];
 } ax_tree;
+
+// ax_ref is the ref of the element at depth on the walk's path.
+static char *ax_ref(ax_tree *tree, int depth) {
+	char buffer[24 + 66 * 12];
+	int n = snprintf(buffer, sizeof buffer, "%s", tree->root);
+	for (int i = 1; i <= depth && n > 0 && n < (int)sizeof buffer; i++) {
+		n += snprintf(buffer + n, sizeof buffer - n, ".%d", tree->path[i]);
+	}
+	return strdup(buffer);
+}
 
 static char *cf_string(CFTypeRef value) {
 	if (!value || CFGetTypeID(value) != CFStringGetTypeID()) return NULL;
@@ -194,12 +213,14 @@ static void ax_walk(ax_tree *tree, AXUIElementRef element, int depth) {
 		tree->count--;
 	} else {
 		node->has_frame = ax_frame(element, node);
+		node->ref = ax_ref(tree, depth);
 	}
 	CFTypeRef children = ax_copy(element, kAXChildrenAttribute);
 	if (!children) return;
 	if (CFGetTypeID(children) == CFArrayGetTypeID()) {
 		CFIndex count = CFArrayGetCount((CFArrayRef)children);
 		for (CFIndex i = 0; i < count && !tree->truncated; i++) {
+			tree->path[depth + 1] = (int)i;
 			ax_walk(tree, (AXUIElementRef)CFArrayGetValueAtIndex((CFArrayRef)children, i), depth + 1);
 		}
 	}
@@ -229,6 +250,9 @@ static int ax_read(int screen, int limit, ax_tree *tree, char **app_name, char *
 		CFRelease(system);
 		if (!app) return 2;
 		ax_expose((AXUIElementRef)app);
+		pid_t pid = 0;
+		AXUIElementGetPid((AXUIElementRef)app, &pid);
+		snprintf(tree->root, sizeof tree->root, "w%d", (int)pid);
 		*app_name = ax_string((AXUIElementRef)app, kAXTitleAttribute);
 		CFTypeRef window = ax_copy((AXUIElementRef)app, kAXFocusedWindowAttribute);
 		CFRelease(app);
@@ -258,6 +282,7 @@ static int ax_read(int screen, int limit, ax_tree *tree, char **app_name, char *
 		seen[seen_count++] = pid;
 		AXUIElementRef app = AXUIElementCreateApplication(pid);
 		ax_expose(app);
+		snprintf(tree->root, sizeof tree->root, "a%d", pid);
 		ax_walk(tree, app, 0);
 		CFRelease(app);
 	}
@@ -270,6 +295,7 @@ static void ax_free(ax_tree *tree, char *app_name, char *window_name) {
 		free(tree->nodes[i].role);
 		free(tree->nodes[i].name);
 		free(tree->nodes[i].value);
+		free(tree->nodes[i].ref);
 	}
 	free(tree->nodes);
 	free(app_name);
@@ -312,6 +338,12 @@ func Open() (*Desktop, error) {
 }
 
 func (*Desktop) Close() error { return nil }
+
+// Position is where the person's pointer is (client.Cursor).
+func (d *Desktop) Position(context.Context) (image.Point, error) {
+	at := C.pointer_location()
+	return image.Pt(int(math.Round(float64(at.x))), int(math.Round(float64(at.y)))), nil
+}
 
 var (
 	errScreenRecording = errors.New("macOS has not allowed the bridge to see the screen: turn it on in System Settings → Privacy & Security → Screen Recording, restart the bridge, and try again")
@@ -499,7 +531,7 @@ func (d *Desktop) Tree(ctx context.Context, screen bool, maxNodes int) (desktop.
 	}
 	for _, n := range unsafe.Slice(raw.nodes, int(raw.count)) {
 		node := desktop.Node{Depth: int(n.depth), Role: strings.TrimPrefix(goString(n.role), "AX"), Name: goString(n.name), Value: goString(n.value),
-			Focused: n.focused != 0, Disabled: n.enabled == 0}
+			Focused: n.focused != 0, Disabled: n.enabled == 0, Ref: goString(n.ref)}
 		if n.has_frame != 0 && n.w > 0 && n.h > 0 {
 			x, y := int(math.Round(float64(n.x))), int(math.Round(float64(n.y)))
 			node.Bounds = image.Rect(x, y, x+int(math.Round(float64(n.w))), y+int(math.Round(float64(n.h))))

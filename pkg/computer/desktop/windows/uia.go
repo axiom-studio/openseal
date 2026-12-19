@@ -69,6 +69,7 @@ const (
 
 // The properties read, by UIA property id.
 const (
+	propRuntimeID         = 30000
 	propBoundingRectangle = 30001
 	propProcessID         = 30002
 	propControlType       = 30003
@@ -76,12 +77,13 @@ const (
 	propHasKeyboardFocus  = 30008
 	propIsEnabled         = 30010
 	propIsPassword        = 30019
+	propNativeWindow      = 30020
 	propIsOffscreen       = 30022
 	propValueValue        = 30045
 )
 
-var cachedProperties = []int32{propBoundingRectangle, propProcessID, propControlType, propName,
-	propHasKeyboardFocus, propIsEnabled, propIsPassword, propIsOffscreen, propValueValue}
+var cachedProperties = []int32{propRuntimeID, propBoundingRectangle, propProcessID, propControlType, propName,
+	propHasKeyboardFocus, propIsEnabled, propIsPassword, propIsOffscreen, propValueValue, propNativeWindow}
 
 // controlTypes are the names of UIA's control type ids from 50000 on, as
 // .NET's ControlType.ProgrammaticName gives them without its prefix.
@@ -124,6 +126,7 @@ const (
 	vtBSTR      = 8
 	vtBool      = 11
 	vtR8Array   = 0x2005 // VT_ARRAY | VT_R8
+	vtI4Array   = 0x2003 // VT_ARRAY | VT_I4
 	variantTrue = -1
 )
 
@@ -146,6 +149,10 @@ type cached struct {
 	bounds              image.Rectangle
 	focused, enabled    bool
 	password, offscreen bool
+	// runtimeID identifies the element while it exists; window is the
+	// native window it is, 0 for most elements.
+	runtimeID []int32
+	window    uintptr
 }
 
 func readUIAutomation(ctx context.Context, window uintptr, screen bool, maxNodes int) (desktop.Tree, error) {
@@ -259,6 +266,9 @@ type walker struct {
 	max     int
 	tree    desktop.Tree
 	added   int
+	// top is the top-level window being walked, which a node's Ref names
+	// so it is found again from there.
+	top uintptr
 }
 
 // window reads root and everything under it in one round trip.
@@ -271,6 +281,7 @@ func (w *walker) window(root *object) error {
 	props := properties(updated)
 	w.tree.Window = props.name
 	w.tree.App = processName(props.pid)
+	w.top = props.window
 	w.walk(updated, props, 0)
 	return nil
 }
@@ -297,7 +308,9 @@ func (w *walker) screen(root, children *object) error {
 			return true
 		}
 		defer window.release()
-		w.walk(window, properties(window), 1)
+		props := properties(window)
+		w.top = props.window
+		w.walk(window, props, 1)
 		return true
 	})
 	return nil
@@ -328,7 +341,7 @@ func (w *walker) add(props cached, depth int) {
 	}
 	w.added++
 	w.tree.Nodes = append(w.tree.Nodes, desktop.Node{Depth: depth, Role: props.role, Name: props.name, Value: props.value,
-		Bounds: props.bounds, Focused: props.focused, Disabled: !props.enabled})
+		Bounds: props.bounds, Focused: props.focused, Disabled: !props.enabled, Ref: handle(w.top, props.runtimeID)})
 }
 
 // each calls f with each of element's cached children, in order, until f
@@ -391,6 +404,12 @@ func properties(element *object) cached {
 	})
 	read(propIsOffscreen, func(v *variant) { props.offscreen = v.boolean() })
 	read(propBoundingRectangle, func(v *variant) { props.bounds = v.rect() })
+	read(propRuntimeID, func(v *variant) { props.runtimeID = v.int32s() })
+	read(propNativeWindow, func(v *variant) {
+		if handle, ok := v.int32(); ok {
+			props.window = uintptr(uint32(handle))
+		}
+	})
 	return props
 }
 
@@ -414,6 +433,18 @@ func (v *variant) int32() (int32, bool) {
 
 func (v *variant) boolean() bool {
 	return v.vt == vtBool && *(*int16)(unsafe.Pointer(&v.data[0])) == variantTrue
+}
+
+// int32s is an array of 32-bit integers, nil when v is none.
+func (v *variant) int32s() []int32 {
+	if v.vt != vtI4Array {
+		return nil
+	}
+	array := *(**safeArray)(unsafe.Pointer(&v.data[0]))
+	if array == nil || array.data == nil || array.dims != 1 || array.elementSize != 4 || array.count == 0 {
+		return nil
+	}
+	return append([]int32(nil), unsafe.Slice((*int32)(array.data), array.count)...)
 }
 
 // rect is a bounding rectangle, an array of left, top, width and height;

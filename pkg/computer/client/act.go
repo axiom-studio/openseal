@@ -59,13 +59,8 @@ func (s *screenControl) step(ctx context.Context, step workspace.ActStep) error 
 		return s.waitFor(ctx, step)
 	case workspace.OpType:
 		if step.Target != nil {
-			// The field is found when its step runs, then focused by a click.
-			if err := s.pointer(ctx, workspace.OpClick, workspace.PointerInput{Target: step.Target}); err != nil {
-				return err
-			}
-			if err := settle(ctx, stepPause); err != nil {
-				return err
-			}
+			// The field is found when its step runs.
+			return s.typeInto(ctx, *step.Target, step.Typing())
 		}
 		return s.typeText(ctx, step.Typing())
 	case workspace.OpKey:

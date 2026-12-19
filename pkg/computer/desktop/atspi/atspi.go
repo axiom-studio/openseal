@@ -76,6 +76,19 @@ type object struct {
 	Path dbus.ObjectPath
 }
 
+// handle is the object as desktop.Node.Ref holds it: its bus name and
+// path, which stay valid while its app runs.
+func (o object) handle() string { return o.Name + " " + string(o.Path) }
+
+// parseHandle reads a handle back; ok is false for one handle didn't make.
+func parseHandle(ref string) (object, bool) {
+	name, path, ok := strings.Cut(ref, " ")
+	if !ok || name == "" || !dbus.ObjectPath(path).IsValid() {
+		return object{}, false
+	}
+	return object{Name: name, Path: dbus.ObjectPath(path)}, true
+}
+
 type reader struct {
 	ctx    context.Context
 	conn   *dbus.Conn
@@ -260,7 +273,7 @@ func (r *reader) walk(ref object, depth int) bool {
 	var role string
 	_ = r.call(ref, ifaceAccessible+".GetRoleName").Store(&role)
 	node := desktop.Node{Depth: depth, Role: role, Name: r.name(ref), Focused: states[stateFocused],
-		Disabled: states[stateFocusable] && !states[stateEnabled]}
+		Disabled: states[stateFocusable] && !states[stateEnabled], Ref: ref.handle()}
 	// A field's text is what is in it; an element without a name, such as
 	// a paragraph, a chat message or a web page's text, says what it shows
 	// only through the Text interface.

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -172,4 +173,28 @@ func (r Reader) Tree(ctx context.Context, screen bool, maxNodes int) (desktop.Tr
 		return desktop.Tree{}, fmt.Errorf("place windows on the screen: %w", err)
 	}
 	return atspi.Read(ctx, screen, maxNodes, placer{clients: clients, toScreen: r.Layout})
+}
+
+// Cursor says where the person's pointer is, from Hyprland's IPC
+// (client.Cursor). Layout maps the layout's logical coordinates to the
+// screen coordinates the screen backend uses, as Reader's does.
+type Cursor struct {
+	Layout func(image.Rectangle) image.Rectangle
+}
+
+func (c Cursor) Position(ctx context.Context) (image.Point, error) {
+	var at struct {
+		X float64 `json:"x"`
+		Y float64 `json:"y"`
+	}
+	if err := request(ctx, "j/cursorpos", &at); err != nil {
+		return image.Point{}, fmt.Errorf("ask Hyprland where the pointer is: %w", err)
+	}
+	return pointToScreen(image.Pt(int(math.Floor(at.X)), int(math.Floor(at.Y))), c.Layout), nil
+}
+
+// pointToScreen maps a point of the layout to the screen: the top-left
+// of the screen area its logical pixel covers.
+func pointToScreen(at image.Point, layout func(image.Rectangle) image.Rectangle) image.Point {
+	return layout(image.Rectangle{Min: at, Max: at.Add(image.Pt(1, 1))}).Min
 }

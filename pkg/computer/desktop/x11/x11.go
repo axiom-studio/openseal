@@ -120,6 +120,18 @@ func (x *Desktop) MoveTo(_ context.Context, at image.Point) error {
 	return x.fake(xproto.MotionNotify, 0, at)
 }
 
+// Position is where the person's pointer is on the root window, so the
+// bridge can put it back after borrowing it (client.Cursor).
+func (x *Desktop) Position(context.Context) (image.Point, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	reply, err := xproto.QueryPointer(x.conn, x.root).Reply()
+	if err != nil {
+		return image.Point{}, fmt.Errorf("ask the X server where the pointer is: %w", err)
+	}
+	return image.Pt(int(reply.RootX), int(reply.RootY)), nil
+}
+
 // X pointer buttons: 1 left, 2 middle, 3 right, 4–7 the wheel up, down,
 // left and right.
 func xButton(button desktop.Button) byte {

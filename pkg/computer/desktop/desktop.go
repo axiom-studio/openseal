@@ -21,6 +21,12 @@
 // x11, wayland and hyprland read the tree with atspi; x11, wayland and wlrinput
 // press keys by keysym. The binary picks and opens the backends and hands
 // them to the bridge.
+//
+// The person's pointer stays theirs: atspi, darwin (AX) and windows (UI
+// Automation) press, focus and type into elements without it, darwin
+// also clicks a point by posting to the app there, and x11, darwin,
+// windows and hyprland say where the pointer is, so the bridge puts it
+// back after an action that needed it.
 package desktop
 
 import (
@@ -80,6 +86,10 @@ type Node struct {
 	Bounds   image.Rectangle
 	Focused  bool
 	Disabled bool
+	// Ref is the backend's own handle on the element, so it can act on it
+	// later without the pointer (an AT-SPI object, a UI Automation runtime
+	// id, an AX child path); "" when it has none.
+	Ref string
 }
 
 // Tree is the accessibility tree of the focused window or of every window,
@@ -90,6 +100,11 @@ type Tree struct {
 	Nodes     []Node
 	Truncated bool
 }
+
+// ErrNoAction means an element can't do what was asked through the
+// accessibility tree: it has no handle, no such action, or is gone. The
+// bridge then uses the pointer or the keyboard instead.
+var ErrNoAction = errors.New("the element can't do that through accessibility")
 
 // TextLine is one line of text recognized in a picture (OCR). Bounds are
 // in the picture's pixels.

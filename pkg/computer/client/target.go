@@ -37,6 +37,9 @@ type candidate struct {
 
 func (c candidate) centre() image.Point { return c.node.Bounds.Min.Add(c.node.Bounds.Size().Div(2)) }
 
+// placed is whether the tree says where the element is.
+func (c candidate) placed() bool { return !c.node.Bounds.Empty() }
+
 func (c candidate) area() int { return c.node.Bounds.Dx() * c.node.Bounds.Dy() }
 
 // label is the element as the model reads it: its role, its text and
@@ -47,7 +50,7 @@ func (c candidate) label(shown view) string {
 		text = c.node.Value
 	}
 	label := fmt.Sprintf("%s %q", c.node.Role, clip(text))
-	if x, y, ok := shown.fromScreen(c.centre()); ok {
+	if x, y, ok := shown.fromScreen(c.centre()); ok && c.placed() {
 		label += fmt.Sprintf(" at %d, %d", x, y)
 	}
 	return label
@@ -56,37 +59,44 @@ func (c candidate) label(shown view) string {
 // locate finds the element target names on the display the last full
 // screenshot shows, reading the focused window's tree first and every
 // window's when that has none: the best match, exact before containing,
-// focused window before others. It fails when the tree can't be read,
-// when nothing matches, when matches have no position, and when the best
-// matches are several separate elements, listing them.
-func (s *screenControl) locate(ctx context.Context, target workspace.Target) (image.Point, string, error) {
+// focused window before others, and its label. It fails when the tree
+// can't be read, when nothing matches, when the best matches are several
+// separate elements, listing them, and when matches have no position and
+// this computer can't act on elements without one.
+func (s *screenControl) locate(ctx context.Context, target workspace.Target) (candidate, string, error) {
 	if err := checkTarget(target); err != nil {
-		return image.Point{}, "", err
+		return candidate{}, "", err
 	}
 	if s.desktop.Reader == nil {
-		return image.Point{}, "", callError(bridge.ErrorFailed, "This computer exposes no accessibility tree, so elements can't be found by name; click x and y from a screenshot instead.")
+		return candidate{}, "", callError(bridge.ErrorFailed, "This computer exposes no accessibility tree, so elements can't be found by name; click x and y from a screenshot instead.")
 	}
 	shown, err := s.current(ctx)
 	if err != nil {
-		return image.Point{}, "", err
+		return candidate{}, "", err
 	}
 	focused, focusErr := s.desktop.Reader.Tree(ctx, false, workspace.MaximumScreenNodes)
 	matches, unplaced := matching(focused, target, shown.area, true)
 	if len(matches) == 0 {
 		every, err := s.desktop.Reader.Tree(ctx, true, workspace.MaximumScreenNodes)
 		if err != nil && focusErr != nil {
-			return image.Point{}, "", focusErr
+			return candidate{}, "", focusErr
 		}
 		if err == nil {
 			more, moreUnplaced := matching(every, target, shown.area, false)
-			matches, unplaced = more, unplaced+moreUnplaced
+			matches, unplaced = more, append(unplaced, moreUnplaced...)
 		}
 	}
+	// An element the tree can't place can still be pressed or typed into
+	// through accessibility (GNOME and KDE on Wayland place none).
+	if len(matches) == 0 && s.desktop.Elements != nil {
+		matches = unplaced
+		unplaced = nil
+	}
 	if len(matches) == 0 {
-		if unplaced > 0 {
-			return image.Point{}, "", callError(bridge.ErrorFailed, fmt.Sprintf("Found %s, but this computer can't tell where it is on the screen; click x and y from a screenshot instead.", described(target)))
+		if len(unplaced) > 0 {
+			return candidate{}, "", callError(bridge.ErrorFailed, fmt.Sprintf("Found %s, but this computer can't tell where it is on the screen; click x and y from a screenshot instead.", described(target)))
 		}
-		return image.Point{}, "", callError(bridge.ErrorFailed, fmt.Sprintf("No element on the screen shows %s. Check the text in a screenshot or read_screen, or click x and y.", described(target)))
+		return candidate{}, "", callError(bridge.ErrorFailed, fmt.Sprintf("No element on the screen shows %s. Check the text in a screenshot or read_screen, or click x and y.", described(target)))
 	}
 	best := bestMatches(matches)
 	enabled := best[:0:0]
@@ -96,7 +106,7 @@ func (s *screenControl) locate(ctx context.Context, target workspace.Target) (im
 		}
 	}
 	if len(enabled) == 0 {
-		return image.Point{}, "", callError(bridge.ErrorFailed, fmt.Sprintf("%s is disabled, so clicking it would do nothing.", strings.ToUpper(best[0].label(shown)[:1])+best[0].label(shown)[1:]))
+		return candidate{}, "", callError(bridge.ErrorFailed, fmt.Sprintf("%s is disabled, so clicking it would do nothing.", strings.ToUpper(best[0].label(shown)[:1])+best[0].label(shown)[1:]))
 	}
 	if len(enabled) > 1 {
 		listed := make([]string, 0, maxCandidatesListed)
@@ -107,10 +117,10 @@ func (s *screenControl) locate(ctx context.Context, target workspace.Target) (im
 		if len(enabled) > maxCandidatesListed {
 			more = fmt.Sprintf(" and %d more", len(enabled)-maxCandidatesListed)
 		}
-		return image.Point{}, "", callError(bridge.ErrorFailed, fmt.Sprintf("%d elements show %s: %s%s. Add role or more of the text to pick one, or click x and y.",
+		return candidate{}, "", callError(bridge.ErrorFailed, fmt.Sprintf("%d elements show %s: %s%s. Add role or more of the text to pick one, or click x and y.",
 			len(enabled), described(target), strings.Join(listed, "; "), more))
 	}
-	return enabled[0].centre(), enabled[0].label(shown), nil
+	return enabled[0], enabled[0].label(shown), nil
 }
 
 // described is a target as the model wrote it.
@@ -122,11 +132,9 @@ func described(target workspace.Target) string {
 }
 
 // matching are the elements of tree that target names whose centre is on
-// display, and how many more matched but have no position.
-func matching(tree desktop.Tree, target workspace.Target, display image.Rectangle, focused bool) ([]candidate, int) {
+// display, and those that matched but have no position.
+func matching(tree desktop.Tree, target workspace.Target, display image.Rectangle, focused bool) (found, unplaced []candidate) {
 	text := strings.ToLower(strings.TrimSpace(target.Text))
-	var found []candidate
-	unplaced := 0
 	for _, node := range tree.Nodes {
 		if !workspace.RoleMatches(node.Role, target.Role) {
 			continue
@@ -138,7 +146,7 @@ func matching(tree desktop.Tree, target workspace.Target, display image.Rectangl
 		}
 		c := candidate{node: node, exact: exact, focused: focused}
 		if node.Bounds.Empty() {
-			unplaced++
+			unplaced = append(unplaced, c)
 			continue
 		}
 		if !c.centre().In(display) {
@@ -178,19 +186,6 @@ func bestMatches(matches []candidate) []candidate {
 		}
 	}
 	return kept
-}
-
-// pointOf is where a click lands: target's element, or x,y of the last
-// full screenshot. clicked names the element when there is one.
-func (s *screenControl) pointOf(ctx context.Context, in workspace.PointerInput) (at image.Point, clicked string, err error) {
-	if in.Target != nil {
-		if in.X != nil || in.Y != nil {
-			return image.Point{}, "", callError(bridge.ErrorFailed, "Give target or x and y, not both.")
-		}
-		return s.locate(ctx, *in.Target)
-	}
-	at, err = s.point(ctx, in.X, in.Y)
-	return at, "", err
 }
 
 // targetText is a short form of a target for summaries.

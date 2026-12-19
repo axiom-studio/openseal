@@ -116,6 +116,20 @@ type Desktop struct {
 	// pointer. They change without the screen changing, so telling
 	// whether the screen changed leaves them out.
 	Overlays func() []image.Rectangle
+	// Elements, when set, clicks and types into elements named by target
+	// through accessibility, without the pointer (element.go).
+	Elements Elements
+	// Cursor, when set, says where the person's pointer is, so an action
+	// that needs the real pointer puts it back right after (pointer.go).
+	Cursor Cursor
+	// Clicker, when set, clicks without moving the person's pointer.
+	Clicker Clicker
+	// Pointer, when set, shows the agent's own pointer where it acts.
+	Pointer AgentPointer
+	// Yield, when set, is called when the person moved their pointer
+	// while the agent had it: the host pauses the agent's use of the
+	// screen for them.
+	Yield func()
 }
 
 // screenControl runs the desktop operations (workspace.DesktopOps) on this
@@ -149,6 +163,8 @@ type screenControl struct {
 	// read is a digest of the text each run's last read_screen returned,
 	// to tell when it read the same again.
 	read map[string]uint64
+	// lent is the person's pointer while a move left it hovering.
+	lent *lent
 }
 
 func newScreenControl(open func() (Desktop, error), confirm Confirmer) *screenControl {
@@ -823,21 +839,32 @@ func (s *screenControl) hold(ctx context.Context, keys []desktop.Key) (func(), e
 	return release, nil
 }
 
-// click clicks x,y or the element in.Target names; clicked names that
-// element.
+// click clicks x,y of the last full screenshot or the element in.Target
+// names; clicked names that element.
 func (s *screenControl) click(ctx context.Context, in workspace.PointerInput) (clicked string, err error) {
 	which, err := button(in.Button)
 	if err != nil {
 		return "", err
 	}
-	at, clicked, err := s.pointOf(ctx, in)
+	if in.Target != nil {
+		if in.X != nil || in.Y != nil {
+			return "", callError(bridge.ErrorFailed, "Give target or x and y, not both.")
+		}
+		found, clicked, err := s.locate(ctx, *in.Target)
+		if err != nil {
+			return "", err
+		}
+		return clicked, s.clickElement(ctx, in, which, found)
+	}
+	at, err := s.point(ctx, in.X, in.Y)
 	if err != nil {
 		return "", err
 	}
-	return clicked, s.press(ctx, in, which, at)
+	return "", s.press(ctx, in, which, at)
 }
 
-// press moves to at and clicks there as in asks.
+// press clicks at as in asks: without the person's pointer when the
+// Clicker can, else with it, borrowed.
 func (s *screenControl) press(ctx context.Context, in workspace.PointerInput, which desktop.Button, at image.Point) error {
 	modifiers := make([]desktop.Key, 0, len(in.Modifiers))
 	for _, name := range in.Modifiers {
@@ -854,26 +881,39 @@ func (s *screenControl) press(ctx context.Context, in workspace.PointerInput, wh
 			return err
 		}
 	}
-	if err := s.desktop.Input.MoveTo(ctx, at); err != nil {
-		return err
-	}
-	if err := settle(ctx, 20*time.Millisecond); err != nil {
-		return err
-	}
-	release, err := s.hold(ctx, modifiers)
-	if err != nil {
-		return err
-	}
-	defer release()
-	for click := 1; click <= clicks; click++ {
-		if err := s.desktop.Input.Button(ctx, which, true, click); err != nil {
+	s.pointAt(ctx, at)
+	s.pointPress(true)
+	defer s.pointPress(false)
+	if s.desktop.Clicker != nil {
+		release, err := s.hold(ctx, modifiers)
+		if err != nil {
 			return err
 		}
-		if err := s.desktop.Input.Button(context.WithoutCancel(ctx), which, false, click); err != nil {
+		err = s.desktop.Clicker.ClickAt(ctx, at, which, clicks)
+		release()
+		if !errors.Is(err, desktop.ErrNoAction) {
 			return err
 		}
 	}
-	return nil
+	return s.withPointer(ctx, at, at, func() error {
+		if err := settle(ctx, 20*time.Millisecond); err != nil {
+			return err
+		}
+		release, err := s.hold(ctx, modifiers)
+		if err != nil {
+			return err
+		}
+		defer release()
+		for click := 1; click <= clicks; click++ {
+			if err := s.desktop.Input.Button(ctx, which, true, click); err != nil {
+				return err
+			}
+			if err := s.desktop.Input.Button(context.WithoutCancel(ctx), which, false, click); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // clickSummary is a click in plain words, such as "Double-clicking at 412,
@@ -898,13 +938,21 @@ func clickSummary(in workspace.PointerInput, clicks int) string {
 	return summary
 }
 
+// move hovers the real pointer at x,y: the one action that leaves it
+// there, since what hovering opens closes when it leaves. The next action
+// that borrows the pointer puts it back where the person had it.
 func (s *screenControl) move(ctx context.Context, in workspace.PointerInput) error {
 	at, err := s.point(ctx, in.X, in.Y)
 	if err != nil {
 		return err
 	}
+	home, _, ok := s.home(ctx)
+	s.pointAt(ctx, at)
 	if err := s.desktop.Input.MoveTo(ctx, at); err != nil {
 		return err
+	}
+	if ok {
+		s.lent = &lent{home: home, at: at}
 	}
 	return nil
 }
@@ -912,7 +960,7 @@ func (s *screenControl) move(ctx context.Context, in workspace.PointerInput) err
 // dragSteps is how many moves a drag makes between press and release.
 const dragSteps = 12
 
-func (s *screenControl) drag(ctx context.Context, in workspace.PointerInput) (err error) {
+func (s *screenControl) drag(ctx context.Context, in workspace.PointerInput) error {
 	from, err := s.point(ctx, in.X, in.Y)
 	if err != nil {
 		return err
@@ -921,27 +969,30 @@ func (s *screenControl) drag(ctx context.Context, in workspace.PointerInput) (er
 	if err != nil {
 		return err
 	}
-	if err := s.desktop.Input.MoveTo(ctx, from); err != nil {
-		return err
-	}
-	if err := s.desktop.Input.Button(ctx, desktop.ButtonLeft, true, 1); err != nil {
-		return err
-	}
-	defer func() {
-		if releaseErr := s.desktop.Input.Button(context.WithoutCancel(ctx), desktop.ButtonLeft, false, 1); err == nil {
-			err = releaseErr
-		}
-	}()
-	for step := 1; step <= dragSteps; step++ {
-		if err := settle(ctx, 15*time.Millisecond); err != nil {
+	s.pointAt(ctx, from)
+	s.pointPress(true)
+	s.pointAt(ctx, to)
+	defer s.pointPress(false)
+	return s.withPointer(ctx, from, to, func() (err error) {
+		if err := s.desktop.Input.Button(ctx, desktop.ButtonLeft, true, 1); err != nil {
 			return err
 		}
-		at := image.Pt(from.X+(to.X-from.X)*step/dragSteps, from.Y+(to.Y-from.Y)*step/dragSteps)
-		if err := s.desktop.Input.MoveTo(ctx, at); err != nil {
-			return err
+		defer func() {
+			if releaseErr := s.desktop.Input.Button(context.WithoutCancel(ctx), desktop.ButtonLeft, false, 1); err == nil {
+				err = releaseErr
+			}
+		}()
+		for step := 1; step <= dragSteps; step++ {
+			if err := settle(ctx, 15*time.Millisecond); err != nil {
+				return err
+			}
+			at := image.Pt(from.X+(to.X-from.X)*step/dragSteps, from.Y+(to.Y-from.Y)*step/dragSteps)
+			if err := s.desktop.Input.MoveTo(ctx, at); err != nil {
+				return err
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 func (s *screenControl) scroll(ctx context.Context, in workspace.PointerInput) error {
@@ -963,13 +1014,8 @@ func (s *screenControl) scroll(ctx context.Context, in workspace.PointerInput) e
 	default:
 		return callError(bridge.ErrorFailed, "direction must be up, down, left or right.")
 	}
-	if err := s.desktop.Input.MoveTo(ctx, at); err != nil {
-		return err
-	}
-	if err := s.desktop.Input.Scroll(ctx, dx, dy); err != nil {
-		return err
-	}
-	return nil
+	s.pointAt(ctx, at)
+	return s.withPointer(ctx, at, at, func() error { return s.desktop.Input.Scroll(ctx, dx, dy) })
 }
 
 func (s *screenControl) typeText(ctx context.Context, in workspace.TypeInput) error {

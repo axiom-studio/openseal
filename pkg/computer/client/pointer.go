@@ -1,0 +1,124 @@
+package client
+
+import (
+	"context"
+	"fmt"
+	"image"
+
+	"github.com/axiom-studio/openseal/pkg/computer/bridge"
+	"github.com/axiom-studio/openseal/pkg/computer/desktop"
+)
+
+// The person's pointer is theirs: an action that needs the real pointer
+// borrows it and gives it back at once, and the agent's own pointer
+// (AgentPointer) shows where the agent acts instead.
+
+// Cursor says where the person's own pointer is, in screen coordinates.
+type Cursor interface {
+	Position(ctx context.Context) (image.Point, error)
+}
+
+// Clicker clicks at a point without moving the person's pointer, such as
+// macOS posting the click to the app whose window is there. ClickAt fails
+// with an error wrapping desktop.ErrNoAction when it can't for that point;
+// the bridge then borrows the real pointer. Held modifiers apply.
+type Clicker interface {
+	ClickAt(ctx context.Context, at image.Point, button desktop.Button, clicks int) error
+}
+
+// AgentPointer shows the agent's own pointer, apart from the person's: it
+// goes to where each action lands and stays there between actions. It
+// only draws: both methods return at once and no action waits for it.
+type AgentPointer interface {
+	// PointAt shows the agent's pointer going to at, in screen coordinates.
+	PointAt(ctx context.Context, at image.Point)
+	// Press shows a button pressed or released where it points.
+	Press(down bool)
+}
+
+// nearPointer is how far, in screen coordinates, the pointer may read from
+// where the bridge put it and still count as not moved: compositors that
+// place the pointer in scaled logical pixels round it.
+const nearPointer = 8
+
+// lent is the person's pointer while a move left it where the agent
+// hovers: home is where it was before, to put back with the next action
+// that borrows it, and at is where the move left it.
+type lent struct{ home, at image.Point }
+
+// errPersonActed is an action the person interrupted by moving their
+// pointer while the agent had it.
+var errPersonActed = callError(bridge.ErrorCancelled,
+	"The person moved the mouse while the agent was using the pointer, so the action may have missed and the agent's use of this screen is paused for them. "+
+		"Ask them before using the screen again.")
+
+// home is where the person's pointer goes back to after the agent borrows
+// it, and where it is now; ok is false when this computer can't say, and
+// the pointer then stays where the action leaves it.
+func (s *screenControl) home(ctx context.Context) (home, now image.Point, ok bool) {
+	if s.desktop.Cursor == nil {
+		return image.Point{}, image.Point{}, false
+	}
+	now, err := s.desktop.Cursor.Position(ctx)
+	if err != nil {
+		fmt.Fprintln(s.log, "screen: can't tell where the person's pointer is, so it isn't put back:", err)
+		return image.Point{}, image.Point{}, false
+	}
+	if l := s.lent; l != nil && near(now, l.at) {
+		return l.home, now, true
+	}
+	return now, now, true
+}
+
+// withPointer borrows the person's pointer for do: moves it to at, runs
+// do, which leaves it at end, and puts it back where the person had it.
+// When the person moved it meanwhile, it stays theirs: nothing is put
+// back, the host is told to pause the agent (Desktop.Yield), and the
+// action fails as interrupted.
+func (s *screenControl) withPointer(ctx context.Context, at, end image.Point, do func() error) error {
+	home, before, ok := s.home(ctx)
+	s.lent = nil
+	if err := s.desktop.Input.MoveTo(ctx, at); err != nil {
+		return err
+	}
+	err := do()
+	if !ok {
+		return err
+	}
+	// A read that still shows where the pointer was before is a backend
+	// that hasn't caught up with the move, not the person.
+	if after, readErr := s.desktop.Cursor.Position(ctx); readErr == nil && !near(after, end) && !near(after, before) {
+		s.yield()
+		return errPersonActed
+	}
+	if restoreErr := s.desktop.Input.MoveTo(context.WithoutCancel(ctx), home); err == nil {
+		err = restoreErr
+	}
+	return err
+}
+
+// yield tells the host the person took over the pointer.
+func (s *screenControl) yield() {
+	if s.desktop.Yield != nil {
+		s.desktop.Yield()
+	}
+}
+
+// pointAt shows the agent's pointer going to at.
+func (s *screenControl) pointAt(ctx context.Context, at image.Point) {
+	if s.desktop.Pointer != nil {
+		s.desktop.Pointer.PointAt(ctx, at)
+	}
+}
+
+// pointPress shows a press of the agent's pointer.
+func (s *screenControl) pointPress(down bool) {
+	if s.desktop.Pointer != nil {
+		s.desktop.Pointer.Press(down)
+	}
+}
+
+func near(a, b image.Point) bool {
+	d := a.Sub(b)
+	return d.X >= -nearPointer && d.X <= nearPointer && d.Y >= -nearPointer && d.Y <= nearPointer
+}
