@@ -208,35 +208,50 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 }
 
 // first makes the first step: the model call and the Opener at the same
-// time. The Opener's step wins: the model call is cancelled and its output
-// dropped (it never saw the opener's call), and the next step is the
-// model's. Without one the model call's output is the step.
+// time, and whichever has the step first makes it. The Opener's step
+// cancels the model call and drops its output (it never saw the opener's
+// call), and the next step is the model's; a model step that comes first
+// cancels the Opener. An Opener that passes leaves the step to the model.
 func (d *Driver) first(ctx context.Context, frame *Frame, local *session, producer *modelstep.Producer) (*Opening, agentrun.StepOutput, error) {
 	type produced struct {
 		out agentrun.StepOutput
 		err error
 	}
-	modelCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	modelCtx, cancelModel := context.WithCancel(ctx)
+	defer cancelModel()
+	openCtx, cancelOpen := context.WithCancel(ctx)
+	defer cancelOpen()
 	model := make(chan produced, 1)
-	input := local.input(0)
+	opened := make(chan *Opening, 1)
+	input, request := local.input(0), local.request()
 	go func() {
 		out, err := producer.Produce(modelCtx, input)
 		model <- produced{out, err}
 	}()
+	go func() {
+		opening := d.Opener.Open(openCtx, frame, request)
+		if opening != nil && (opening.Assistant.Decider == nil || len(opening.Assistant.ToolCalls) != 1 || !frame.RunsHere(opening.Assistant.ToolCalls[0])) {
+			opening = nil
+		}
+		opened <- opening
+	}()
 	started := d.now()
-	opening := d.Opener.Open(ctx, frame, local.request())
-	if opening != nil && (opening.Assistant.Decider == nil || len(opening.Assistant.ToolCalls) != 1 || !frame.RunsHere(opening.Assistant.ToolCalls[0])) {
-		opening = nil
-	}
-	if opening != nil {
-		cancel()
+	select {
+	case got := <-model:
+		cancelOpen()
+		<-opened
+		d.logf("step 0: the model made it in %s, before the decider", d.now().Sub(started).Round(time.Millisecond))
+		return nil, got.out, got.err
+	case opening := <-opened:
+		if opening == nil {
+			got := <-model
+			return nil, got.out, got.err
+		}
+		cancelModel()
 		<-model
 		d.logf("step 0: the decider took it (%s) after %s; the model call was dropped", opening.Assistant.Decider.By, d.now().Sub(started).Round(time.Millisecond))
 		return opening, agentrun.StepOutput{}, nil
 	}
-	got := <-model
-	return nil, got.out, got.err
 }
 
 // logStep logs where a step's time went: making it (model call or
