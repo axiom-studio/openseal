@@ -155,7 +155,7 @@ func TestActTypesIntoATargetField(t *testing.T) {
 	}}
 	s, fake := newTargetScreen(scopedTrees{focused: search})
 	result := desktopCall(t, s, workspace.OpAct, map[string]any{"screenshot": false, "steps": []map[string]any{
-		{"op": "type", "text": "notes", "target": map[string]any{"text": "Search", "role": "textbox"}, "expect": "The search box shows notes"},
+		{"op": "type", "text": "notes", "target": map[string]any{"text": "Search", "role": "textbox"}},
 	}})
 	if !result.OK {
 		t.Fatalf("act = %+v", result.Error)

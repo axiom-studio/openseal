@@ -65,11 +65,6 @@ type Frame struct {
 	ImageInput bool `json:"imageInput"`
 	// MaxSteps bounds the steps the remote runs before it hands back.
 	MaxSteps int `json:"maxSteps"`
-	// DecisionModel is the decision model (a built-in model id) the
-	// remote's decider asks: it may take the first step (Opener) and run
-	// a planned act's steps without a model step each. Empty: no decider,
-	// every step is a model step.
-	DecisionModel string `json:"decisionModel,omitempty"`
 }
 
 // Trigger is the message a Run answers. Provisional says its words were
@@ -365,9 +360,6 @@ func CheckSteps(frame *Frame, steps []Step) error {
 		if step.Assistant.Limits != nil {
 			return fmt.Errorf("step %d sets kernel-filled limits", step.Index)
 		}
-		if err := checkDecided(&step); err != nil {
-			return err
-		}
 		for _, message := range step.Steering {
 			if strings.TrimSpace(message.ID) == "" || read[message.ID] {
 				return fmt.Errorf("step %d read a message without an id or again", step.Index)
@@ -384,24 +376,6 @@ func CheckSteps(frame *Frame, steps []Step) error {
 		if err := checkCalls(frame, &step); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-// checkDecided checks a step a decider made instead of the model: one
-// call it ran, or the final step after it, with no words of its own.
-func checkDecided(step *Step) error {
-	decider := step.Assistant.Decider
-	if decider == nil {
-		return nil
-	}
-	switch {
-	case decider.By != models.DecidedExact && decider.By != models.DecidedModel && decider.By != models.DecidedRemembered:
-		return fmt.Errorf("step %d says it was decided by %q", step.Index, decider.By)
-	case step.Assistant.Text != "" || step.Assistant.Native != nil:
-		return fmt.Errorf("step %d was decided but has the model's output", step.Index)
-	case len(step.Assistant.ToolCalls) > 1 || step.Handback:
-		return fmt.Errorf("step %d was decided but is not one call the remote ran", step.Index)
 	}
 	return nil
 }

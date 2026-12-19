@@ -46,33 +46,6 @@ type Inbox interface {
 	Read(runID string) []models.AgentRunIntervention
 }
 
-// Opener may take a Run's first step without a model call: a decider that
-// sees at once what the request starts with, such as opening an installed
-// app. It is asked once, at the first step, with the words of the request
-// (the trigger and any message read with it), while the first step's
-// model call runs: when it opens the step, that model call is cancelled
-// and its output dropped, so nothing is done twice, and the model's next
-// step sees what the opener did.
-type Opener interface {
-	// Open is the first step's call, nil when the model makes the step.
-	Open(ctx context.Context, frame *Frame, request string) *Opening
-	// Settled tells the opener whether its step's call ran without a
-	// failure.
-	Settled(opening *Opening, ranWell bool)
-}
-
-// Opening is a first step a decider made.
-type Opening struct {
-	// Assistant has one tool call and Decider set (models.AssistantDecider).
-	Assistant models.AssistantEntry
-	// Finish says the call is all the request asks for: when it ran
-	// without a failure and no new message arrived, the Run ends after it
-	// with an empty final step, decided too, and no model step.
-	Finish bool
-	// Request is the words it was decided on.
-	Request string
-}
-
 // Driver runs a Run's steps on the remote machine.
 type Driver struct {
 	// Host makes the model calls: the provider client, the same one the
@@ -85,8 +58,6 @@ type Driver struct {
 	// step's model call sees the messages that arrived before it, and the
 	// step carries them for the host to keep (Step.Steering).
 	Inbox Inbox
-	// Opener, when set, may take the first step (Opener).
-	Opener Opener
 	// Listening, when set, keeps a model step with no tool calls from
 	// ending the Run while the person may still be saying what they want
 	// (a Run started on their first words): it waits until new words
@@ -151,7 +122,6 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		}
 		index++
 	}
-	var finishing *models.AssistantEntry
 	// heard are the messages a dropped step read: already in the local
 	// session, they belong to the step made again in its place.
 	var heard []models.AgentRunIntervention
@@ -167,38 +137,22 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 			return EndFailed, err
 		}
 		step.Steering, heard = append(heard, step.Steering...), nil
-		var opening *Opening
 		started := d.now()
 		// Where the step's time goes, for its log line: the model call's
 		// phases (llm), the computer's (capture, encode, ocr, read_screen)
 		// and the driver's own.
 		timings := steptiming.New()
 		stepCtx := steptiming.With(ctx, timings)
-		var out agentrun.StepOutput
-		var err error
-		switch {
-		case finishing != nil && len(step.Steering) == 0:
-			step.Assistant = *finishing
-		case index == 0 && d.Opener != nil:
-			opening, out, err = d.first(stepCtx, frame, local, producer)
-		default:
-			out, err = producer.Produce(stepCtx, local.input(index))
-		}
-		finishing = nil
+		out, err := producer.Produce(stepCtx, local.input(index))
 		if err != nil {
 			if ctx.Err() != nil {
 				return EndStopped, nil
 			}
 			return EndFailed, err
 		}
-		switch {
-		case opening != nil:
-			step.Assistant = opening.Assistant
-		case step.Assistant.Decider == nil:
-			step.Assistant = *out.Assistant
-		}
-		decided := d.now()
-		if step.Final() && step.Assistant.Decider == nil {
+		step.Assistant = *out.Assistant
+		made := d.now()
+		if step.Final() {
 			more, err := d.listen(ctx, frame)
 			if err != nil {
 				if ctx.Err() != nil {
@@ -220,15 +174,9 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		}
 		timings.Add("journal", d.now().Sub(saved))
 		end, done := d.finish(stepCtx, frame, local, &step)
-		d.logStep(&step, started, decided, timings)
+		d.logStep(&step, started, made, timings)
 		if done {
 			return end, nil
-		}
-		if opening != nil {
-			d.Opener.Settled(opening, ranWell(&step))
-			if opening.Finish && ranWell(&step) {
-				finishing = finalAfter(opening.Assistant)
-			}
 		}
 	}
 }
@@ -247,67 +195,16 @@ func (d *Driver) listen(ctx context.Context, frame *Frame) (bool, error) {
 	return more, err
 }
 
-// first makes the first step: the model call and the Opener at the same
-// time, and whichever has the step first makes it. The Opener's step
-// cancels the model call and drops its output (it never saw the opener's
-// call), and the next step is the model's; a model step that comes first
-// cancels the Opener. An Opener that passes leaves the step to the model.
-func (d *Driver) first(ctx context.Context, frame *Frame, local *session, producer *modelstep.Producer) (*Opening, agentrun.StepOutput, error) {
-	type produced struct {
-		out agentrun.StepOutput
-		err error
-	}
-	modelCtx, cancelModel := context.WithCancel(ctx)
-	defer cancelModel()
-	openCtx, cancelOpen := context.WithCancel(ctx)
-	defer cancelOpen()
-	model := make(chan produced, 1)
-	opened := make(chan *Opening, 1)
-	input, request := local.input(0), local.request()
-	go func() {
-		out, err := producer.Produce(modelCtx, input)
-		model <- produced{out, err}
-	}()
-	go func() {
-		opening := d.Opener.Open(openCtx, frame, request)
-		if opening != nil && (opening.Assistant.Decider == nil || len(opening.Assistant.ToolCalls) != 1 || !frame.RunsHere(opening.Assistant.ToolCalls[0])) {
-			opening = nil
-		}
-		opened <- opening
-	}()
-	started := d.now()
-	select {
-	case got := <-model:
-		cancelOpen()
-		<-opened
-		d.logf("step 0: the model made it in %s, before the decider", d.now().Sub(started).Round(time.Millisecond))
-		return nil, got.out, got.err
-	case opening := <-opened:
-		if opening == nil {
-			got := <-model
-			return nil, got.out, got.err
-		}
-		cancelModel()
-		<-model
-		d.logf("step 0: the decider took it (%s) after %s; the model call was dropped", opening.Assistant.Decider.By, d.now().Sub(started).Round(time.Millisecond))
-		return opening, agentrun.StepOutput{}, nil
-	}
-}
-
-// logStep logs where a step's time went: making it (model call or
-// decision) and running its calls.
-func (d *Driver) logStep(step *Step, started, decided time.Time, timings *steptiming.Timings) {
-	by := "model"
-	if step.Assistant.Decider != nil {
-		by = "decider:" + step.Assistant.Decider.By
-	}
+// logStep logs where a step's time went: its model call and running its
+// calls.
+func (d *Driver) logStep(step *Step, started, made time.Time, timings *steptiming.Timings) {
 	phases := timings.Fields()
 	var detail strings.Builder
 	for i := 0; i+1 < len(phases); i += 2 {
 		fmt.Fprintf(&detail, " %v=%v", phases[i], phases[i+1])
 	}
-	d.logf("step %d: %s %s, calls %s (%d) %s, total %s;%s", step.Index, by, decided.Sub(started).Round(time.Millisecond),
-		d.now().Sub(decided).Round(time.Millisecond), len(step.Assistant.ToolCalls), callNames(step), d.now().Sub(started).Round(time.Millisecond), detail.String())
+	d.logf("step %d: model %s, calls %s (%d) %s, total %s;%s", step.Index, made.Sub(started).Round(time.Millisecond),
+		d.now().Sub(made).Round(time.Millisecond), len(step.Assistant.ToolCalls), callNames(step), d.now().Sub(started).Round(time.Millisecond), detail.String())
 }
 
 // callNames are the step's calls by tool, such as [computer_act].
@@ -322,25 +219,6 @@ func callNames(step *Step) string {
 func (d *Driver) logf(format string, args ...interface{}) {
 	if d.Log != nil {
 		fmt.Fprintf(d.Log, "steps: "+format+"\n", args...)
-	}
-}
-
-// ranWell reports whether every call of step ran without a failure.
-func ranWell(step *Step) bool {
-	for _, result := range step.Results {
-		if result.NotRun || result.Error != "" {
-			return false
-		}
-	}
-	return !step.Handback && len(step.Results) > 0
-}
-
-// finalAfter is the empty final step after a decided step that was all
-// the request asked for.
-func finalAfter(decided models.AssistantEntry) *models.AssistantEntry {
-	return &models.AssistantEntry{
-		Provider: decided.Provider, Model: decided.Model, Gateway: decided.Gateway, StopReason: models.ModelStopEnd,
-		Decider: &models.AssistantDecider{By: decided.Decider.By},
 	}
 }
 

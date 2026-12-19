@@ -86,9 +86,6 @@ type Producer struct {
 	Trigger Trigger
 	// ImageInput reports whether the step's model takes pictures.
 	ImageInput func(ctx context.Context, in agentrun.StepInput, req models.ModelStepRequest) bool
-	// DecisionModel is the decision model the remote's decider asks
-	// (Frame.DecisionModel); empty: none.
-	DecisionModel string
 	// Messages, when set, sends the Run's unread messages to its remote
 	// (Messages), as the host does for a message that finds the Run
 	// waiting on it. A message that arrives while the step is being
@@ -156,7 +153,7 @@ func (p *Producer) offer(ctx context.Context, in agentrun.StepInput) (*Offered, 
 	frame := Frame{
 		RunID: in.Run.ID, Scope: in.Run.Scope, AgentID: req.AgentID, StepID: in.Step.ID, FirstStep: in.Step.Sequence,
 		DefinitionID: req.DefinitionID, DefinitionVersion: req.DefinitionVersion,
-		Request: req, Path: PathOf(path), MaxSteps: p.MaxSteps, Trigger: p.Trigger, DecisionModel: p.DecisionModel,
+		Request: req, Path: PathOf(path), MaxSteps: p.MaxSteps, Trigger: p.Trigger,
 	}
 	if frame.AgentID == "" {
 		frame.AgentID = in.Run.AssignedAgentID

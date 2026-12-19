@@ -69,10 +69,6 @@ type TurnRunnerConfig struct {
 	// ReflexRemote lets a Reflex Run's steps run on the computer its
 	// message came from (reflexturn.Config.Remote). Nil runs them here.
 	ReflexRemote reflexturn.RemoteSteps
-	// ReflexDecisionModel is the decision model a computer running a
-	// Reflex Run's steps decides with (reflexturn.Config.DecisionModel);
-	// the host puts the same in the steps' frame. Empty: no decider.
-	ReflexDecisionModel string
 }
 
 func (c TurnRunnerConfig) normalize() (TurnRunnerConfig, error) {
@@ -166,7 +162,6 @@ func NewTurnRunner(
 func reflexConfig(config TurnRunnerConfig) reflexturn.Config {
 	reflex := reflexturn.DefaultConfig()
 	reflex.Remote = config.ReflexRemote
-	reflex.DecisionModel = config.ReflexDecisionModel
 	return reflex
 }
 

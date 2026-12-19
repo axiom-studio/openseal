@@ -446,32 +446,7 @@ type AssistantEntry struct {
 	StopReason   ModelStopReason       `json:"stopReason"`
 	Usage        ModelStepUsage        `json:"usage"`
 	Limits       *AssistantModelLimits `json:"limits,omitempty"` // kernel-filled; stripped from views
-	// Decider is set when a decider on the computer running the Run's
-	// steps chose the entry's call, not the Run's model: Model is then the
-	// decision model and Usage its usage.
-	Decider *AssistantDecider `json:"decider,omitempty"`
 }
-
-// AssistantDecider is how a decider chose an assistant entry's call.
-type AssistantDecider struct {
-	// By is DecidedExact (the screen or the installed apps named it, no
-	// model asked), DecidedModel (the decision model chose it) or
-	// DecidedRemembered (an earlier request of the same words).
-	By string `json:"by"`
-	// Confidence is the decision model's, 0 for an exact match.
-	Confidence float64 `json:"confidence,omitempty"`
-	// DurationMS is how long the decision took.
-	DurationMS int64 `json:"durationMs,omitempty"`
-}
-
-// How a decider chose (AssistantDecider.By and the act steps it ran):
-// named exactly, chosen by the decision model, or remembered from an
-// earlier request of the same words that worked.
-const (
-	DecidedExact      = "exact"
-	DecidedModel      = "model"
-	DecidedRemembered = "remembered"
-)
 
 type ToolSideEffect string
 

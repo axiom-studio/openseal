@@ -87,9 +87,6 @@ func (s *screenControl) checkStep(ctx context.Context, step workspace.ActStep) e
 	if step.Target != nil && step.Op != workspace.OpClick && step.Op != workspace.OpType && step.Op != workspace.OpWaitFor {
 		return callError(bridge.ErrorFailed, step.Op+" takes no target; only click, type and wait_for do.")
 	}
-	if utf8.RuneCountInString(step.Expect) > workspace.MaximumExpect {
-		return callError(bridge.ErrorFailed, fmt.Sprintf("expect may be at most %d characters.", workspace.MaximumExpect))
-	}
 	switch step.Op {
 	case workspace.OpClick:
 		if _, err := button(step.Button); err != nil {

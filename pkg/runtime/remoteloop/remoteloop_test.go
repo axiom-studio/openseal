@@ -549,3 +549,16 @@ func TestDriverAnswersARefusedInputItselfAndTheKeeperKeepsIt(t *testing.T) {
 		t.Fatal("a refused call aimed at another computer is run here")
 	}
 }
+
+func TestDriverLogsWhereEachStepsTimeWent(t *testing.T) {
+	var log strings.Builder
+	host := &modelsteptest.RecordingStepHost{Reply: func(req models.ModelStepRequest) models.ModelStepResult {
+		return modelsteptest.StepResult(req, "")
+	}}
+	if _, err := (&Driver{Host: host, Calls: &countingCalls{}, Journal: &memoryJournal{}, Recorder: &memoryRecorder{}, Log: &log}).Run(context.Background(), testFrame()); err != nil {
+		t.Fatal(err)
+	}
+	if line := log.String(); !strings.Contains(line, "steps: step 0: model ") || !strings.Contains(line, "journal_ms=") {
+		t.Fatalf("log = %q", line)
+	}
+}

@@ -166,10 +166,6 @@ func CloneSessionEntry(in *SessionEntry) *SessionEntry {
 			limits := *in.Assistant.Limits
 			assistant.Limits = &limits
 		}
-		if in.Assistant.Decider != nil {
-			decider := *in.Assistant.Decider
-			assistant.Decider = &decider
-		}
 		out.Assistant = &assistant
 	}
 	if in.Tool != nil {

@@ -29,10 +29,6 @@ type Credential struct {
 	MaxOutputTokens        int64  `json:"maxOutputTokens,omitempty"`
 	ResponsesToolAdditions bool   `json:"responsesToolAdditions,omitempty"`
 	DeferredChatTools      bool   `json:"deferredChatTools,omitempty"`
-	// Decisions, when the host gives one, is a grant for the Decisions
-	// API on the same gateway (a computer running a Run's steps decides
-	// small things with it).
-	Decisions *DecisionCredential `json:"decisions,omitempty"`
 }
 
 // CredentialGenericLLM is the credential type of a provider configured by
