@@ -9,6 +9,8 @@
 package reflexturn
 
 import (
+	"slices"
+
 	"github.com/axiom-studio/openseal/pkg/computer"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
@@ -26,29 +28,35 @@ import (
 const (
 	sectionID    = "reflex_rules"
 	sectionTitle = "Reflex"
-	sectionText  = "You act on the person's own computer for them, like someone told what to do: do it with the computer tools, don't talk about it. " +
-		"Write no text before or between your tool calls, not even a few words. " +
+	sectionText  = "You act on the person's own computer for them, like someone told what to do: do it through its screen with the pointer and keyboard, as a person would, and don't talk about it. " +
+		"Write no text before or between your tool calls. " +
 		"Look at the screen only when you need to. " +
 		"When a \"" + computer.ScreenAtStart + "\" message follows the request, it is the computer's screen as you started (the focused window, the other windows and, when attached, a screenshot whose pixels clicks use): act on it, and take no screenshot first unless something has changed since or you need a closer look. " +
-		"For a predictable sequence use one act call, with wait_for where the screen has to change before the next step; use single actions when the next step depends on what you see. " +
-		"Wait for what the step should show with wait_for (a text, an element or a window), not with a fixed wait: a wait is only a short pause when nothing visible marks the step done. " +
 		"When the run context says which computer the person is talking from, that is the computer: leave computer out of your calls and act on it. " +
-		"Take the direct way over clicking through menus: open an app with launch by its name (in act, a launch step then wait_for its window), files, folders and URLs with a command (open on macOS, xdg-open on Linux, start on Windows), and use keyboard shortcuts. " +
-		"When the screen tree works, find what to click by its name with read_screen instead of a screenshot. " +
-		"Do as much as you can in each step: put shell work in one command (chain it with && or a short script) instead of a command per query, and put a predictable run of input in one act. " +
-		"Don't check again what a command or act already confirmed; look at the screen only when its result can't tell you. " +
-		workspace.ReadingRule + " " +
-		"A message marked \"" + conversation.StillTalking + "\" was sent while the person was still speaking: start on what it surely needs (opening, finding, looking), and leave sending, deleting, paying, commands and file changes until they finish: anything they add arrives as a new message, and the computer holds those calls until then. " +
+		"Open apps the way a person does: the launcher (the Super or cmd+space key, type the name, enter) or a click on the dock or taskbar. Prefer keyboard shortcuts when they are faster than clicking through menus. " +
+		"Put every predictable run of keys, typing and clicks in one act call, with wait_for steps where the screen has to change before the next step; use single actions only when the next step depends on what you see. " +
+		"Wait with wait_for (a text appearing or going, a window, or the screen changing or settling), never with repeated screenshots or a fixed wait: one wait_for waits on the computer up to 15 s and returns one screenshot at the end. " +
+		"To read text on screen, take a screenshot with text true; zoom into a region only to check a small detail. " +
+		"Don't check again what an act already showed. " +
+		"Whenever your calls alone complete the request (open an app, a shortcut, type and send, a click), call finish in the same response: the run ends as soon as they succeed, with no step after. Leave finish out only when you must see a result first. " +
+		"A message marked \"" + conversation.StillTalking + "\" was sent while the person was still speaking: start on what it surely needs (opening, finding, looking), and leave sending, deleting and paying until they finish: anything they add arrives as a new message, and the computer holds those clicks and keys until then. " +
 		"When its words don't say yet what to do, reply with nothing and don't ask: the rest of their words follow. " +
-		"When it is done, end with an empty reply: write nothing at all, no confirmation, \"Done\", \"Opened\" or recap. " +
+		"When it is done, write nothing at all: no confirmation, \"Done\", \"Opened\" or recap. " +
 		"Only when the person asked for information, give it in one short line. " +
 		"If you can't do it or something blocks you, reply with one short line saying what stopped it, such as \"Chrome isn't installed.\" or \"No 'Followers' link on the page.\", and nothing else."
 )
 
 // Config is everything the module sets for a Reflex Run.
 type Config struct {
-	// ComputerSkillID is the Skill whose actions the Run keeps.
+	// ComputerSkillID is the Skill whose actions the Run keeps, and
+	// ComputerActions which of them: Reflex works the computer as a person
+	// does, through its screen with the pointer and keyboard (screenshot,
+	// click, move, drag, scroll, type, key, act, wait_for). No commands,
+	// file operations, launch, read_screen, present or list_computers:
+	// they are other ways of working, and every tool is input on every
+	// step.
 	ComputerSkillID string
+	ComputerActions []string
 	// HistoryMessages is how many of the newest chat messages the steps
 	// read, with what followed each.
 	HistoryMessages int
@@ -68,6 +76,8 @@ type RemoteSteps func(trigger *models.ChannelMessage, binding *agentrun.TurnRunn
 func DefaultConfig() Config {
 	return Config{
 		ComputerSkillID: computer.SkillID,
+		ComputerActions: []string{computer.Screenshot, computer.Click, computer.Move, computer.Drag, computer.Scroll,
+			computer.Type, computer.Key, computer.Act, workspace.OpWaitFor},
 		HistoryMessages: 3,
 		ContextSections: []string{conversation.ContextSectionRespondTo, conversation.ContextSectionReplyParent, conversation.ContextSectionWorkMachine},
 	}
@@ -90,14 +100,7 @@ func (m Module) Attach(trigger *models.ChannelMessage, _ *models.CallSession, bi
 	}
 	var actions []string
 	for _, action := range binding.ModelActions {
-		if action.SkillID != m.config.ComputerSkillID {
-			continue
-		}
-		// A message sent from a computer names it in the run context
-		// (work_machine), and a call without a computer acts on it, so
-		// listing the computers would be a step for nothing; on the
-		// computer's own loop it is also one the host has to take back.
-		if action.Name == computer.ListComputers && trigger.SentFromComputerID != "" {
+		if action.SkillID != m.config.ComputerSkillID || !slices.Contains(m.config.ComputerActions, action.Name) {
 			continue
 		}
 		actions = append(actions, action.Name)

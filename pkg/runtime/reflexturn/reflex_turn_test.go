@@ -2,6 +2,7 @@ package reflexturn
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,12 +42,14 @@ func TestStandardRunKeepsItsAnswer(t *testing.T) {
 func TestReflexRulesAskForSilentSuccess(t *testing.T) {
 	for _, want := range []string{
 		"no text before or between your tool calls",
-		"end with an empty reply",
+		"When it is done, write nothing at all",
+		"call finish in the same response",
+		"never with repeated screenshots or a fixed wait",
 		"one short line saying what stopped it",
-		"xdg-open",
+		"launcher",
 		"wait_for",
-		"read_screen",
-		"don't zoom strip by strip",
+		"one act call",
+		"screenshot with text true",
 		"\"Screen at start\" message follows the request",
 		"take no screenshot first unless something has changed",
 	} {
@@ -89,29 +92,30 @@ func TestReflexRulesExplainTheStillTalkingMark(t *testing.T) {
 	}
 }
 
-// A Reflex message sent from a computer acts on that computer: the run
-// context names it and a call without a computer goes there, so the Run
-// gets no list_computers. One sent from elsewhere keeps it.
-func TestReflexFromAComputerHasNoListComputers(t *testing.T) {
-	actions := []capability.ModelAction{
-		{SkillID: computer.SkillID, Name: computer.ListComputers},
-		{SkillID: computer.SkillID, Name: computer.Launch},
-		{SkillID: "openseal.other", Name: "other"},
+// A Reflex Run works the screen with the pointer and keyboard only: no
+// commands, file operations, launch, read_screen, present or
+// list_computers, wherever it was sent from.
+func TestReflexWorksTheScreenOnly(t *testing.T) {
+	var actions []capability.ModelAction
+	for _, name := range computer.Actions() {
+		actions = append(actions, capability.ModelAction{SkillID: computer.SkillID, Name: name})
 	}
-	for _, tc := range []struct {
-		from string
-		want []string
-	}{
-		{from: "computer-1", want: []string{computer.Launch}},
-		{from: "", want: []string{computer.ListComputers, computer.Launch}},
-	} {
+	actions = append(actions, capability.ModelAction{SkillID: "openseal.other", Name: "other"})
+	want := []string{computer.Screenshot, computer.Click, computer.Move, computer.Drag, computer.Scroll, computer.Type, computer.Key, computer.Act, "wait_for"}
+	for _, from := range []string{"computer-1", ""} {
 		binding := &agentrun.TurnRunnerBinding{ModelActions: actions}
-		New(DefaultConfig()).Attach(&models.ChannelMessage{RunMode: models.RunModeReflex, SentFromComputerID: tc.from}, nil, binding)
-		if got := binding.Capabilities.Actions; strings.Join(got, ",") != strings.Join(tc.want, ",") {
-			t.Errorf("sent from %q: actions = %v, want %v", tc.from, got, tc.want)
+		New(DefaultConfig()).Attach(&models.ChannelMessage{RunMode: models.RunModeReflex, SentFromComputerID: from}, nil, binding)
+		got := slices.Clone(binding.Capabilities.Actions)
+		slices.Sort(got)
+		sorted := slices.Clone(want)
+		slices.Sort(sorted)
+		if !slices.Equal(got, sorted) {
+			t.Errorf("sent from %q: actions = %v, want %v", from, got, sorted)
 		}
 	}
-	if !strings.Contains(sectionText, "leave computer out") || !strings.Contains(sectionText, "launch") {
-		t.Error("the Reflex rules must say to act on the computer in use and to open apps with launch")
+	for _, gone := range []string{"&&", "xdg-open", "read_screen", "launch by its name"} {
+		if strings.Contains(sectionText, gone) {
+			t.Errorf("reflex rules still mention %q", gone)
+		}
 	}
 }
