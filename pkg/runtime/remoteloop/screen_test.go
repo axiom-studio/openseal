@@ -277,6 +277,17 @@ func (c screenshotCalls) Run(context.Context, string, string, map[string]interfa
 }
 
 func TestANewScreenshotReplacesTheStartScreensPicture(t *testing.T) {
+	newScreenshotReplacesTheStartScreen(t, "full")
+}
+
+// A zoomed screenshot has another key than the start screen's full one,
+// and still replaces its picture: only the newest picture is sent.
+func TestAZoomReplacesTheStartScreensPicture(t *testing.T) {
+	newScreenshotReplacesTheStartScreen(t, "zoom")
+}
+
+func newScreenshotReplacesTheStartScreen(t *testing.T, view string) {
+	t.Helper()
 	frame := screenFrame()
 	for i := range frame.Actions {
 		if frame.Actions[i].Tool == "computer_screenshot" {
@@ -293,7 +304,12 @@ func TestANewScreenshotReplacesTheStartScreensPicture(t *testing.T) {
 		}
 		return modelsteptest.StepResult(req, "")
 	}}
-	driver := &Driver{Host: host, Calls: screenshotCalls{picture: screen.Picture}, Journal: &memoryJournal{}, Recorder: &memoryRecorder{}, Screen: screen}
+	shot := map[string]interface{}{}
+	for k, v := range screen.Picture {
+		shot[k] = v
+	}
+	shot["view"] = view
+	driver := &Driver{Host: host, Calls: screenshotCalls{picture: shot}, Journal: &memoryJournal{}, Recorder: &memoryRecorder{}, Screen: screen}
 	if _, err := driver.Run(context.Background(), frame); err != nil {
 		t.Fatal(err)
 	}

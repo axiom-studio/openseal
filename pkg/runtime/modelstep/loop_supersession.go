@@ -25,6 +25,12 @@ import (
 //   - An ImagesOnly entry keeps its text and JSON when superseded; only its
 //     images become a one-line note. It takes part only when it has an
 //     image, so a result without one never hides an earlier picture.
+//   - Pictures go by group alone: every result with a picture loses its
+//     images to the next result of its group that has one, whatever their
+//     keys (a zoom, the full screen, another display, a click's picture
+//     after it), and keeps its text as an ImagesOnly entry does. Only the
+//     newest picture of a group reaches the model; the keyed rule above
+//     still stubs a whole result its key's newer result replaced.
 //   - Each superseded entry names the entry that replaced it first, so its
 //     stub never changes when still later results arrive. A newer result
 //     changes the earlier prompt bytes once (its predecessor turns into a
@@ -35,6 +41,9 @@ import (
 type supersededResult struct {
 	index  int    // position of the replacing entry in path.Entries
 	callID string // its tool call id, as the model saw it
+	// images is true when only the entry's images are replaced: its text
+	// and JSON stay.
+	images bool
 }
 
 // supersededToolResults maps the ID of each superseded tool entry on the
@@ -50,7 +59,7 @@ func supersededToolResults(entries []*models.SessionEntry) map[string]superseded
 			calls[entry.StepID+"\x00"+call.ID] = true
 		}
 	}
-	var superseded map[string]supersededResult
+	superseded := map[string]supersededResult{}
 	latest := map[string]*models.SessionEntry{}
 	for i, entry := range entries {
 		key, ok := supersessionKey(entry)
@@ -58,14 +67,52 @@ func supersededToolResults(entries []*models.SessionEntry) map[string]superseded
 			continue
 		}
 		if previous := latest[key]; previous != nil {
-			if superseded == nil {
-				superseded = map[string]supersededResult{}
-			}
-			superseded[previous.ID] = supersededResult{index: i, callID: entry.ToolCallID}
+			superseded[previous.ID] = supersededResult{index: i, callID: entry.ToolCallID, images: previous.Tool.Supersession.ImagesOnly}
 		}
 		latest[key] = entry
 	}
+	// Pictures by group: what the keyed pass left whole loses its images
+	// to the group's next picture.
+	pictures := map[string]*models.SessionEntry{}
+	for i, entry := range entries {
+		group, ok := pictureGroup(entry)
+		if !ok || !calls[entry.StepID+"\x00"+entry.ToolCallID] {
+			continue
+		}
+		if previous := pictures[group]; previous != nil {
+			if _, done := superseded[previous.ID]; !done {
+				superseded[previous.ID] = supersededResult{index: i, callID: entry.ToolCallID, images: true}
+			}
+		}
+		pictures[group] = entry
+	}
+	if len(superseded) == 0 {
+		return nil
+	}
 	return superseded
+}
+
+// pictureGroup is the supersession group of a stamped tool entry whose
+// succeeded result has a picture, or false when the entry takes no part.
+func pictureGroup(entry *models.SessionEntry) (string, bool) {
+	if entry == nil || entry.Type != models.SessionEntryTool || entry.Tool == nil || entry.Tool.Supersession == nil {
+		return "", false
+	}
+	result := entry.Tool.Result
+	if entry.State != models.ToolEntryCompleted || result == nil || result.Status != models.ToolResultSucceeded || imageParts(result.Content) == 0 {
+		return "", false
+	}
+	return entry.Tool.Supersession.Group, true
+}
+
+// keyGroup is the group of a key rawSupersessionKey built.
+func keyGroup(key string) string {
+	var parts []json.RawMessage
+	var group string
+	if json.Unmarshal([]byte(key), &parts) != nil || len(parts) == 0 || json.Unmarshal(parts[0], &group) != nil {
+		return ""
+	}
+	return group
 }
 
 // supersessionKey is the group and key of a stamped tool entry whose result
@@ -142,8 +189,8 @@ func supersededToolText(action, callID string) string {
 	return "[Superseded: this " + action + " result was replaced by a later one (tool call " + callID + ").]"
 }
 
-// supersededImageText is the one line an ImagesOnly result's images render
-// as once superseded.
+// supersededImageText is the one line a result's images render as once a
+// later picture replaced them.
 func supersededImageText(action, callID string) string {
 	return "[Superseded: this " + action + " result's image was replaced by a later one (tool call " + callID + ").]"
 }
@@ -172,11 +219,11 @@ func withoutImages(content []models.ContentPart, note string) []models.ContentPa
 }
 
 // supersededEntryTokens is what a superseded entry costs in the view: its
-// stub, or for an ImagesOnly entry the entry without its images plus its
-// note.
+// stub, or when only its images are replaced the entry without them plus
+// its note.
 func supersededEntryTokens(entry *models.SessionEntry, by supersededResult) int64 {
 	supersession := entry.Tool.Supersession
-	if supersession.ImagesOnly {
+	if by.images {
 		text := supersededImageText(supersession.Action, by.callID)
 		images := imageParts(entry.Tool.Result.Content)
 		return entry.Tokens - images*estimatedImageTokens + (int64(len(text))+estimatedBytesPerToken-1)/estimatedBytesPerToken
@@ -199,10 +246,11 @@ func supersededSavings(entry *models.SessionEntry, by supersededResult) int64 {
 const supersededObservationText = "[Superseded: this picture of the screen was replaced by a later one.]"
 
 // supersededObservations are the observation entries on the path whose
-// pictures a later tool result of their supersession group and key
-// replaced (UserEntry.SupersessionKey): the screen as a Run's steps began,
-// once a step took a new screenshot of that display. Like R4 this changes
-// the earlier prompt bytes once, at the first such result.
+// pictures a later tool result with a picture of their supersession group
+// replaced (UserEntry.SupersessionKey names the group): the screen as a
+// Run's steps began, once a step brought any newer picture of the screen.
+// Like R4 this changes the earlier prompt bytes once, at the first such
+// result.
 func supersededObservations(entries []*models.SessionEntry) map[string]bool {
 	calls := map[string]bool{}
 	for _, entry := range entries {
@@ -220,20 +268,21 @@ func supersededObservations(entries []*models.SessionEntry) map[string]bool {
 		}
 		if entry.Type == models.SessionEntryUser && entry.User != nil && entry.User.Origin == models.UserEntryObservation &&
 			entry.User.SupersessionKey != "" && imageParts(entry.User.Content) > 0 {
-			open[entry.User.SupersessionKey] = append(open[entry.User.SupersessionKey], entry.ID)
+			group := keyGroup(entry.User.SupersessionKey)
+			open[group] = append(open[group], entry.ID)
 			continue
 		}
-		key, ok := supersessionKey(entry)
-		if !ok || !calls[entry.StepID+"\x00"+entry.ToolCallID] || imageParts(entry.Tool.Result.Content) == 0 {
+		group, ok := pictureGroup(entry)
+		if !ok || !calls[entry.StepID+"\x00"+entry.ToolCallID] {
 			continue
 		}
-		for _, id := range open[key] {
+		for _, id := range open[group] {
 			if superseded == nil {
 				superseded = map[string]bool{}
 			}
 			superseded[id] = true
 		}
-		delete(open, key)
+		delete(open, group)
 	}
 	return superseded
 }

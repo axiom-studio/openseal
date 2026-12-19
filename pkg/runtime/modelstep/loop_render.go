@@ -31,15 +31,16 @@ import (
 //     sibling call cut off by a fork or a promotion) gets a synthetic
 //     completed result, renderMissingToolText, so every call is answered.
 //   - R4: a tool result that a later result of the same action and key
-//     replaced renders as supersededToolText (loop_supersession.go).
+//     replaced renders as supersededToolText, and a picture that a later
+//     picture of its group replaced as supersededImageText
+//     (loop_supersession.go).
 //   - Images resolve to DataBase64 from the artifact store, the governed
 //     call's output.modelMedia, or a file in the rendering Run's chat. Without image input every image becomes
 //     "[image omitted: <mediaType>]"; an image whose bytes cannot be read or
 //     do not match becomes "[image unavailable: <mediaType>]".
 //   - R5: only the newest observation entry with a picture (such as the
 //     screen as a Run's steps began) keeps it, and only until a later tool
-//     result of its supersession group and key (a new screenshot of that
-//     display) replaces it; an earlier or replaced one's pictures render
+//     result of its supersession group with a picture replaces it; an earlier or replaced one's pictures render
 //     as supersededObservationText, so old screens neither mislead nor
 //     pile up in the prompt.
 //   - Compactions render CompactionSummaryText.
@@ -384,7 +385,7 @@ func (r *sessionRenderer) tool(ctx context.Context, assistant *models.SessionEnt
 	case !entry.State.Terminal():
 		view.State = models.ToolEntryCompleted
 		view.Result = models.ToolResultView{Content: []models.ContentPart{{Type: models.ContentPartText, Text: renderOpenToolText}}}
-	case superseded && entry.Tool.Supersession.ImagesOnly:
+	case superseded && by.images:
 		view.State = entry.State
 		note := supersededImageText(entry.Tool.Supersession.Action, by.callID)
 		content, err := r.parts(ctx, withoutImages(entry.Tool.Result.Content, note))

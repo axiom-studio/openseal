@@ -130,8 +130,8 @@ func observation(frame *Frame, step *Step, stepID, sessionID string, now time.Ti
 			return nil, nil, errors.New("the start screen's picture holds no image")
 		}
 	}
-	// A later screenshot of the same display replaces this picture in the
-	// model's view, as it replaces an earlier screenshot (render R5).
+	// A later picture of the screen replaces this one in the model's view,
+	// as it replaces an earlier screenshot (render R5).
 	screenKey := ""
 	if call != nil {
 		action := frame.screenshotTool().Action

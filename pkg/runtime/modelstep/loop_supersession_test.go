@@ -155,6 +155,12 @@ func TestSupersessionNeedsSameGroupAndSucceededKeyedResults(t *testing.T) {
 			Status: models.ToolResultSucceeded, Content: []models.ContentPart{{Type: models.ContentPartJSON, Value: json.RawMessage(`{"output":{"sessionId":"browser-1","tab":"t1"}}`)}},
 		}}})
 
+	// Keys only: without pictures, the picture rule takes no part.
+	for _, entry := range p.entries {
+		if entry.Tool != nil && entry.Tool.Result != nil && len(entry.Tool.Result.Content) > 1 {
+			entry.Tool.Result.Content = entry.Tool.Result.Content[:1]
+		}
+	}
 	path := p.path()
 	if superseded := supersededToolResults(path.Entries); len(superseded) != 0 {
 		t.Fatalf("superseded = %v, want none", superseded)
@@ -271,14 +277,17 @@ func TestImagesOnlyResultsKeepTheirRecord(t *testing.T) {
 	if len(got) != 2 || got[0].Type != models.ContentPartJSON || got[1].Text != supersededImageText("click", "call-s4") {
 		t.Fatalf("click view = %+v", got)
 	}
-	for _, id := range []string{otherDisplay.ID, last.ID} {
-		if content := tools[id].Result.Content; len(content) != 2 || content[1].Type != models.ContentPartImage {
-			t.Fatalf("view %s = %+v, want its image", id, content)
-		}
+	// Another display's picture is replaced by the next picture all the
+	// same: only the newest picture reaches the model.
+	if got := tools[otherDisplay.ID].Result.Content; len(got) != 2 || got[1].Text != supersededImageText("click", "call-s4") {
+		t.Fatalf("other display's click view = %+v", got)
+	}
+	if content := tools[last.ID].Result.Content; len(content) != 2 || !renderedPicture(content[1]) {
+		t.Fatalf("last view = %+v, want its image", content)
 	}
 
 	// Its estimate drops the image and adds the note.
-	by := supersededResult{callID: "call-s4"}
+	by := supersededResult{callID: "call-s4", images: true}
 	note := supersededImageText("click", "call-s4")
 	want := click.Tokens - estimatedImageTokens + (int64(len(note))+estimatedBytesPerToken-1)/estimatedBytesPerToken
 	if got := supersededEntryTokens(click, by); got != want {
@@ -317,4 +326,55 @@ func TestSupersessionKeyIsStorableInJSONB(t *testing.T) {
 	if other == key {
 		t.Fatal("different tabs share a key")
 	}
+}
+
+// Every picture of the screen gives way to the next one, whatever its view
+// or display, while a result keeps what it said; a failed result and an
+// action outside the group hide nothing.
+func TestOnlyTheNewestPictureOfAGroupRenders(t *testing.T) {
+	screen := screenSupersession
+	screen.KeyFields = []string{"display", "view"}
+	click := clickSupersession
+	click.KeyFields = []string{"display", "view"}
+	p := &supersessionPath{t: t}
+	full := p.call("s1", &screen, models.ToolEntryCompleted, models.ToolResultSucceeded, map[string]interface{}{"display": 0, "view": "full", "lines": "Inbox"})
+	zoom := p.call("s2", &screen, models.ToolEntryCompleted, models.ToolResultSucceeded, map[string]interface{}{"display": 0, "view": "zoom"})
+	p.call("s3", &screen, models.ToolEntryError, models.ToolResultFailed, map[string]interface{}{"display": 0, "view": "full"})
+	p.call("s4", nil, models.ToolEntryCompleted, models.ToolResultSucceeded, map[string]interface{}{"display": 0, "view": "full"})
+	clicked := p.call("s5", &click, models.ToolEntryCompleted, models.ToolResultSucceeded, map[string]interface{}{"success": true, "display": 0, "view": "full"})
+
+	tools := renderSupersession(t, p.path())
+	// The click's picture has the full screenshot's key: the keyed rule
+	// replaces that screenshot whole.
+	if got := tools[full.ID].Result.Content; len(got) != 1 || got[0].Text != supersededToolText("screenshot", "call-s5") {
+		t.Fatalf("full screenshot view = %+v; want the stub naming the click", got)
+	}
+	// The zoom has another key: it keeps its text and loses its picture.
+	if got := tools[zoom.ID].Result.Content; len(got) != 2 || got[0].Type != models.ContentPartJSON || got[1].Text != supersededImageText("screenshot", "call-s5") {
+		t.Fatalf("zoom view = %+v; want its text and a note naming the click", got)
+	}
+	if got := tools[clicked.ID].Result.Content; len(got) != 2 || !renderedPicture(got[1]) {
+		t.Fatalf("click view = %+v; want its picture", got)
+	}
+	images := 0
+	for _, view := range tools {
+		for _, part := range view.Result.Content {
+			if renderedPicture(part) {
+				images++
+			}
+		}
+	}
+	// The failed screenshot and the unstamped result keep theirs.
+	if images != 3 {
+		t.Fatalf("%d pictures render, want the click's, the failed call's and the unstamped one's", images)
+	}
+	if p.entries[1].Tool.Result.Content[1].Type != models.ContentPartImage {
+		t.Fatal("rendering changed the stored result")
+	}
+}
+
+// renderedPicture says whether part is a picture as a view without image
+// input renders it.
+func renderedPicture(part models.ContentPart) bool {
+	return part.Type == models.ContentPartImage || strings.HasPrefix(part.Text, "[image omitted:")
 }
