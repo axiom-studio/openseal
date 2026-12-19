@@ -29,6 +29,9 @@ type App struct {
 	// emulator, Web browser), keywords and categories, where the system
 	// lists them.
 	Also []string
+	// windows are other names the app's windows go by: the window class
+	// its desktop entry gives and its program's name.
+	windows []string
 
 	// entry is the Linux desktop entry the app is launched from.
 	entry *desktopEntry
@@ -79,6 +82,22 @@ func Find(installed []App, name string) (app App, choices []App, found bool) {
 		return App{}, level, false
 	}
 	return App{}, nil, false
+}
+
+// Owns reports whether a window of the app named windowApp, as the
+// desktop lists windows (a window class, app id or app name), is the
+// app's.
+func (a App) Owns(windowApp string) bool {
+	want := normalize(windowApp)
+	if want == "" {
+		return false
+	}
+	for _, name := range append([]string{a.Name, a.ID}, a.windows...) {
+		if normalize(name) == want {
+			return true
+		}
+	}
+	return false
 }
 
 // NotFound says why name opened nothing: which apps it could mean, or,

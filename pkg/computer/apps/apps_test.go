@@ -122,3 +122,20 @@ func TestDesktopEntryShownOnlyWhereTheMenuListsIt(t *testing.T) {
 		}
 	}
 }
+
+// A window is the app's by its window class, program, id or name.
+func TestAnAppOwnsItsWindowsByClassProgramOrName(t *testing.T) {
+	entry, err := parseDesktopEntry(strings.NewReader("[Desktop Entry]\nName=Blender\nExec=/usr/bin/blender %f\nStartupWMClass=Blender-Main\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := entry.app("org.blender.Blender")
+	for _, window := range []string{"blender", "Blender-main", "org.blender.blender", "Blender"} {
+		if !app.Owns(window) {
+			t.Errorf("%s is not Blender's", window)
+		}
+	}
+	if app.Owns("kitty") || app.Owns("") {
+		t.Error("Blender owns kitty's windows")
+	}
+}

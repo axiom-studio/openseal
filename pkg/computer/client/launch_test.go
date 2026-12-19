@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/axiom-studio/openseal/pkg/computer/apps"
+	"github.com/axiom-studio/openseal/pkg/computer/desktop"
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
@@ -91,5 +92,44 @@ func TestLaunchWithoutALauncherIsUnsupported(t *testing.T) {
 	result := desktopCall(t, s, workspace.OpLaunch, workspace.LaunchInput{App: "kitty"})
 	if result.OK || !strings.Contains(result.Error.Message, "no app launcher") {
 		t.Fatalf("launch = %+v", result.Error)
+	}
+}
+
+// focusingWindows lists windows and records the one it focused.
+type focusingWindows struct {
+	windows []desktop.Window
+	focused []string
+}
+
+func (f *focusingWindows) Windows(context.Context) ([]desktop.Window, error) { return f.windows, nil }
+
+func (f *focusingWindows) Focus(_ context.Context, window desktop.Window) error {
+	f.focused = append(f.focused, window.ID)
+	return nil
+}
+
+// An app with a window open is switched to, not started again; one
+// without is started.
+func TestLaunchFocusesAnOpenAppsWindow(t *testing.T) {
+	installed := &fakeApps{installed: []apps.App{
+		{Name: "Firefox", ID: "firefox", Also: []string{"Web Browser"}},
+		{Name: "kitty", ID: "kitty"},
+	}}
+	windows := &focusingWindows{windows: []desktop.Window{
+		{App: "kitty", Title: "~", Focused: true, ID: "0x1"},
+		{App: "Firefox", Title: "Docs", ID: "0x2"},
+		{App: "firefox", Title: "Mail", ID: "0x3"},
+	}}
+	s := newScreenControl(func() (Desktop, error) {
+		return Desktop{Screen: &fakeDesktop{}, Apps: installed, Windows: windows}, nil
+	}, nil)
+	result := desktopCall(t, s, workspace.OpLaunch, workspace.LaunchInput{App: "firefox"})
+	if !result.OK || strings.Join(windows.focused, ",") != "0x2" || len(installed.launched) != 0 {
+		t.Fatalf("launch = %+v, focused %v, launched %v", result.Error, windows.focused, installed.launched)
+	}
+	windows.windows = windows.windows[:1]
+	desktopCall(t, s, workspace.OpLaunch, workspace.LaunchInput{App: "firefox"})
+	if strings.Join(installed.launched, ",") != "firefox" {
+		t.Fatalf("launched %v", installed.launched)
 	}
 }

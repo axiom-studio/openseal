@@ -75,6 +75,12 @@ type Windows interface {
 	Windows(ctx context.Context) ([]desktop.Window, error)
 }
 
+// WindowFocuser is a Windows that can give one of the windows it listed
+// the keyboard focus, bringing it forward.
+type WindowFocuser interface {
+	Focus(ctx context.Context, window desktop.Window) error
+}
+
 // Apps finds and opens the apps installed on the computer (apps.System).
 type Apps interface {
 	Installed(ctx context.Context) ([]apps.App, error)
@@ -327,6 +333,22 @@ func (s *screenControl) windows(ctx context.Context) ([]desktop.Window, error) {
 		return nil, unsupported("no list of windows")
 	}
 	return lister.Windows(ctx)
+}
+
+// focusWindow gives a window windows listed the focus; an error wrapping
+// desktop.ErrUnsupported where this computer can't.
+func (s *screenControl) focusWindow(ctx context.Context, window desktop.Window) error {
+	s.mu.Lock()
+	err := s.openLocked()
+	focuser, _ := s.desktop.Windows.(WindowFocuser)
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if focuser == nil {
+		return unsupported("no focusing of windows")
+	}
+	return focuser.Focus(ctx, window)
 }
 
 // screenError is a failure as the model reads it: a sentence.

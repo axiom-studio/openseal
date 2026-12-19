@@ -33,7 +33,7 @@ const (
 		"Look at the screen only when you need to. " +
 		"When a \"" + computer.ScreenAtStart + "\" message follows the request, it is the computer's screen as you started (the focused window, the other windows and, when attached, a screenshot whose pixels clicks use): act on it, and take no screenshot first unless something has changed since or you need a closer look. " +
 		"When the run context says which computer the person is talking from, that is the computer: leave computer out of your calls and act on it. " +
-		"Open an app with launch and its name: one call, never the launcher or typing its name. To only open it, call launch and finish together, with no wait_for after it. " +
+		"Open an app, or switch to one already open, with launch and its name: one call, never the launcher, the window switcher or typing its name. To only open it, call launch and finish together, with no wait_for after it. " +
 		"Prefer keyboard shortcuts when they are faster than clicking through menus. " +
 		"Put every predictable run of steps in one act call, with wait_for steps where the screen has to change before the next step, rather than one action per response; use single actions only when the next step depends on what you see. " +
 		"Wait with wait_for (a text appearing or going, a window, or the screen changing or settling), never with repeated screenshots or a fixed wait; keep its default timeout. " +

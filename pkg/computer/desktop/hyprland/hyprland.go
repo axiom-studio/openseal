@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop/atspi"
@@ -28,6 +29,7 @@ func Running() bool { return os.Getenv("HYPRLAND_INSTANCE_SIGNATURE") != "" }
 // Client is a window as Hyprland's j/clients lists it; At and Size are in
 // the layout's logical coordinates, without the border.
 type Client struct {
+	Address   string `json:"address"`
 	At        [2]int `json:"at"`
 	Size      [2]int `json:"size"`
 	PID       int    `json:"pid"`
@@ -71,28 +73,37 @@ func socket() (string, error) {
 	return "", errors.New("Hyprland's IPC socket is missing")
 }
 
-// request sends one IPC command, such as j/clients, and decodes its JSON
-// reply into out.
-func request(ctx context.Context, command string, out any) error {
+// send sends one IPC command and returns Hyprland's reply.
+func send(ctx context.Context, command string) ([]byte, error) {
 	path, err := socket()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "unix", path)
 	if err != nil {
-		return fmt.Errorf("reach Hyprland: %w", err)
+		return nil, fmt.Errorf("reach Hyprland: %w", err)
 	}
 	defer conn.Close()
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
 	if _, err := io.WriteString(conn, command); err != nil {
-		return fmt.Errorf("ask Hyprland: %w", err)
+		return nil, fmt.Errorf("ask Hyprland: %w", err)
 	}
 	reply, err := io.ReadAll(io.LimitReader(conn, maxReply))
 	if err != nil {
-		return fmt.Errorf("read Hyprland's answer: %w", err)
+		return nil, fmt.Errorf("read Hyprland's answer: %w", err)
+	}
+	return reply, nil
+}
+
+// request sends one IPC command, such as j/clients, and decodes its JSON
+// reply into out.
+func request(ctx context.Context, command string, out any) error {
+	reply, err := send(ctx, command)
+	if err != nil {
+		return err
 	}
 	if err := json.Unmarshal(reply, out); err != nil {
 		return fmt.Errorf("read Hyprland's answer to %s: %w", command, err)
@@ -139,9 +150,25 @@ func (Windows) Windows(ctx context.Context) ([]desktop.Window, error) {
 	sort.SliceStable(clients, func(i, j int) bool { return clients[i].FocusHistoryID < clients[j].FocusHistoryID })
 	windows := make([]desktop.Window, 0, len(clients))
 	for _, c := range clients {
-		windows = append(windows, desktop.Window{App: c.Class, Title: c.Title, Focused: c.FocusHistoryID == 0})
+		windows = append(windows, desktop.Window{App: c.Class, Title: c.Title, Focused: c.FocusHistoryID == 0, ID: c.Address})
 	}
 	return windows, nil
+}
+
+// Focus gives a listed window the keyboard focus, bringing it forward
+// (and its workspace into view).
+func (Windows) Focus(ctx context.Context, window desktop.Window) error {
+	if window.ID == "" {
+		return errors.New("the window has no Hyprland address")
+	}
+	reply, err := send(ctx, "dispatch focuswindow address:"+window.ID)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(reply)) != "ok" {
+		return fmt.Errorf("Hyprland did not focus the window: %s", strings.TrimSpace(string(reply)))
+	}
+	return nil
 }
 
 // placer places AT-SPI windows by the visible Hyprland windows.

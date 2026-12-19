@@ -58,5 +58,11 @@ func (e *Executor) Windows(ctx context.Context) ([]desktop.Window, error) {
 	return e.screen.windows(ctx)
 }
 
+// FocusWindow gives a window Windows listed the keyboard focus; an error
+// wrapping desktop.ErrUnsupported where this computer can't.
+func (e *Executor) FocusWindow(ctx context.Context, window desktop.Window) error {
+	return e.screen.focusWindow(ctx, window)
+}
+
 // Close releases the screen control.
 func (e *Executor) Close() { e.screen.close() }

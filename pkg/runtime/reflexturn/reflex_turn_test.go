@@ -46,7 +46,7 @@ func TestReflexRulesAskForSilentSuccess(t *testing.T) {
 		"call finish in the same response",
 		"never with repeated screenshots or a fixed wait",
 		"one short line saying what stopped it",
-		"Open an app with launch",
+		"Open an app, or switch to one already open, with launch",
 		"call launch and finish together, with no wait_for after it",
 		"wait_for",
 		"one act call",

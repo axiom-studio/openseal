@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"io"
+	"path/filepath"
 	"strings"
 )
 
@@ -20,6 +21,9 @@ type desktopEntry struct {
 	Icon        string
 	Exec        string
 	TryExec     string
+	// WMClass is the entry's StartupWMClass: the class (app id) of the
+	// app's windows, where it differs from the entry's id.
+	WMClass string
 	// WorkDir is the entry's Path key: the directory the app runs in.
 	WorkDir    string
 	Terminal   bool
@@ -70,6 +74,8 @@ func parseDesktopEntry(r io.Reader) (desktopEntry, error) {
 			entry.Exec = value
 		case "TryExec":
 			entry.TryExec = value
+		case "StartupWMClass":
+			entry.WMClass = value
 		case "Path":
 			entry.WorkDir = value
 		case "Terminal":
@@ -161,7 +167,11 @@ func (e desktopEntry) app(id string) App {
 	}
 	also = append(append(also, e.Keywords...), e.Categories...)
 	entry := e
-	return App{Name: e.Name, ID: id, Also: also, entry: &entry}
+	windows := []string{e.WMClass}
+	if words, err := execWords(e.Exec); err == nil && len(words) > 0 {
+		windows = append(windows, filepath.Base(words[0]))
+	}
+	return App{Name: e.Name, ID: id, Also: also, windows: windows, entry: &entry}
 }
 
 // command is the entry's Exec line as a program and its arguments, with

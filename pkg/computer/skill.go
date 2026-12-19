@@ -20,7 +20,7 @@ import (
 // text and schemas come from pkg/workspace, so a change there is one too.
 const (
 	SkillID      = "openseal.computer"
-	SkillVersion = "1.11.1"
+	SkillVersion = "1.11.2"
 
 	// ListComputers is the only computer-only action; the host answers it.
 	ListComputers = "list_computers"
