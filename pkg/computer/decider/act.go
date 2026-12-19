@@ -317,7 +317,12 @@ func read(ctx context.Context, run Run) (Screen, error) {
 	}
 	output, err = run(ctx, workspace.OpScreenshot, map[string]interface{}{"text": true})
 	if err != nil {
-		return Screen{}, err
+		if ctx.Err() != nil {
+			return Screen{}, ctx.Err()
+		}
+		// No tree and no text recognition: nothing to choose from, so
+		// the step that needs an element stops and says so.
+		return Screen{}, nil
 	}
 	shot, err := decode[workspace.ScreenshotResult](output)
 	if err != nil {
