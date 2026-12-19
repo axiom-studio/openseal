@@ -65,6 +65,10 @@ type Frame struct {
 	ImageInput bool `json:"imageInput"`
 	// MaxSteps bounds the steps the remote runs before it hands back.
 	MaxSteps int `json:"maxSteps"`
+	// LiveModel is the gateway model of a live Run (the person's engine is
+	// Live): the remote runs its steps on one live session of that model,
+	// with the Run's live grant. Empty runs them as model steps.
+	LiveModel string `json:"liveModel,omitempty"`
 }
 
 // Trigger is the message a Run answers. Provisional says its words were
