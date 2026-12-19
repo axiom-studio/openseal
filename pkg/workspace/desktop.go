@@ -532,7 +532,8 @@ func DesktopOperations(target MachineTarget) []MachineOperation {
 func consequentialProperty() map[string]interface{} {
 	return map[string]interface{}{"type": "boolean", "default": false,
 		"description": "Set true when this step sends a message or email, submits a form, deletes something, or pays or buys; " +
-			"the person then gets a few seconds to cancel it before it happens. Leave it out for every other step."}
+			"the person then gets a few seconds to cancel it before it happens, so the step waits that long. Leave it out for every other step: " +
+			"opening, selecting, choosing an account to sign in with, navigating, searching and typing are not consequential."}
 }
 
 // targetSentence says when to name an element instead of a point.
