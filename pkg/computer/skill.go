@@ -63,6 +63,11 @@ const (
 	// ScreenGroup is the supersession group of every action whose result
 	// carries a picture of the screen.
 	ScreenGroup = "screen"
+
+	// ScreenAtStart opens the message that shows a Run the screen of the
+	// computer its steps run on as they began (remoteloop.Screen); the
+	// Reflex rules name it. It is no action text.
+	ScreenAtStart = "Screen at start"
 )
 
 // Actions are every action of openseal.computer.

@@ -85,6 +85,10 @@ type RemoteStepWrite struct {
 	Entries          []*SessionEntry
 	Calls            []*ActionCall
 	Events           []*ActivityEvent
+	// Observed are user entries of what the remote saw before the step's
+	// model call (UserEntryObservation, such as the screen as its steps
+	// began), written before its steering.
+	Observed []*SessionEntry
 	// Steering are the user entries of the Run's messages the remote read
 	// before the step's model call, in order: the Run's pending
 	// interventions SteeringFrom up to SteeringThrough, which the write
@@ -138,6 +142,11 @@ func (r RecordRemoteStepsRequest) Validate() error {
 		for _, entry := range step.Steering {
 			if entry == nil || entry.Type != SessionEntryUser {
 				return errors.New("a remote step's steering is user entries")
+			}
+		}
+		for _, entry := range step.Observed {
+			if entry == nil || entry.Type != SessionEntryUser || entry.User == nil || entry.User.Origin != UserEntryObservation {
+				return errors.New("a remote step's observations are observation user entries")
 			}
 		}
 		for _, call := range step.Calls {

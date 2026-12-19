@@ -188,6 +188,7 @@ func FailureNoteSourceKey(runID, stepID string) string   { return "failure-note:
 func FinalRejectionEntryKey(stepID string) string        { return "final-rejection:" + stepID }
 func OutputCutoffEntryKey(stepID string) string          { return "output-cutoff:" + stepID }
 func TaskPromotedSourceKey(runID string) string          { return "task-promoted:" + runID }
+func ObservationSourceKey(stepID string) string          { return "observation:" + stepID }
 func RoutineEventEntrySourceKey(runID string) string     { return "routine-event:" + runID }
 
 type SessionEntryType string
@@ -348,6 +349,10 @@ const (
 	UserEntryChannelMessage UserEntryOrigin = "channel_message" // catch-up / seed
 	UserEntryIntervention   UserEntryOrigin = "intervention"    // steering
 	UserEntryGoal           UserEntryOrigin = "goal"            // child / background session seed
+	// UserEntryObservation is what the host saw for the Run rather than a
+	// message, such as the screen of the computer it runs on as its steps
+	// began. Only the newest observation on a path keeps its pictures.
+	UserEntryObservation UserEntryOrigin = "observation"
 )
 
 type UserEntry struct {

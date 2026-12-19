@@ -65,6 +65,12 @@ type Driver struct {
 	// them) or the person finished (the step ends the Run). Its error
 	// stops the steps.
 	Listening func(ctx context.Context, frame *Frame) (more bool, err error)
+	// Screen, when set, is the computer's screen as the steps began: the
+	// first step's model call sees it right after the request, so the
+	// model knows what is open without a step to look (Frame.StartScreen
+	// keeps what the frame allows). A step made again on the person's
+	// later words keeps it; a journaled first step keeps its own.
+	Screen *Screen
 	// Log, when set, takes a line per step with where its time went.
 	Log io.Writer
 	Now func() time.Time
@@ -114,6 +120,9 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		for _, message := range step.Steering {
 			read[message.ID] = true
 		}
+		if err := local.observe(&step, d.now()); err != nil {
+			return EndFailed, err
+		}
 		if err := local.steer(&step); err != nil {
 			return EndFailed, err
 		}
@@ -125,6 +134,8 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 	// heard are the messages a dropped step read: already in the local
 	// session, they belong to the step made again in its place.
 	var heard []models.AgentRunIntervention
+	screen := frame.StartScreen(d.Screen)
+	observed := false
 	for ; ; index++ {
 		if ctx.Err() != nil {
 			return EndStopped, nil
@@ -133,6 +144,15 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 			return EndHandback, nil
 		}
 		step := Step{Index: index, Steering: d.messages(frame.RunID, read)}
+		if index == 0 {
+			step.Screen = screen
+			if !observed {
+				if err := local.observe(&step, d.now()); err != nil {
+					return EndFailed, err
+				}
+				observed = true
+			}
+		}
 		if err := local.steer(&step); err != nil {
 			return EndFailed, err
 		}

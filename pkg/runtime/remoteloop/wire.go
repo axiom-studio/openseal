@@ -242,6 +242,11 @@ type Step struct {
 	// model call (Messages), in the Run's order. The host keeps them as
 	// the user entries before the step, built from its own copy of each.
 	Steering []models.AgentRunIntervention `json:"steering,omitempty"`
+	// Screen is the remote's screen as its steps began, on the first step
+	// only (Frame.StartScreen). The host keeps it as the observation entry
+	// before the step's steering and the step, where its model call saw it:
+	// right after the request.
+	Screen *Screen `json:"screen,omitempty"`
 }
 
 // Messages are the messages of a Run its remote has not read yet
@@ -372,6 +377,9 @@ func CheckSteps(frame *Frame, steps []Step) error {
 				return fmt.Errorf("step %d has a missing or repeated tool call id", step.Index)
 			}
 			seen[call.ID] = true
+		}
+		if err := checkScreen(frame, &step); err != nil {
+			return err
 		}
 		if err := checkCalls(frame, &step); err != nil {
 			return err

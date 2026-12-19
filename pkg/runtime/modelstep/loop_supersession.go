@@ -162,3 +162,20 @@ func supersededSavings(entry *models.SessionEntry, by supersededResult) int64 {
 	}
 	return saved
 }
+
+// supersededObservationText is the one line an earlier observation's
+// pictures render as (R5).
+const supersededObservationText = "[Superseded: this picture of the screen was replaced by a later one.]"
+
+// newestObservation is the ID of the last observation entry on the path
+// that has a picture, "" when none has.
+func newestObservation(entries []*models.SessionEntry) string {
+	for i := len(entries) - 1; i >= 0; i-- {
+		entry := entries[i]
+		if entry != nil && entry.Type == models.SessionEntryUser && entry.User != nil &&
+			entry.User.Origin == models.UserEntryObservation && imageParts(entry.User.Content) > 0 {
+			return entry.ID
+		}
+	}
+	return ""
+}

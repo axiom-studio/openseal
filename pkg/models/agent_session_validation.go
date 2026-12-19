@@ -185,7 +185,7 @@ func (u *UserEntry) validate() error {
 		if strings.TrimSpace(u.InterventionID) == "" && strings.TrimSpace(u.MessageID) == "" {
 			return InvalidSessionEntryf("intervention entry needs interventionId or messageId")
 		}
-	case UserEntryGoal:
+	case UserEntryGoal, UserEntryObservation:
 	default:
 		return InvalidSessionEntryf("unknown user entry origin %q", u.Origin)
 	}

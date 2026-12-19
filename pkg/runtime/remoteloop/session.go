@@ -97,6 +97,25 @@ func (s *session) apply(ctx context.Context, step *Step, now time.Time) error {
 	return s.appendLocked(append([]*models.SessionEntry{rec.assistant}, rec.tools...))
 }
 
+// observe appends the observation entry of step's screen (Step.Screen),
+// as the host keeps it, so the step's model call sees the screen right
+// after the request.
+func (s *session) observe(step *Step, now time.Time) error {
+	if step.Screen == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, call, err := observation(s.frame, step, s.frame.StepIDAt(s.sequence(step.Index)), s.path.Session.ID, now)
+	if err != nil {
+		return err
+	}
+	if call != nil {
+		s.calls[call.ID] = call
+	}
+	return s.appendLocked([]*models.SessionEntry{entry})
+}
+
 // steer appends the user entries of the Run's messages step read before
 // its model call, as the host keeps them (runloop.SteeringEntry), so the
 // step's model call sees them as the host's would.

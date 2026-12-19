@@ -36,6 +36,10 @@ import (
 //     call's output.modelMedia, or a file in the rendering Run's chat. Without image input every image becomes
 //     "[image omitted: <mediaType>]"; an image whose bytes cannot be read or
 //     do not match becomes "[image unavailable: <mediaType>]".
+//   - R5: only the newest observation entry with a picture (such as the
+//     screen as a Run's steps began) keeps it; an earlier one's pictures
+//     render as supersededObservationText, so old screens neither mislead
+//     nor pile up in the prompt.
 //   - Compactions render CompactionSummaryText.
 //
 // View sequences are render positions, not stored sequences: a forked path
@@ -169,7 +173,8 @@ func ProjectSessionPath(ctx context.Context, path *models.AgentSessionPath, opts
 	if path == nil {
 		return nil, nil
 	}
-	r := &sessionRenderer{opts: opts, images: map[string]*renderedImage{}, superseded: supersededToolResults(path.Entries)}
+	r := &sessionRenderer{opts: opts, images: map[string]*renderedImage{}, superseded: supersededToolResults(path.Entries),
+		observation: newestObservation(path.Entries)}
 	if path.Session != nil {
 		r.scope = path.Session.Scope
 	}
@@ -267,6 +272,9 @@ type sessionRenderer struct {
 	images map[string]*renderedImage // resolved image by source; nil value = unavailable
 	// superseded maps superseded tool entries to their replacement (R4).
 	superseded map[string]supersededResult
+	// observation is the newest observation entry with a picture: the
+	// only one whose pictures render (R5).
+	observation string
 }
 
 // entry renders one non-tool entry; an assistant entry brings its tool group.
@@ -277,7 +285,11 @@ func (r *sessionRenderer) entry(ctx context.Context, entry *models.SessionEntry,
 		if entry.User == nil {
 			return nil, fmt.Errorf("%w: user entry %s has no payload", models.ErrInvalidSessionEntry, entry.ID)
 		}
-		content, err := r.parts(ctx, entry.User.Content)
+		parts := entry.User.Content
+		if entry.User.Origin == models.UserEntryObservation && entry.ID != r.observation && imageParts(parts) > 0 {
+			parts = withoutImages(parts, supersededObservationText)
+		}
+		content, err := r.parts(ctx, parts)
 		if err != nil {
 			return nil, err
 		}

@@ -234,6 +234,18 @@ func (k *Keeper) stepWrite(ctx context.Context, frame *Frame, run *models.AgentR
 		return models.RemoteStepWrite{}, nil, &RefusedError{Err: err}
 	}
 	write := models.RemoteStepWrite{Entries: append([]*models.SessionEntry{rec.assistant}, rec.tools...), Calls: rec.calls}
+	if step.Screen != nil {
+		entry, call, err := observation(frame, step, stepID, frame.Path.Session.ID, now)
+		if err != nil {
+			return models.RemoteStepWrite{}, nil, &RefusedError{Err: err}
+		}
+		write.Observed = []*models.SessionEntry{entry}
+		if call != nil {
+			// Kept like the screenshots the remote ran for the model.
+			rec.calls = append([]*models.ActionCall{call}, rec.calls...)
+			write.Calls = rec.calls
+		}
+	}
 	var turn *models.AgentTurn
 	if current != nil {
 		turn = models.CloneAgentTurn(current)
