@@ -39,6 +39,17 @@ const (
 		"When it is done, end with an empty reply: write nothing at all, no confirmation, \"Done\", \"Opened\" or recap. " +
 		"Only when the person asked for information, give it in one short line. " +
 		"If you can't do it or something blocks you, reply with one short line saying what stopped it, such as \"Chrome isn't installed.\" or \"No 'Followers' link on the page.\", and nothing else."
+
+	// plannedActText joins the rules when the computer running the steps
+	// has a decider (Config.DecisionModel): it finds a planned act's
+	// elements and checks its steps itself, so one model step plans what
+	// took a step per action.
+	plannedActText = " The computer has a decider: plan the input you can foresee as one act before looking, even across screens. " +
+		"Name each element in target by what it shows or what it is (\"the Replies setting\", \"the message box\"), give a type step the field it types into as target, " +
+		"and give a step whose result the next one needs an expect: what the screen shows once it worked (\"Replies shows Voice selected\"). " +
+		"The computer finds each element and checks each expect, and stops at the first it is not sure of, telling you where: look then, and go on from there. " +
+		"Name the element of a step that sends, deletes or pays exactly as the screen shows it. " +
+		"Launch an installed app the run context lists by its name, without looking for it first."
 )
 
 // Config is everything the module sets for a Reflex Run.
@@ -54,6 +65,11 @@ type Config struct {
 	// message was sent from: it returns the producer the binding uses in
 	// place of the one it has (remoteloop.Producer), or that one unchanged.
 	Remote RemoteSteps
+	// DecisionModel is the decision model a computer running a Run's steps
+	// decides with (remoteloop.Frame.DecisionModel). Set, a Run sent from
+	// a computer gets the planned-act rules; empty, Reflex is as without
+	// a decider.
+	DecisionModel string
 }
 
 // RemoteSteps picks a Reflex Run's step producer from the message it
@@ -101,7 +117,11 @@ func (m Module) Attach(trigger *models.ChannelMessage, _ *models.CallSession, bi
 	binding.Capabilities = agentrun.CapabilityFocus{Only: true, Actions: actions}
 	narrowAuthority(&binding.Authority)
 	binding.Prompt.AgentInstructions = nil
-	binding.Prompt.Sections = []models.ModelStepSystemSection{{ID: sectionID, Title: sectionTitle, Text: sectionText}}
+	text := sectionText
+	if m.config.DecisionModel != "" && m.config.Remote != nil && trigger.SentFromComputerID != "" {
+		text += plannedActText
+	}
+	binding.Prompt.Sections = []models.ModelStepSystemSection{{ID: sectionID, Title: sectionTitle, Text: text}}
 	binding.Prompt.OwnPromptOnly = true
 	binding.Prompt.HistoryMessages = m.config.HistoryMessages
 	binding.Prompt.ContextSections = append([]string{}, m.config.ContextSections...)

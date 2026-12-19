@@ -113,3 +113,27 @@ func TestReflexFromAComputerHasNoListComputers(t *testing.T) {
 		t.Error("the Reflex rules must say to act on the computer in use and to open apps with launch")
 	}
 }
+
+// Only a Run whose steps a computer with a decider may run is asked to
+// plan acts for it.
+func TestReflexRulesPlanActsOnlyWithADecider(t *testing.T) {
+	remote := func(_ *models.ChannelMessage, binding *agentrun.TurnRunnerBinding) agentrun.StepProducer {
+		return binding.Producer
+	}
+	for _, tc := range []struct {
+		model, from string
+		want        bool
+	}{
+		{"ollama/clef-2", "computer-1", true},
+		{"", "computer-1", false},
+		{"ollama/clef-2", "", false},
+	} {
+		config := DefaultConfig()
+		config.Remote, config.DecisionModel = remote, tc.model
+		binding := &agentrun.TurnRunnerBinding{}
+		New(config).Attach(&models.ChannelMessage{RunMode: models.RunModeReflex, SentFromComputerID: tc.from}, nil, binding)
+		if got := strings.Contains(binding.Prompt.Sections[0].Text, plannedActText); got != tc.want {
+			t.Errorf("model %q from %q: planned-act rules %v, want %v", tc.model, tc.from, got, tc.want)
+		}
+	}
+}
