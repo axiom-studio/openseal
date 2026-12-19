@@ -24,7 +24,6 @@ type ownPointer struct {
 	moved  *image.Point
 	// clicker makes the Desktop's Clicker; clickable says it can click.
 	clicker, clickable bool
-	yielded            int
 }
 
 func (o *ownPointer) element(op string, node desktop.Node, extra string) error {
@@ -90,7 +89,7 @@ func newOwnPointerScreen(tree desktop.Tree) (*screenControl, *fakeDesktop, *ownP
 	o := &ownPointer{fake: fake, refuse: map[string]bool{}, person: image.Pt(5, 5)}
 	open := func() (Desktop, error) {
 		d := Desktop{Screen: fake, Input: input{fake, o}, Reader: scopedTrees{focused: tree}, Elements: o, Cursor: o,
-			Pointer: agentPresses{o}, Yield: func() { o.yielded++ }}
+			Pointer: agentPresses{o}}
 		if o.clicker {
 			d.Clicker = o
 		}
@@ -161,8 +160,8 @@ func TestPersonMovingThePointerMidActionPausesTheAgent(t *testing.T) {
 	s, fake, o := newOwnPointerScreen(form)
 	o.moved = &image.Point{X: 900, Y: 700}
 	result := desktopCall(t, s, workspace.OpClick, map[string]any{"x": 100, "y": 50, "screenshot": false})
-	if result.OK || result.Error.Code != bridge.ErrorCancelled || o.yielded != 1 {
-		t.Fatalf("click = %+v, yielded %d", result, o.yielded)
+	if result.OK || result.Error.Code != bridge.ErrorCancelled {
+		t.Fatalf("click = %+v", result)
 	}
 	// The pointer is the person's now: it isn't moved back.
 	fake.took(t, "agent pointer 201,101", "move 201,101", "button 0 true 1", "button 0 false 1")

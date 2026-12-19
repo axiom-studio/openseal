@@ -126,10 +126,6 @@ type Desktop struct {
 	Clicker Clicker
 	// Pointer, when set, shows the agent's own pointer where it acts.
 	Pointer AgentPointer
-	// Yield, when set, is called when the person moved their pointer
-	// while the agent had it: the host pauses the agent's use of the
-	// screen for them.
-	Yield func()
 }
 
 // screenControl runs the desktop operations (workspace.DesktopOps) on this

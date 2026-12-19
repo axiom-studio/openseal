@@ -47,10 +47,11 @@ const nearPointer = 8
 type lent struct{ home, at image.Point }
 
 // errPersonActed is an action the person interrupted by moving their
-// pointer while the agent had it.
+// pointer while the agent had it. The agent carries on: it checks the
+// screen and tries again, by element where it can so it needs no pointer.
 var errPersonActed = callError(bridge.ErrorCancelled,
-	"The person moved the mouse while the agent was using the pointer, so the action may have missed and the agent's use of this screen is paused for them. "+
-		"Ask them before using the screen again.")
+	"The person moved the mouse during this action, so it may have missed. "+
+		"Check the screen and try again; target the element by its text where you can, which doesn't need their pointer.")
 
 // home is where the person's pointer goes back to after the agent borrows
 // it, and where it is now; ok is false when this computer can't say, and
@@ -73,8 +74,7 @@ func (s *screenControl) home(ctx context.Context) (home, now image.Point, ok boo
 // withPointer borrows the person's pointer for do: moves it to at, runs
 // do, which leaves it at end, and puts it back where the person had it.
 // When the person moved it meanwhile, it stays theirs: nothing is put
-// back, the host is told to pause the agent (Desktop.Yield), and the
-// action fails as interrupted.
+// back and the action fails as interrupted, for the agent to retry.
 func (s *screenControl) withPointer(ctx context.Context, at, end image.Point, do func() error) error {
 	home, before, ok := s.home(ctx)
 	s.lent = nil
@@ -88,20 +88,12 @@ func (s *screenControl) withPointer(ctx context.Context, at, end image.Point, do
 	// A read that still shows where the pointer was before is a backend
 	// that hasn't caught up with the move, not the person.
 	if after, readErr := s.desktop.Cursor.Position(ctx); readErr == nil && !near(after, end) && !near(after, before) {
-		s.yield()
 		return errPersonActed
 	}
 	if restoreErr := s.desktop.Input.MoveTo(context.WithoutCancel(ctx), home); err == nil {
 		err = restoreErr
 	}
 	return err
-}
-
-// yield tells the host the person took over the pointer.
-func (s *screenControl) yield() {
-	if s.desktop.Yield != nil {
-		s.desktop.Yield()
-	}
 }
 
 // pointAt shows the agent's pointer going to at.
