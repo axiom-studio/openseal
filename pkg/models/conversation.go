@@ -30,6 +30,11 @@ var (
 	ErrMessageConflict              = errors.New("conversation message conflict")
 	ErrConversationCursorConflict   = errors.New("conversation cursor conflict")
 	ErrConversationPresenceConflict = errors.New("conversation presence lease conflict")
+
+	ErrLiveTurnNotFound = errors.New("live turn not found")
+	// ErrLiveTurnSettled refuses to confirm or withdraw a live turn that was
+	// already confirmed or withdrawn in another way.
+	ErrLiveTurnSettled = errors.New("live turn is already settled")
 )
 
 type ConversationStatus string
@@ -419,14 +424,18 @@ type ChannelMessage struct {
 	// Its surface never holds quiz answer keys; the artifact is the record
 	// interactions are checked against.
 	Visual *ChannelMessageVisual `json:"visual,omitempty"`
-	// Provisional marks a call turn posted before its speaker finished. Its
-	// CallTurn says whether it was confirmed or withdrawn; a withdrawn turn
-	// is hidden from transcripts and from every later context.
+	// Provisional marks a person's turn posted before their words are
+	// settled: a call turn posted before its speaker finished (its CallTurn
+	// says whether it was confirmed or withdrawn), or a live turn
+	// (IsLiveTurn) posted as they started talking to a live model, whose
+	// words arrive later. A withdrawn turn is hidden from transcripts and
+	// from every later context.
 	Provisional bool `json:"provisional,omitempty"`
 	// Revision is the conversation revision at which the message last
-	// changed in place, 0 while it reads as posted. Change readers past
-	// that revision receive the message again, and a reader keeps the copy
-	// with the higher revision.
+	// changed in place, 0 while it reads as posted. Only a live turn's
+	// words change a message (ConfirmLiveTurn); change readers past that
+	// revision receive the message again, and a reader keeps the copy with
+	// the higher revision.
 	Revision   int64     `json:"revision,omitempty"`
 	Historical bool      `json:"historical,omitempty"`
 	CreatedAt  time.Time `json:"createdAt"`
@@ -819,8 +828,8 @@ func (m *ChannelMessage) Validate() error {
 			return fmt.Errorf("%w: a press names an artifact the message references", ErrInvalidConversation)
 		}
 	}
-	if strings.TrimSpace(m.Content) == "" && (m.BuilderParameters == nil || m.BuilderParameters.empty()) && !m.sendsFilesOnly() {
-		return fmt.Errorf("%w: content is required unless the message sets builder parameters or a person sends files", ErrInvalidConversation)
+	if strings.TrimSpace(m.Content) == "" && (m.BuilderParameters == nil || m.BuilderParameters.empty()) && !m.sendsFilesOnly() && !m.IsLiveTurn() {
+		return fmt.Errorf("%w: content is required unless the message sets builder parameters, a person sends files or it is a live turn", ErrInvalidConversation)
 	}
 	if !validConversationContributionKey(m.ContributionKey) {
 		return fmt.Errorf("%w: contribution key must be normalized lowercase metadata", ErrInvalidConversation)
@@ -843,8 +852,8 @@ func (m *ChannelMessage) Validate() error {
 	if m.CallSessionID != "" && !IsValidOpaqueIdentifier(m.CallSessionID, 128) {
 		return fmt.Errorf("%w: call session id must be portable", ErrInvalidConversation)
 	}
-	if m.Provisional && (m.CallSessionID == "" || m.Sender.Type != ConversationParticipantUser) {
-		return fmt.Errorf("%w: only a person's call turn can be provisional", ErrInvalidConversation)
+	if m.Provisional && (m.Sender.Type != ConversationParticipantUser || m.CallSessionID == "" && m.LiveModel == "") {
+		return fmt.Errorf("%w: only a person's call turn or live turn can be provisional", ErrInvalidConversation)
 	}
 	for _, id := range []string{m.ThreadRootID, m.ReplyToMessageID, m.ResolvesMessageID, m.SupersedesMessageID, m.ParticipationRoundID} {
 		if id != "" && !IsValidOpaqueIdentifier(id, 128) {
@@ -1020,6 +1029,26 @@ func validConversationMessageIntent(intent ConversationMessageIntent) bool {
 	default:
 		return false
 	}
+}
+
+// IsLiveTurn reports whether this is a person's live turn still waiting
+// for its words: posted as they started talking to a live model, so its Run
+// and the live session open while they speak. The live session hears them;
+// its transcript of what they said becomes Content (ConfirmLiveTurn), or the
+// turn is withdrawn when they said nothing.
+func (m *ChannelMessage) IsLiveTurn() bool {
+	return m.Provisional && m.CallSessionID == "" && m.LiveModel != "" && m.Sender.Type == ConversationParticipantUser
+}
+
+// AsPosted is the message as it was posted: a message revised in place was
+// a live turn, posted with no words, so an idempotent repost of it matches.
+func (m *ChannelMessage) AsPosted() *ChannelMessage {
+	if m == nil || m.Revision == 0 {
+		return m
+	}
+	posted := CloneChannelMessage(m)
+	posted.Content, posted.Provisional, posted.Revision = "", true, 0
+	return posted
 }
 
 // sendsFilesOnly reports whether this is a person's message that carries

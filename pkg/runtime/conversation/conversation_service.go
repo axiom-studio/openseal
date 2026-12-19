@@ -93,7 +93,8 @@ type PostChannelMessageRequest struct {
 	// RoutingReason is set by a routed Team member's answer.
 	RoutingReason string
 	// CallSessionID and Provisional are set by the call session service
-	// (callsession.Service), which checks the session first.
+	// (callsession.Service), which checks the session first, and Provisional
+	// by the live turn service (liveturn.Service) for a live turn.
 	CallSessionID string
 	Provisional   bool
 	// SummaryUpdateID marks an Agent's answer whose short version its Run
@@ -905,6 +906,8 @@ func answerNeedsQuote(triggerID string, answerer models.ConversationParticipant,
 }
 
 func sameChannelMessageRequest(existing *models.ChannelMessage, req PostChannelMessageRequest) bool {
+	// A request repeats a message as it was posted, before any revision.
+	existing = existing.AsPosted()
 	if existing == nil || existing.ResponseMode != req.ResponseMode {
 		return false
 	}

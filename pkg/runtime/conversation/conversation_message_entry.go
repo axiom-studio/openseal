@@ -122,7 +122,10 @@ func renderConversationMessageHeader(message *models.ChannelMessage, attribution
 		}
 		pieces = append(pieces, strings.Join(nonEmptyStrings(via), " "))
 	}
-	if message.Provisional {
+	switch {
+	case message.IsLiveTurn():
+		pieces = append(pieces, SaidLive)
+	case message.Provisional:
 		// A call turn posted on a stable partial, before the speaker
 		// finished: what follows completes or corrects it.
 		pieces = append(pieces, StillTalking)
@@ -132,6 +135,10 @@ func renderConversationMessageHeader(message *models.ChannelMessage, attribution
 
 // StillTalking marks a message posted before its speaker finished.
 const StillTalking = "still talking, may be incomplete"
+
+// SaidLive marks a live turn whose words have not arrived: the person is
+// speaking to the Run's live session, which hears them itself.
+const SaidLive = "spoken live, the words are in the audio"
 
 func MessageTime(at time.Time) string {
 	return at.UTC().Format(conversationMessageTimeLayout)
@@ -151,9 +158,10 @@ func renderConversationMessageBody(message *models.ChannelMessage, attribution s
 		lines = append(lines, fmt.Sprintf("> Quoting %s: \"%s\"", who, quote.Excerpt))
 	}
 	content := message.Content
-	if strings.TrimSpace(content) != "" {
+	switch {
+	case strings.TrimSpace(content) != "":
 		lines = append(lines, content)
-	} else if message.BuilderParameters == nil {
+	case message.BuilderParameters == nil && !message.IsLiveTurn():
 		lines = append(lines, conversationMessageNoText)
 	}
 	lines = append(lines, renderCommandRun(message, commands)...)
@@ -339,4 +347,50 @@ func renderAgentBuilderParameters(parameters *models.AgentBuilderParameters) []s
 		lines = append(lines, "Started draft: "+strings.Join(parts, "; "))
 	}
 	return lines
+}
+
+// MessageEntrySessions reads and rewrites a message's user entry
+// (models.AgentSessionStore).
+type MessageEntrySessions interface {
+	ListAgentSessionEntries(ctx context.Context, filter models.SessionEntryFilter) ([]*models.SessionEntry, error)
+	ReviseUserEntry(ctx context.Context, req models.ReviseUserEntryRequest) (*models.SessionEntry, error)
+}
+
+// ReviseMessageEntry rewrites the text of message's user entry in the
+// session of run, when the Run has read the message: a live turn's words
+// arrive after its Run started, and later Runs read the session. The entry's
+// other parts are kept; a live turn carries no files.
+func ReviseMessageEntry(ctx context.Context, sessions MessageEntrySessions, run *models.AgentRun, message *models.ChannelMessage, now time.Time) error {
+	if run.SessionID == "" {
+		return nil
+	}
+	// The entry's id is the ingesting Run's; its source key is the message's.
+	entries, err := sessions.ListAgentSessionEntries(ctx, models.SessionEntryFilter{
+		Scope: run.Scope, SessionID: run.SessionID, SourceKey: models.ChannelMessageSourceKey(message.ID),
+		Types: []models.SessionEntryType{models.SessionEntryUser}, Limit: 1,
+	})
+	if err != nil {
+		return err
+	}
+	if len(entries) == 0 {
+		// Not read yet: the Run reads the message with its words.
+		return nil
+	}
+	entry := entries[0]
+	if entry.User == nil || len(entry.User.Content) == 0 {
+		return fmt.Errorf("%w: entry %s is not a message entry", models.ErrInvalidSessionEntry, entry.ID)
+	}
+	text := renderConversationMessageBody(message, conversationMessageAttribution(message, nil, false), nil, nil)
+	if entry.User.Content[0].Text == text {
+		return nil
+	}
+	content := models.CloneContentParts(entry.User.Content)
+	content[0].Text = text
+	revised := models.CloneSessionEntry(entry)
+	revised.User.Content = content
+	_, err = sessions.ReviseUserEntry(ctx, models.ReviseUserEntryRequest{
+		Scope: run.Scope, EntryID: entry.ID, ExpectedRevision: entry.Revision, Content: content,
+		Tokens: modelstep.EstimateEntryTokens(revised), Now: now,
+	})
+	return err
 }

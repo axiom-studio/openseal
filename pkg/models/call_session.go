@@ -228,8 +228,10 @@ const (
 )
 
 type CallTurn struct {
-	Scope               Scope         `json:"scope"`
-	ConversationID      string        `json:"conversationId"`
+	Scope          Scope  `json:"scope"`
+	ConversationID string `json:"conversationId"`
+	// CallSessionID is the session the turn was said in; empty for a
+	// withdrawn live turn (ChannelMessage.IsLiveTurn), which no call holds.
 	CallSessionID       string        `json:"callSessionId"`
 	MessageID           string        `json:"messageId"`
 	State               CallTurnState `json:"state"`
@@ -245,10 +247,13 @@ func (t *CallTurn) Validate() error {
 	if err := t.Scope.Validate(); err != nil {
 		return err
 	}
-	for _, id := range []string{t.ConversationID, t.CallSessionID, t.MessageID} {
+	for _, id := range []string{t.ConversationID, t.MessageID} {
 		if !IsValidOpaqueIdentifier(id, 128) {
 			return fmt.Errorf("%w: turn ids must be portable", ErrInvalidCallSession)
 		}
+	}
+	if t.CallSessionID != "" && !IsValidOpaqueIdentifier(t.CallSessionID, 128) {
+		return fmt.Errorf("%w: turn ids must be portable", ErrInvalidCallSession)
 	}
 	if t.ReplacedByMessageID != "" && (t.State != CallTurnWithdrawn || !IsValidOpaqueIdentifier(t.ReplacedByMessageID, 128)) {
 		return fmt.Errorf("%w: only a withdrawn turn is replaced", ErrInvalidCallSession)

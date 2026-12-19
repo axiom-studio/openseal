@@ -430,7 +430,7 @@ func RunContextPerson(person Person, now time.Time) string {
 func RunContextMessage(in ContextInput, message *models.ChannelMessage, limit int) string {
 	attribution := conversationMessageAttribution(message, in.Session, in.Conversation.Owner.Type == models.OwnerTypeTeam)
 	content := strings.TrimSpace(message.Content)
-	if content == "" {
+	if content == "" && !message.IsLiveTurn() {
 		content = conversationMessageNoText
 	} else if len(content) > limit {
 		content = models.TruncateUTF8(content, limit) + "…"

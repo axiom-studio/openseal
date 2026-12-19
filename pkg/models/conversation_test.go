@@ -147,6 +147,45 @@ func TestChannelMessageLiveModel(t *testing.T) {
 	}
 }
 
+// A live turn has no words until its live session hears them; only a
+// person's provisional message with a live model may be posted empty.
+func TestChannelMessageLiveTurn(t *testing.T) {
+	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	message := func(mutate func(*ChannelMessage)) *ChannelMessage {
+		m := &ChannelMessage{
+			ID: "m_1", Scope: Scope{Kind: "tenant", ID: "1"}, ConversationID: "c_1", Sequence: 1,
+			Sender: ConversationParticipant{Type: ConversationParticipantUser, ID: "u_7"}, Intent: MessageIntentQuestion,
+			Audience: ConversationAudience{Kind: ConversationAudienceChannel}, SentFromComputerID: "computer-2",
+			RunMode: RunModeReflex, LiveModel: "openai/gpt-realtime-2.1", Provisional: true, CreatedAt: at,
+		}
+		mutate(m)
+		return m
+	}
+	live := message(func(*ChannelMessage) {})
+	if err := live.Validate(); err != nil || !live.IsLiveTurn() {
+		t.Fatalf("a person's live turn = %v, live %v", err, live.IsLiveTurn())
+	}
+	confirmed := message(func(m *ChannelMessage) { m.Content, m.Provisional, m.Revision = "open spotify", false, 4 })
+	if err := confirmed.Validate(); err != nil || confirmed.IsLiveTurn() {
+		t.Fatalf("a confirmed live turn = %v, live %v", err, confirmed.IsLiveTurn())
+	}
+	if posted := confirmed.AsPosted(); posted.Content != "" || !posted.Provisional || posted.Revision != 0 || confirmed.Content != "open spotify" {
+		t.Fatalf("as posted = %#v, the confirmed one = %#v", posted, confirmed)
+	}
+	for name, mutate := range map[string]func(*ChannelMessage){
+		"no live model":       func(m *ChannelMessage) { m.LiveModel, m.RunMode = "", "" },
+		"not provisional":     func(m *ChannelMessage) { m.Provisional = false },
+		"a negative revision": func(m *ChannelMessage) { m.Content, m.Revision = "hi", -1 },
+		"an Agent's provisional": func(m *ChannelMessage) {
+			m.Sender.Type, m.SentFromComputerID, m.RunMode, m.LiveModel, m.Content = ConversationParticipantAgent, "", "", "", "hi"
+		},
+	} {
+		if err := message(mutate).Validate(); !errors.Is(err, ErrInvalidConversation) {
+			t.Fatalf("%s = %v, want invalid", name, err)
+		}
+	}
+}
+
 // Only a person sends from a computer: their own message, or a host line
 // they started, such as a call's greeting.
 func TestChannelMessageSentFromComputer(t *testing.T) {

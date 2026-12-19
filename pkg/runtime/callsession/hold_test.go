@@ -45,6 +45,17 @@ func TestHoldForASettledMessageIsNone(t *testing.T) {
 	}
 }
 
+// A live turn's live session acts on the person's own voice: nothing waits
+// for its words.
+func TestHoldForALiveTurnIsNone(t *testing.T) {
+	trigger := provisionalTrigger()
+	trigger.CallSessionID, trigger.LiveModel = "", "openai/gpt-realtime"
+	trigger.Sender = models.ConversationParticipant{Type: models.ConversationParticipantUser, ID: "7"}
+	if hold := HoldFor(&turnStates{}, trigger); hold != nil {
+		t.Fatalf("hold = %#v, want none", hold)
+	}
+}
+
 func TestHoldWaitsForConfirmation(t *testing.T) {
 	states := &turnStates{state: models.CallTurnProvisional}
 	hold := HoldFor(states, provisionalTrigger())

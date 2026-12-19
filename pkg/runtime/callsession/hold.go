@@ -41,9 +41,11 @@ type TurnHold struct {
 }
 
 // HoldFor is the hold a Run answering trigger needs: a TurnHold for a
-// provisional turn, nil (act at once) for any other message.
+// provisional call turn, nil (act at once) for any other message. A live
+// turn is not held: its live session acts on the person's own voice, not on
+// a partial transcript that later words could correct.
 func HoldFor(turns CallTurnReader, trigger *models.ChannelMessage) agentrun.ActionHold {
-	if trigger == nil || !trigger.Provisional {
+	if trigger == nil || !trigger.Provisional || trigger.IsLiveTurn() {
 		return nil
 	}
 	return &TurnHold{turns: turns, scope: trigger.Scope, convID: trigger.ConversationID, turnID: trigger.ID, timeout: holdTimeout}
