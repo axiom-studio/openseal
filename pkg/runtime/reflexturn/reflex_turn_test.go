@@ -46,7 +46,8 @@ func TestReflexRulesAskForSilentSuccess(t *testing.T) {
 		"call finish in the same response",
 		"never with repeated screenshots or a fixed wait",
 		"one short line saying what stopped it",
-		"launcher",
+		"Open an app with launch",
+		"call launch and finish together, with no wait_for after it",
 		"wait_for",
 		"one act call",
 		"screenshot with text true",
@@ -92,10 +93,10 @@ func TestReflexRulesExplainTheStillTalkingMark(t *testing.T) {
 	}
 }
 
-// A Reflex Run works the screen with the pointer and keyboard only: no
-// commands, file operations, launch, read_screen, present or
+// A Reflex Run works the screen with the pointer and keyboard and opens
+// apps with launch: no commands, file operations, read_screen, present or
 // list_computers, wherever it was sent from.
-func TestReflexWorksTheScreenOnly(t *testing.T) {
+func TestReflexWorksTheScreenAndLaunches(t *testing.T) {
 	// A ModelAction's Name is its tool name, Action the Skill's action.
 	tool := func(action string) string { return "action_openseal_computer_" + action }
 	var actions []capability.ModelAction
@@ -104,7 +105,7 @@ func TestReflexWorksTheScreenOnly(t *testing.T) {
 	}
 	actions = append(actions, capability.ModelAction{SkillID: "openseal.other", Name: "action_openseal_other_act", Action: computer.Act})
 	var want []string
-	for _, action := range []string{computer.Screenshot, computer.Click, computer.Move, computer.Drag, computer.Scroll, computer.Type, computer.Key, computer.Act, "wait_for"} {
+	for _, action := range []string{computer.Screenshot, computer.Click, computer.Move, computer.Drag, computer.Scroll, computer.Type, computer.Key, computer.Launch, computer.Act, "wait_for"} {
 		want = append(want, tool(action))
 	}
 	for _, from := range []string{"computer-1", ""} {
@@ -118,7 +119,7 @@ func TestReflexWorksTheScreenOnly(t *testing.T) {
 			t.Errorf("sent from %q: actions = %v, want %v", from, got, sorted)
 		}
 	}
-	for _, gone := range []string{"&&", "xdg-open", "read_screen", "launch by its name"} {
+	for _, gone := range []string{"&&", "xdg-open", "read_screen"} {
 		if strings.Contains(sectionText, gone) {
 			t.Errorf("reflex rules still mention %q", gone)
 		}

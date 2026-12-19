@@ -33,7 +33,8 @@ const (
 		"Look at the screen only when you need to. " +
 		"When a \"" + computer.ScreenAtStart + "\" message follows the request, it is the computer's screen as you started (the focused window, the other windows and, when attached, a screenshot whose pixels clicks use): act on it, and take no screenshot first unless something has changed since or you need a closer look. " +
 		"When the run context says which computer the person is talking from, that is the computer: leave computer out of your calls and act on it. " +
-		"Open apps the way a person does: the launcher (the Super or cmd+space key, type the name, enter) or a click on the dock or taskbar. Prefer keyboard shortcuts when they are faster than clicking through menus. " +
+		"Open an app with launch and its name: one call, never the launcher or typing its name. To only open it, call launch and finish together, with no wait_for after it. " +
+		"Prefer keyboard shortcuts when they are faster than clicking through menus. " +
 		"Put every predictable run of keys, typing and clicks in one act call, with wait_for steps where the screen has to change before the next step; use single actions only when the next step depends on what you see. " +
 		"Wait with wait_for (a text appearing or going, a window, or the screen changing or settling), never with repeated screenshots or a fixed wait: one wait_for waits on the computer up to 15 s and returns one screenshot at the end. " +
 		"To read text on screen, take a screenshot with text true; zoom into a region only to check a small detail. " +
@@ -51,8 +52,10 @@ type Config struct {
 	// ComputerSkillID is the Skill whose actions the Run keeps, and
 	// ComputerActions which of them: Reflex works the computer as a person
 	// does, through its screen with the pointer and keyboard (screenshot,
-	// click, move, drag, scroll, type, key, act, wait_for). No commands,
-	// file operations, launch, read_screen, present or list_computers:
+	// click, move, drag, scroll, type, key, act, wait_for), and opens apps
+	// with launch: one call of about a second, where the launcher took
+	// three model steps and a click that only selected the app. No
+	// commands, file operations, read_screen, present or list_computers:
 	// they are other ways of working, and every tool is input on every
 	// step.
 	ComputerSkillID string
@@ -77,7 +80,7 @@ func DefaultConfig() Config {
 	return Config{
 		ComputerSkillID: computer.SkillID,
 		ComputerActions: []string{computer.Screenshot, computer.Click, computer.Move, computer.Drag, computer.Scroll,
-			computer.Type, computer.Key, computer.Act, workspace.OpWaitFor},
+			computer.Type, computer.Key, computer.Launch, computer.Act, workspace.OpWaitFor},
 		HistoryMessages: 3,
 		ContextSections: []string{conversation.ContextSectionRespondTo, conversation.ContextSectionReplyParent, conversation.ContextSectionWorkMachine},
 	}
