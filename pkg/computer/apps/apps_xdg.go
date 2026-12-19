@@ -107,8 +107,9 @@ func tryExec(program string) bool {
 }
 
 // exitedWithin is how long Launch watches the app start: one that exits
-// with an error by then failed to start.
-const exitedWithin = 400 * time.Millisecond
+// with an error by then failed to start. It is short, since the step waits
+// for it; an app that fails later shows no window.
+const exitedWithin = 150 * time.Millisecond
 
 // Launch starts the app from its desktop entry, as the app menu does, in
 // a session of its own. A terminal app opens in the terminal

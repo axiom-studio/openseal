@@ -34,10 +34,11 @@ func newLaunchScreen() (*screenControl, *fakeDesktop, *fakeApps) {
 	return newScreenControl(func() (Desktop, error) { return Desktop{Screen: fake, Apps: installed}, nil }, nil), fake, installed
 }
 
+// It returns once the app started, with no screenshot: the next look at
+// the screen waits for its window.
 func TestLaunchOpensTheAppNamed(t *testing.T) {
 	s, _, installed := newLaunchScreen()
-	no := false
-	result := desktopCall(t, s, workspace.OpLaunch, workspace.LaunchInput{App: "browser", Screenshot: &no})
+	result := desktopCall(t, s, workspace.OpLaunch, workspace.LaunchInput{App: "browser"})
 	if !result.OK {
 		t.Fatalf("launch: %+v", result.Error)
 	}
@@ -45,7 +46,7 @@ func TestLaunchOpensTheAppNamed(t *testing.T) {
 	if err := json.Unmarshal(result.Result, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !out.Success || out.Launched != "Firefox (Web Browser)" || strings.Join(installed.launched, ",") != "firefox" {
+	if !out.Success || out.Launched != "Firefox (Web Browser)" || strings.Join(installed.launched, ",") != "firefox" || out.ScreenshotResult != nil {
 		t.Fatalf("launch result = %s, launched %v", result.Result, installed.launched)
 	}
 }

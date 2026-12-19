@@ -350,7 +350,7 @@ func SkillDefinition() *skill.Definition {
 		switch {
 		case operation.Op == Screenshot:
 			action.Supersedes = &skill.ResultSupersession{KeyFields: keys, Group: ScreenGroup}
-		case workspace.DesktopOp(operation.Op) && !operation.Reads:
+		case workspace.DesktopOp(operation.Op) && workspace.DesktopOpShowsAfter(operation.Op):
 			action.Supersedes = &skill.ResultSupersession{KeyFields: keys, Group: ScreenGroup, ImagesOnly: true}
 		}
 		actions[operation.Op] = action

@@ -402,16 +402,13 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 		if err := decodeArgs(call, &in); err != nil {
 			return nil, err
 		}
+		// Started is done: the window shows when the app is ready, and the
+		// next look at the screen (or act's wait_for) waits for it.
 		launched, err := s.launch(ctx, in.App)
 		if err != nil {
 			return nil, err
 		}
-		if err := s.waitToShow(ctx, in.Screenshot); err != nil {
-			return nil, err
-		}
-		result := s.after(ctx, in.Screenshot)
-		result.Launched = launched
-		return result, nil
+		return workspace.DesktopActionResult{Success: true, Launched: launched}, nil
 	}
 	return nil, callError(bridge.ErrorFailed, fmt.Sprintf("This version of the bridge cannot run %q. Update the bridge on this computer and start it again.", call.Op))
 }

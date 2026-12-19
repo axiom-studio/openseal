@@ -58,6 +58,11 @@ var ActStepOps = []string{OpClick, OpMove, OpDrag, OpScroll, OpType, OpKey, OpLa
 // others move the pointer or type, and change the computer.
 func DesktopOpReads(op string) bool { return op == OpScreenshot || op == OpReadScreen }
 
+// DesktopOpShowsAfter reports whether op's result carries a screenshot of
+// the screen after it: every input action but launch, which returns once
+// the app started, before its window shows.
+func DesktopOpShowsAfter(op string) bool { return !DesktopOpReads(op) && op != OpLaunch }
+
 // DesktopOp reports whether op is a desktop operation.
 func DesktopOp(op string) bool {
 	for _, known := range DesktopOps {
@@ -107,9 +112,6 @@ const (
 	MaximumKeyRepeat = 50
 	// MaximumAppName bounds launch's app.
 	MaximumAppName = 200
-	// LaunchWaitMs is how long launch waits for the app to show before
-	// its screenshot.
-	LaunchWaitMs = 5000
 	// MaximumWaitMs bounds an act wait step. act itself takes any number
 	// of steps; its call's timeout grows with them.
 	MaximumWaitMs = 5000
@@ -295,8 +297,7 @@ type KeyInput struct {
 
 // LaunchInput is launch's input: the app, by its name.
 type LaunchInput struct {
-	App        string `json:"app"`
-	Screenshot *bool  `json:"screenshot,omitempty"`
+	App string `json:"app"`
 }
 
 // ActStep is one step of act: Op and the arguments of the action of that
@@ -516,7 +517,7 @@ func DesktopOperations(target MachineTarget) []MachineOperation {
 		}
 		operations = append(operations, MachineOperation{
 			Op: op, Reads: DesktopOpReads(op), Repeatable: !DesktopOpReads(op),
-			Description:  ComputerPreamble + desktopDescription(op) + description(!DesktopOpReads(op), afterSentence),
+			Description:  ComputerPreamble + desktopDescription(op) + description(DesktopOpShowsAfter(op), afterSentence),
 			InputSchema:  input,
 			OutputSchema: desktopOutputSchema(op),
 		})
@@ -595,7 +596,7 @@ func desktopDescription(op string) string {
 		return "Open an app installed on the person's computer by its name, such as kitty, Terminal, Google Chrome or Slack: one call instead of searching menus, shortcuts or commands. " +
 			"app may also be what the app is, such as terminal or browser, when only one installed app is that. " +
 			"An app that is already running usually comes to the front. When the name matches no app, or several, it fails and lists the installed apps it could mean: launch one of them by its name. " +
-			"It waits for the app to show before the screenshot. In act, a launch step doesn't wait: follow it with wait_for."
+			"It returns as soon as the app is started, without waiting for its window and without a screenshot: the next look at the screen shows it once it is up, and in act a wait_for of its window waits for it."
 	case OpAct:
 		return fmt.Sprintf("Do several steps on the person's screen in one go, in order: use it for steps you are sure of, such as click a field, type, press enter. "+
 			"It is much faster than a call per step. Calls in the same turn run at the same time, so steps that must happen in order go in one act. "+
@@ -632,7 +633,7 @@ func desktopInput(op string) map[string]interface{} {
 	}
 	var required []interface{}
 	properties := map[string]interface{}{}
-	if !DesktopOpReads(op) {
+	if DesktopOpShowsAfter(op) {
 		properties["screenshot"] = map[string]interface{}{"type": "boolean", "default": true,
 			"description": "Return a screenshot after it. Leave it out; false skips the picture."}
 	}
@@ -794,6 +795,9 @@ func desktopOutputSchema(op string) map[string]interface{} {
 			})},
 		})
 	}
+	if op == OpLaunch {
+		return object([]interface{}{"success"}, map[string]interface{}{"success": boolean, "launched": str})
+	}
 	// An input action's result: success, and the screenshot after it.
 	properties := map[string]interface{}{"success": boolean, "screenshotError": str, "screenNote": str}
 	for name, property := range desktopOutputSchema(OpScreenshot)["properties"].(map[string]interface{}) {
@@ -808,9 +812,6 @@ func desktopOutputSchema(op string) map[string]interface{} {
 	}
 	if op == OpClick {
 		properties["clicked"] = str
-	}
-	if op == OpLaunch {
-		properties["launched"] = str
 	}
 	return object([]interface{}{"success"}, properties)
 }

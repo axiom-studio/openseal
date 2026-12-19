@@ -151,9 +151,9 @@ func TestInputActionsOfferTheScreenshotAfterThem(t *testing.T) {
 		_, offered := properties["screenshot"]
 		output := operation.OutputSchema["properties"].(map[string]interface{})
 		_, returned := output["modelMedia"]
-		if operation.Reads {
-			if offered {
-				t.Errorf("%s only reads; it has no screenshot after it", operation.Op)
+		if !DesktopOpShowsAfter(operation.Op) {
+			if offered || returned && !operation.Reads {
+				t.Errorf("%s has no screenshot after it", operation.Op)
 			}
 			continue
 		}

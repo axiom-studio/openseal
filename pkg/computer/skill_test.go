@@ -267,7 +267,7 @@ func TestScreenshotIsModelMediaSupersededByDisplayAndView(t *testing.T) {
 		supersedes := SkillDefinition().Actions[name].Supersedes
 		switch {
 		case name == Screenshot:
-		case workspace.DesktopOp(name) && !Reads(name):
+		case workspace.DesktopOp(name) && workspace.DesktopOpShowsAfter(name):
 			if !keyed(supersedes) || supersedes.Group != ScreenGroup || !supersedes.ImagesOnly {
 				t.Errorf("%s supersedes = %+v, want only its picture, in the screen group", name, supersedes)
 			}
