@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/axiom-studio/openseal/pkg/models"
@@ -292,5 +293,28 @@ func TestImagesOnlyResultWithoutAnImageHidesNothing(t *testing.T) {
 	blind.Tool.Result.Content = blind.Tool.Result.Content[:1]
 	if superseded := supersededToolResults(p.path().Entries); len(superseded) != 0 {
 		t.Fatalf("superseded = %v; a result without a picture must not hide %s", superseded, shot.ID)
+	}
+}
+
+// An observation keeps its supersession key in a jsonb column, which
+// refuses NUL: the key holds none and is valid JSON.
+func TestSupersessionKeyIsStorableInJSONB(t *testing.T) {
+	key, ok := SupersessionKey(&snapshotSupersession, map[string]interface{}{"sessionId": "s1", "tab": 2})
+	if !ok {
+		t.Fatal("expected a key")
+	}
+	encoded, err := json.Marshal(models.UserEntry{SupersessionKey: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(key, "\x00") || strings.Contains(string(encoded), `\u0000`) {
+		t.Fatalf("key %q holds a NUL", key)
+	}
+	if !json.Valid([]byte(key)) {
+		t.Fatalf("key %q is not JSON", key)
+	}
+	other, _ := SupersessionKey(&snapshotSupersession, map[string]interface{}{"sessionId": "s1", "tab": 3})
+	if other == key {
+		t.Fatal("different tabs share a key")
 	}
 }

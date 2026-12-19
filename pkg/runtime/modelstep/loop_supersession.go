@@ -127,7 +127,14 @@ func rawSupersessionKey(supersession *models.ToolSupersession, output map[string
 	if len(values) == 0 {
 		return "", false
 	}
-	return supersession.Group + "\x00" + strings.Join(values, "\x00"), true
+	// The key is stored (UserEntry.SupersessionKey, a jsonb column in
+	// Postgres), so it is written as a JSON array: unambiguous, and never
+	// holding a NUL, which jsonb refuses.
+	group, err := json.Marshal(supersession.Group)
+	if err != nil {
+		return "", false
+	}
+	return "[" + string(group) + "," + strings.Join(values, ",") + "]", true
 }
 
 // supersededToolText is the one line a superseded result renders as.
