@@ -58,8 +58,8 @@ func TestDesktopOperationsDescribeCoordinatesForTheModel(t *testing.T) {
 		}
 	}
 	screenshot := operations[0]
-	if !strings.Contains(screenshot.Description, "scale") || !strings.Contains(screenshot.Description, "this picture's pixels") {
-		t.Errorf("screenshot must say its scale and that later coordinates are its pixels: %q", screenshot.Description)
+	if !strings.Contains(screenshot.Description, "sets the pixels every later x and y is in") {
+		t.Errorf("screenshot must say later coordinates are its pixels: %q", screenshot.Description)
 	}
 	required := screenshot.OutputSchema["required"].([]interface{})
 	for _, field := range []string{"width", "height", "scale", "modelMedia"} {
@@ -178,11 +178,11 @@ func TestInputActionsOfferTheScreenshotAfterThem(t *testing.T) {
 func TestRegionsAndCoordinatesStayInTheFullScreenshot(t *testing.T) {
 	operations := DesktopOperations(ComputerTarget("computer", map[string]interface{}{"type": "string"}))
 	screenshot := operations[0]
-	if !strings.Contains(screenshot.Description, "coordinates still refer to the full screenshot") {
-		t.Errorf("screenshot must say a region keeps coordinates in the full screenshot: %q", screenshot.Description)
+	if !strings.Contains(screenshot.Description, "x and y stay in the full screenshot's pixels") {
+		t.Errorf("screenshot must say a zoom keeps coordinates in the full screenshot: %q", screenshot.Description)
 	}
 	region := screenshot.InputSchema["properties"].(map[string]interface{})["region"].(map[string]interface{})
-	if description, _ := region["description"].(string); !strings.Contains(description, "last full screenshot") || !strings.Contains(description, "never a zoomed") {
+	if description, _ := region["description"].(string); !strings.Contains(description, "last full screenshot") || !strings.Contains(description, "never a zoom") {
 		t.Errorf("region must be in the full screenshot's pixels: %q", description)
 	}
 	view := screenshot.OutputSchema["properties"].(map[string]interface{})["view"].(map[string]interface{})
@@ -192,6 +192,14 @@ func TestRegionsAndCoordinatesStayInTheFullScreenshot(t *testing.T) {
 	for _, operation := range operations {
 		if strings.Contains(operation.Description, "last screenshot") {
 			t.Errorf("%s still names the last screenshot, which may be a zoom: %q", operation.Op, operation.Description)
+		}
+		properties := operation.InputSchema["properties"].(map[string]interface{})
+		if operation.Op == OpAct {
+			properties = properties["steps"].(map[string]interface{})["items"].(map[string]interface{})["properties"].(map[string]interface{})
+		}
+		_, takesX := properties["x"]
+		if _, ok := properties["region"]; takesX && !ok {
+			t.Errorf("%s takes x and y but no zoom's region", operation.Op)
 		}
 	}
 }

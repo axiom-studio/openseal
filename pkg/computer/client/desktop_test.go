@@ -135,7 +135,8 @@ func TestRegionScreenshotZoomsButCoordinatesStayFull(t *testing.T) {
 		t.Fatalf("region screenshot = %+v", shot)
 	}
 	if shot.View != workspace.ViewZoom || shot.Region == nil || *shot.Region != (workspace.Region{X: 100, Y: 100, Width: 200, Height: 100}) ||
-		!strings.Contains(shot.Note, "coordinates still refer to the full screen (1024×640)") {
+		!strings.Contains(shot.Note, "of the full 1024×640 screenshot; x and y stay in the full screenshot's pixels") ||
+		!strings.Contains(shot.Note, `(x 0–399, y 0–199) with "region": {"x": 100, "y": 100, "width": 200, "height": 100}`) {
 		t.Fatalf("region screenshot view = %q, region %+v, note %q", shot.View, shot.Region, shot.Note)
 	}
 	desktopCall(t, s, workspace.OpMove, map[string]any{"x": 0, "y": 0})
@@ -494,8 +495,9 @@ func TestReadingScreenshotIsLargerAndActionsStaySmall(t *testing.T) {
 	}
 	var shot workspace.ScreenshotResult
 	_ = json.Unmarshal(result.Result, &shot)
-	if shot.Width != workspace.ReadScreenshotEdge || shot.Height != 1000 || shot.View != workspace.ViewFull {
-		t.Fatalf("read screenshot = %dx%d scale %v view %s", shot.Width, shot.Height, shot.Scale, shot.View)
+	if shot.Width != workspace.ReadScreenshotEdge || shot.Height != 1000 || shot.View != workspace.ViewZoom ||
+		shot.Region == nil || *shot.Region != (workspace.Region{Width: 1024, Height: 640}) {
+		t.Fatalf("read screenshot = %dx%d scale %v view %s region %+v", shot.Width, shot.Height, shot.Scale, shot.View, shot.Region)
 	}
 	result = desktopCall(t, s, workspace.OpScreenshot, map[string]any{"purpose": workspace.PurposeRead, "maxWidth": 4096, "maxHeight": 4096})
 	_ = json.Unmarshal(result.Result, &shot)
@@ -533,8 +535,8 @@ func newFakeScreenWithOCR(ocr *fakeOCR) *screenControl {
 }
 
 // A screenshot with text recognizes the screen at its full resolution,
-// sends a smaller picture and places each line in that picture's pixels,
-// for a region too.
+// sends a zoom and places each line in the pixels of the full screenshot
+// input actions answer with, for a region too.
 func TestScreenshotWithTextReturnsLinesInFullScreenshotPixels(t *testing.T) {
 	ocr := &fakeOCR{lines: []desktop.TextLine{{Text: "Ranjan: prod is down", Bounds: image.Rect(200, 100, 600, 140)}}}
 	s := newFakeScreenWithOCR(ocr)
@@ -547,7 +549,7 @@ func TestScreenshotWithTextReturnsLinesInFullScreenshotPixels(t *testing.T) {
 	if ocr.sizes[0] != image.Pt(2048, 1280) || shot.Width != workspace.ReadScreenshotEdge {
 		t.Fatalf("recognized %v, picture %dx%d; want text read at full resolution, a %d-wide picture", ocr.sizes, shot.Width, shot.Height, workspace.ReadScreenshotEdge)
 	}
-	if len(shot.Lines) != 1 || shot.Lines[0] != (workspace.ScreenTextLine{Text: "Ranjan: prod is down", X: 312, Y: 93, Width: 313, Height: 31}) {
+	if len(shot.Lines) != 1 || shot.Lines[0] != (workspace.ScreenTextLine{Text: "Ranjan: prod is down", X: 200, Y: 60, Width: 200, Height: 20}) {
 		t.Fatalf("lines = %+v", shot.Lines)
 	}
 	// A 1024-wide screenshot, then a region of it: the region's picture
@@ -636,5 +638,83 @@ func TestInputProgressOfAChangedScreen(t *testing.T) {
 	unchanged := workspace.DesktopActionResult{Success: true, ScreenNote: workspace.ScreenUnchanged}
 	if got := inputProgress(bridge.Call{Op: workspace.OpClick}, unchanged); got != capability.ResultProgressNone {
 		t.Errorf("unchanged click = %q", got)
+	}
+}
+
+// A picture taken to read is a zoom: the space x and y are in stays the
+// full screenshot input actions answer with, so a point read off the
+// larger picture is refused rather than landing elsewhere. Run
+// b1117a40 clicked 1371,142 after a 1600-wide read and 892,173 (meant in
+// 1024-wide pixels) after another, on a space that flipped between them.
+func TestReadingScreenshotKeepsTheSpaceOfActions(t *testing.T) {
+	s, fake := newFakeScreen()
+	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	desktopCall(t, s, workspace.OpScreenshot, map[string]any{"purpose": workspace.PurposeRead})
+	result := desktopCall(t, s, workspace.OpClick, map[string]any{"x": 1371, "y": 142})
+	if result.OK || !strings.Contains(result.Error.Message, "1371,142 is outside the full screenshot, which is 1024×640 pixels: x must be 0–1023 and y 0–639") {
+		t.Fatalf("click past the full screenshot = %+v", result)
+	}
+	desktopCall(t, s, workspace.OpScreenshot, map[string]any{"purpose": workspace.PurposeRead})
+	if result := desktopCall(t, s, workspace.OpClick, map[string]any{"x": 892, "y": 173, "screenshot": false}); !result.OK {
+		t.Fatalf("click = %+v", result.Error)
+	}
+	fake.took(t, "move 1785,347", "button 0 true 1", "button 0 false 1")
+
+	// A read of another display makes that display's full screenshot the
+	// space, at the size actions answer with.
+	result = desktopCall(t, s, workspace.OpScreenshot, map[string]any{"purpose": workspace.PurposeRead, "display": 1})
+	var shot workspace.ScreenshotResult
+	_ = json.Unmarshal(result.Result, &shot)
+	if shot.View != workspace.ViewZoom || shot.Display != 1 || *shot.Region != (workspace.Region{Width: 1024, Height: 576}) {
+		t.Fatalf("read of display 1 = %s", result.Result)
+	}
+	desktopCall(t, s, workspace.OpMove, map[string]any{"x": 0, "y": 0, "screenshot": false})
+	fake.took(t, "move 2048,0")
+}
+
+// A pointer call that names a zoom's region takes x and y in the zoom's
+// pixels, and maps them back onto the screen: zoom-to-click.
+func TestPointingInAZoomMapsBackToTheScreen(t *testing.T) {
+	s, fake := newFakeScreen()
+	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	region := map[string]any{"x": 100, "y": 100, "width": 20, "height": 10}
+	result := desktopCall(t, s, workspace.OpScreenshot, map[string]any{"region": region, "purpose": workspace.PurposeRead})
+	var shot workspace.ScreenshotResult
+	_ = json.Unmarshal(result.Result, &shot)
+	// 20×10 full pixels are 40×20 screen pixels, captured at their own size.
+	if shot.Width != 40 || shot.Height != 20 {
+		t.Fatalf("zoom = %dx%d", shot.Width, shot.Height)
+	}
+	if result := desktopCall(t, s, workspace.OpClick, map[string]any{"region": region, "x": 39, "y": 0, "screenshot": false}); !result.OK {
+		t.Fatalf("click in zoom = %+v", result.Error)
+	}
+	fake.took(t, "move 239,200", "button 0 true 1", "button 0 false 1")
+
+	result = desktopCall(t, s, workspace.OpAct, map[string]any{"screenshot": false, "steps": []map[string]any{
+		{"op": "drag", "region": region, "x": 0, "y": 0, "toX": 39, "toY": 19},
+	}})
+	if !result.OK || fake.events[0] != "move 200,200" || fake.events[len(fake.events)-2] != "move 239,219" {
+		t.Fatalf("drag in zoom = %+v, events %v", result, fake.events)
+	}
+	fake.events = nil
+
+	if result := desktopCall(t, s, workspace.OpClick, map[string]any{"region": region, "x": 40, "y": 0}); result.OK ||
+		!strings.Contains(result.Error.Message, "40,0 is outside that zoom, which is 40×20 pixels: x must be 0–39 and y 0–19") {
+		t.Fatalf("click past the zoom = %+v", result)
+	}
+	other := map[string]any{"x": 0, "y": 0, "width": 20, "height": 10}
+	if result := desktopCall(t, s, workspace.OpMove, map[string]any{"region": other, "x": 1, "y": 1}); result.OK ||
+		!strings.Contains(result.Error.Message, "no zoom of region x 0, y 0, width 20, height 10") {
+		t.Fatalf("move in a region never zoomed = %+v", result)
+	}
+	if result := desktopCall(t, s, workspace.OpClick, map[string]any{"region": region, "target": map[string]any{"text": "OK"}}); result.OK {
+		t.Fatal("region with a target must be refused")
+	}
+
+	// A full screenshot of another size makes a new space: the zoom's
+	// region meant a part of the old one.
+	desktopCall(t, s, workspace.OpScreenshot, map[string]any{"maxWidth": 512})
+	if result := desktopCall(t, s, workspace.OpClick, map[string]any{"region": region, "x": 1, "y": 1}); result.OK {
+		t.Fatal("a zoom of an earlier full screenshot must be refused")
 	}
 }

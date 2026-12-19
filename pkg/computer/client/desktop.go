@@ -147,8 +147,9 @@ type Desktop struct {
 // computer's screen, one at a time: there is one pointer. It opens the
 // desktop on first use, and again after a failed open (the person may log
 // in to the desktop later), and keeps the last full screenshot's view, so
-// the x and y of later calls are read in that screenshot's pixels. A
-// region screenshot is only a zoomed picture: it leaves the view alone.
+// the x and y of later calls are read in that screenshot's pixels. A zoom
+// (a region, or a screenshot taken to read) leaves the view alone: x and y
+// are read in a zoom's pixels only when a call names its region.
 type screenControl struct {
 	open    func() (Desktop, error)
 	confirm Confirmer
@@ -159,9 +160,11 @@ type screenControl struct {
 	mu      sync.Mutex
 	opened  bool
 	desktop Desktop
-	// view is the last full screenshot's; region screenshots never
-	// replace it.
+	// view is the last full screenshot's; zooms never replace it.
 	view *view
+	// zooms are the zooms taken of view, by the region of it they show,
+	// so a call can give x and y in a zoom's pixels (zoomed).
+	zooms map[workspace.Region]view
 	// shotSize is the maxWidth and maxHeight the last whole-display
 	// screenshot asked for (0 for the default); the screenshot after an
 	// input action is taken at the same size.
@@ -220,12 +223,13 @@ type view struct {
 // scale is how many screen points one screenshot pixel covers.
 func (v view) scale() float64 { return float64(v.area.Dx()) / float64(v.width) }
 
-// toScreen is the screen point under pixel x,y of the screenshot: the
-// centre of the area that pixel shows.
-func (v view) toScreen(x, y int) (image.Point, error) {
+// toScreen is the screen point under pixel x,y of the picture: the centre
+// of the area that pixel shows. what names the picture in the error of a
+// point outside it.
+func (v view) toScreen(x, y int, what string) (image.Point, error) {
 	if x < 0 || y < 0 || x >= v.width || y >= v.height {
-		return image.Point{}, callError(bridge.ErrorFailed, fmt.Sprintf("%d,%d is outside the full screenshot, which is %d×%d pixels; x must be 0–%d and y 0–%d (coordinates are never in a zoomed region's pixels).",
-			x, y, v.width, v.height, v.width-1, v.height-1))
+		return image.Point{}, callError(bridge.ErrorFailed, fmt.Sprintf("%d,%d is outside %s, which is %d×%d pixels: x must be 0–%d and y 0–%d.",
+			x, y, what, v.width, v.height, v.width-1, v.height-1))
 	}
 	return image.Pt(
 		v.area.Min.X+int(math.Floor((float64(x)+0.5)*float64(v.area.Dx())/float64(v.width))),
@@ -264,10 +268,37 @@ func (s *screenControl) current(ctx context.Context) (view, error) {
 	if len(displays) == 0 {
 		return view{}, errors.New("this computer reports no display")
 	}
-	area := displays[0].Bounds
-	width, height := fit(area.Size(), workspace.DefaultScreenshotWidth, workspace.DefaultScreenshotHeight)
-	s.view = &view{area: area, width: width, height: height}
-	return *s.view, nil
+	return s.see(s.actView(displays[0].Bounds, 0)), nil
+}
+
+// actView is the view a full screenshot of a display has: at the size the
+// last one asked for, or the default.
+func (s *screenControl) actView(area image.Rectangle, display int) view {
+	maxWidth := bounded(s.shotSize.X, workspace.DefaultScreenshotWidth, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
+	maxHeight := bounded(s.shotSize.Y, workspace.DefaultScreenshotHeight, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
+	width, height := fit(area.Size(), maxWidth, maxHeight)
+	return view{area: area, width: width, height: height, display: display}
+}
+
+// see makes shown the view x and y are in. The zooms of another view are
+// forgotten: their regions are in its pixels.
+func (s *screenControl) see(shown view) view {
+	if s.view == nil || *s.view != shown {
+		s.zooms = nil
+	}
+	s.view = &shown
+	return shown
+}
+
+// maxZooms bounds the zooms kept of one full screenshot.
+const maxZooms = 16
+
+// zoomed notes a zoom of region of the full screenshot, showing shown.
+func (s *screenControl) zoomed(region workspace.Region, shown view) {
+	if s.zooms == nil || len(s.zooms) >= maxZooms {
+		s.zooms = map[workspace.Region]view{}
+	}
+	s.zooms[region] = shown
 }
 
 // execute runs one desktop operation.
@@ -587,6 +618,9 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 	}
 	var area image.Rectangle
 	var full view
+	// zoom is the region of the full screenshot a zoom shows; nil for a
+	// full screenshot, which x and y are then in.
+	var zoom *workspace.Region
 	index := 0
 	switch {
 	case in.Region != nil && in.Display != nil:
@@ -598,7 +632,7 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 		if area, err = full.region(*in.Region); err != nil {
 			return workspace.ScreenshotResult{}, fingerprint{}, err
 		}
-		index = full.display
+		index, zoom = full.display, in.Region
 	default:
 		if in.Display != nil {
 			index = *in.Display
@@ -607,6 +641,20 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 			return workspace.ScreenshotResult{}, fingerprint{}, callError(bridge.ErrorFailed, fmt.Sprintf("This computer has %d display(s), numbered 0–%d.", len(displays), len(displays)-1))
 		}
 		area = displays[index].Bounds
+		if in.Reading() {
+			// A picture to read is larger than the ones input actions
+			// answer with. Were it full, x and y would switch between its
+			// pixels and theirs from one call to the next, and models carry
+			// a point over from the picture before: it is a zoom of the
+			// whole display instead.
+			if full, err = s.current(ctx); err != nil {
+				return workspace.ScreenshotResult{}, fingerprint{}, err
+			}
+			if full.display != index || full.area != area {
+				full = s.see(s.actView(area, index))
+			}
+			zoom = &workspace.Region{Width: full.width, Height: full.height}
+		}
 	}
 	if in.Purpose != "" && in.Purpose != workspace.PurposeAct && in.Purpose != workspace.PurposeRead {
 		return workspace.ScreenshotResult{}, fingerprint{}, callError(bridge.ErrorFailed, "purpose must be act or read.")
@@ -678,11 +726,12 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 		View:       workspace.ViewFull,
 		Note:       fullNote(width, height),
 	}
-	if in.Region != nil {
-		region := *in.Region
-		result.View, result.Region, result.Note = workspace.ViewZoom, &region, zoomNote(region, full)
+	if zoom != nil {
+		region := *zoom
+		result.View, result.Region, result.Note = workspace.ViewZoom, &region, zoomNote(region, full, shown)
+		s.zoomed(region, shown)
 	} else {
-		s.view, full = &shown, shown
+		full = s.see(shown)
 	}
 	if in.Text {
 		if sharp == nil {
@@ -700,15 +749,16 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 
 // fullNote says what a full screenshot's pixels are for.
 func fullNote(width, height int) string {
-	return fmt.Sprintf("click, move, drag, scroll, act steps and screenshot regions take x 0–%d and y 0–%d in this screenshot's pixels until the next full screenshot.", width-1, height-1)
+	return fmt.Sprintf("x and y everywhere (click, move, drag, scroll, act steps, regions, positions in results) are this screenshot's pixels, x 0–%d and y 0–%d, until the next full screenshot.", width-1, height-1)
 }
 
-// zoomNote says a region screenshot is only a closer look: coordinates
-// stay in the full screenshot it was taken from.
-func zoomNote(region workspace.Region, full view) string {
-	return fmt.Sprintf("Zoomed view of x %d–%d, y %d–%d of the full screenshot; coordinates still refer to the full screen (%d×%d): "+
-		"click, move, drag, scroll, act steps and regions use the full screenshot's pixels, not this picture's.",
-		region.X, region.X+region.Width-1, region.Y, region.Y+region.Height-1, full.width, full.height)
+// zoomNote says how a zoom maps onto the full screenshot x and y are in,
+// and how to point at what it shows in its own pixels.
+func zoomNote(region workspace.Region, full, shown view) string {
+	return fmt.Sprintf("Zoom of x %d–%d, y %d–%d of the full %d×%d screenshot; x and y stay in the full screenshot's pixels. "+
+		`To point at something in this picture instead, give its pixels here (x 0–%d, y 0–%d) with "region": {"x": %d, "y": %d, "width": %d, "height": %d}.`,
+		region.X, region.X+region.Width-1, region.Y, region.Y+region.Height-1, full.width, full.height,
+		shown.width-1, shown.height-1, region.X, region.Y, region.Width, region.Height)
 }
 
 // scaleTo is picture at width × height. A picture already that size is
@@ -898,8 +948,9 @@ func settle(ctx context.Context, wait time.Duration) error {
 	}
 }
 
-// point is the screen point under x,y of the last full screenshot.
-func (s *screenControl) point(ctx context.Context, x, y *int) (image.Point, error) {
+// point is the screen point under x,y of the last full screenshot, or of
+// the zoom of region when one is given.
+func (s *screenControl) point(ctx context.Context, region *workspace.Region, x, y *int) (image.Point, error) {
 	if x == nil || y == nil {
 		return image.Point{}, callError(bridge.ErrorFailed, "x and y are required.")
 	}
@@ -907,7 +958,16 @@ func (s *screenControl) point(ctx context.Context, x, y *int) (image.Point, erro
 	if err != nil {
 		return image.Point{}, err
 	}
-	return shown.toScreen(*x, *y)
+	if region == nil {
+		return shown.toScreen(*x, *y, "the full screenshot")
+	}
+	zoom, ok := s.zooms[*region]
+	if !ok {
+		return image.Point{}, callError(bridge.ErrorFailed, fmt.Sprintf(
+			"There is no zoom of region x %d, y %d, width %d, height %d since the last full screenshot: copy region from a zoom's result, or leave it out to use the full screenshot's pixels.",
+			region.X, region.Y, region.Width, region.Height))
+	}
+	return zoom.toScreen(*x, *y, "that zoom")
 }
 
 func button(name string) (desktop.Button, error) {
@@ -949,7 +1009,7 @@ func (s *screenControl) click(ctx context.Context, in workspace.PointerInput) (c
 		return "", err
 	}
 	if in.Target != nil {
-		if in.X != nil || in.Y != nil {
+		if in.X != nil || in.Y != nil || in.Region != nil {
 			return "", callError(bridge.ErrorFailed, "Give target or x and y, not both.")
 		}
 		found, clicked, err := s.locate(ctx, *in.Target)
@@ -958,7 +1018,7 @@ func (s *screenControl) click(ctx context.Context, in workspace.PointerInput) (c
 		}
 		return clicked, s.clickElement(ctx, in, which, found)
 	}
-	at, err := s.point(ctx, in.X, in.Y)
+	at, err := s.point(ctx, in.Region, in.X, in.Y)
 	if err != nil {
 		return "", err
 	}
@@ -1047,7 +1107,7 @@ func clickSummary(in workspace.PointerInput, clicks int) string {
 // there, since what hovering opens closes when it leaves. The next action
 // that borrows the pointer puts it back where the person had it.
 func (s *screenControl) move(ctx context.Context, in workspace.PointerInput) error {
-	at, err := s.point(ctx, in.X, in.Y)
+	at, err := s.point(ctx, in.Region, in.X, in.Y)
 	if err != nil {
 		return err
 	}
@@ -1066,11 +1126,11 @@ func (s *screenControl) move(ctx context.Context, in workspace.PointerInput) err
 const dragSteps = 12
 
 func (s *screenControl) drag(ctx context.Context, in workspace.PointerInput) error {
-	from, err := s.point(ctx, in.X, in.Y)
+	from, err := s.point(ctx, in.Region, in.X, in.Y)
 	if err != nil {
 		return err
 	}
-	to, err := s.point(ctx, &in.ToX, &in.ToY)
+	to, err := s.point(ctx, in.Region, &in.ToX, &in.ToY)
 	if err != nil {
 		return err
 	}
@@ -1101,7 +1161,7 @@ func (s *screenControl) drag(ctx context.Context, in workspace.PointerInput) err
 }
 
 func (s *screenControl) scroll(ctx context.Context, in workspace.PointerInput) error {
-	at, err := s.point(ctx, in.X, in.Y)
+	at, err := s.point(ctx, in.Region, in.X, in.Y)
 	if err != nil {
 		return err
 	}

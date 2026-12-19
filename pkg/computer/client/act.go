@@ -73,12 +73,12 @@ func (s *screenControl) step(ctx context.Context, step workspace.ActStep) error 
 }
 
 // checkStep finds what would make a step fail before any step runs: an
-// unknown op, a point outside the last full screenshot, a missing or unknown
+// unknown op, a point outside its picture, a missing or unknown
 // argument.
 func (s *screenControl) checkStep(ctx context.Context, step workspace.ActStep) error {
 	points := func(coordinates ...*int) error {
 		for i := 0; i < len(coordinates); i += 2 {
-			if _, err := s.point(ctx, coordinates[i], coordinates[i+1]); err != nil {
+			if _, err := s.point(ctx, step.Region, coordinates[i], coordinates[i+1]); err != nil {
 				return err
 			}
 		}
@@ -100,7 +100,7 @@ func (s *screenControl) checkStep(ctx context.Context, step workspace.ActStep) e
 		// A target is found when its step runs: earlier steps change
 		// the screen.
 		if step.Target != nil {
-			if step.X != nil || step.Y != nil {
+			if step.X != nil || step.Y != nil || step.Region != nil {
 				return callError(bridge.ErrorFailed, "Give target or x and y, not both.")
 			}
 			return checkTarget(*step.Target)

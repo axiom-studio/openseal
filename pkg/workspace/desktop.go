@@ -12,12 +12,15 @@ import (
 // skill, through the bridge); a chat's secure VM has no screen. Like the
 // machine operations they are defined once here: names, inputs, results.
 //
-// Coordinates are always in the pixels of the last full screenshot (of a
-// whole display): screenshot states its size and scale, and click, move,
-// drag, scroll, act's steps and a screenshot's region take x and y in that
-// picture. A region screenshot is a zoomed picture for reading; it never
-// becomes the space coordinates are in, so a model that zooms twice still
-// clicks where the full screenshot showed. A click (and act's click
+// Coordinates are in the pixels of the last full screenshot (of a whole
+// display, at the size input actions answer with): click, move, drag,
+// scroll, act's steps and a screenshot's region take x and y in that
+// picture, and every position a result reports (text lines, elements) is
+// in it. A region screenshot, and one taken to read, is a zoom: a sharper
+// picture that never becomes the space coordinates are in, so a model that
+// zooms twice still clicks where the full screenshot showed. To point at
+// a small target it saw in a zoom, a pointer call names the zoom's region
+// and gives x and y in the zoom's pixels. A click (and act's click
 // steps) may instead name an element by its text (Target), which the
 // computer finds in the accessibility tree. read_screen reports where
 // elements are in the same pixels, so the model can act on the tree
@@ -287,12 +290,13 @@ func RoleMatches(role, asked string) bool {
 const MaximumTargetRole = 64
 
 // PointerInput is the input of click, move, drag and scroll: a point in the
-// last full screenshot's pixels, or for click an element Target, and what
-// to do there. Screenshot false, here and in TypeInput and KeyInput, leaves
-// out the screenshot after it.
+// last full screenshot's pixels (in a zoom's when Region names it), or for
+// click an element Target, and what to do there. Screenshot false, here and
+// in TypeInput and KeyInput, leaves out the screenshot after it.
 type PointerInput struct {
 	X         *int     `json:"x,omitempty"`
 	Y         *int     `json:"y,omitempty"`
+	Region    *Region  `json:"region,omitempty"`
 	Target    *Target  `json:"target,omitempty"`
 	ToX       int      `json:"toX"`
 	ToY       int      `json:"toY"`
@@ -331,6 +335,7 @@ type ActStep struct {
 	Op            string   `json:"op"`
 	X             *int     `json:"x,omitempty"`
 	Y             *int     `json:"y,omitempty"`
+	Region        *Region  `json:"region,omitempty"`
 	Target        *Target  `json:"target,omitempty"`
 	ToX           int      `json:"toX"`
 	ToY           int      `json:"toY"`
@@ -355,7 +360,7 @@ type ActStep struct {
 
 // Pointer is the step as click, move, drag or scroll take it.
 func (s ActStep) Pointer() PointerInput {
-	return PointerInput{X: s.X, Y: s.Y, Target: s.Target, ToX: s.ToX, ToY: s.ToY, Button: s.Button, Clicks: s.Clicks, Modifiers: s.Modifiers,
+	return PointerInput{X: s.X, Y: s.Y, Region: s.Region, Target: s.Target, ToX: s.ToX, ToY: s.ToY, Button: s.Button, Clicks: s.Clicks, Modifiers: s.Modifiers,
 		Direction: s.Direction, Amount: s.Amount, Consequential: s.Consequential}
 }
 
@@ -410,8 +415,9 @@ type Display struct {
 // sees, not text it reads. Width and Height are its pixels and Scale how
 // many screen points one of its pixels covers. View is ViewFull for a
 // whole display, whose pixels are the space every later x and y is in, or
-// ViewZoom for a region, which is not: Region is then the part of the full
-// screenshot it shows, in that screenshot's pixels.
+// ViewZoom for a region or a picture taken to read, which is not: Region is
+// then the part of the full screenshot it shows, in that screenshot's
+// pixels, and what a pointer call names to give x and y in the zoom's.
 type ScreenshotResult struct {
 	ModelMedia ModelMedia `json:"modelMedia"`
 	Width      int        `json:"width"`
@@ -568,7 +574,7 @@ func consequentialProperty() map[string]interface{} {
 const targetSentence = "Prefer target when the app has an accessibility tree: {\"text\": \"Followers\", \"role\": \"link\"} clicks the element with that name or value (exact before contains, focused window first), needs no coordinates and survives the page moving. " +
 	"Several matches fail and list them: add role or text. Without a tree it fails: use x and y (also for canvases, images, maps). "
 
-const pointSentence = "x and y are pixels of the last full screenshot (never a zoomed region), or an element's centre from read_screen. "
+const pointSentence = "x and y are pixels of the last full screenshot, or of a zoom when you also pass that zoom's region. "
 
 // ReadingRule is how a model reads what is on a screen, in the desktop
 // operations' descriptions and the prompts of Runs that use a computer:
@@ -589,10 +595,11 @@ func description(add bool, text string) string {
 func desktopDescription(op string) string {
 	switch op {
 	case OpScreenshot:
-		return "See the person's screen: a picture of a display, scaled to fit maxWidth × maxHeight, with its width, height and scale. " +
-			"Later x and y (clicks, act steps, regions) are in this picture's pixels until the next full screenshot. " +
+		return "See the person's screen: a picture of a display, scaled to fit maxWidth × maxHeight. " +
+			"A full screenshot (view full) sets the pixels every later x and y is in, until the next one. " +
 			ReadingRule + " purpose read is sharp enough to read without zooming. " +
-			"A region of the full screenshot is captured again in more detail (view zoom); coordinates still refer to the full screenshot."
+			"purpose read, text and region return a zoom (view zoom), a sharper picture: x and y stay in the full screenshot's pixels. " +
+			"For a small target, zoom with a region around it, then click it with that region and x, y read off the zoom."
 	case OpReadScreen:
 		return "Read the screen as text from the accessibility tree of the focused window (scope screen: every window). " +
 			fmt.Sprintf("text is the visible text in reading order, a line per element ending in its centre @x,y, at most %d KB; ", ScreenTextLimit>>10) +
@@ -655,6 +662,10 @@ func desktopInput(op string) map[string]interface{} {
 	coordinate := func(string) map[string]interface{} { return integer(0, 100000, "") }
 	var required []interface{}
 	properties := map[string]interface{}{}
+	switch op {
+	case OpClick, OpMove, OpDrag, OpScroll:
+		properties["region"] = regionSchema(zoomRegion)
+	}
 	if DesktopOpShowsAfter(op) && op != OpWaitFor {
 		properties["screenshot"] = map[string]interface{}{"type": "boolean", "default": true,
 			"description": "false skips the picture after it, between steps that need none."}
@@ -662,13 +673,7 @@ func desktopInput(op string) map[string]interface{} {
 	switch op {
 	case OpScreenshot:
 		properties["display"] = integer(0, MaximumDisplays-1, "Which display to capture, by index from displays; 0, the main display, when left out. Not with region.")
-		properties["region"] = map[string]interface{}{"type": "object", "additionalProperties": false,
-			"required": []interface{}{"x", "y", "width", "height"},
-			"properties": map[string]interface{}{
-				"x": integer(0, 100000, ""), "y": integer(0, 100000, ""),
-				"width": integer(1, 100000, ""), "height": integer(1, 100000, ""),
-			},
-			"description": "Part of the last full screenshot, in its pixels (never a zoomed picture's), to capture again in more detail."}
+		properties["region"] = regionSchema("Part of the last full screenshot, in its pixels (never a zoom's), to see sharper.")
 		purpose := enum(PurposeAct, PurposeRead)
 		purpose["default"] = PurposeAct
 		purpose["description"] = fmt.Sprintf("act: a quick picture to see where things are. read: larger (up to %d px) and sharper, to read text without zooming.", ReadScreenshotEdge)
@@ -746,6 +751,7 @@ func actStepSchema(integer func(int, int, string) map[string]interface{}, enum f
 		"target":        targetSchema("click: the element to click. type: the field to click first. wait_for: what to wait for."),
 		"x":             coordinate(""),
 		"y":             coordinate(""),
+		"region":        regionSchema(zoomRegion),
 		"toX":           coordinate(""),
 		"toY":           coordinate(""),
 		"button":        button,
@@ -780,6 +786,20 @@ func waitForProperties(integer func(int, int, string) map[string]interface{}, en
 		"until":     until,
 		"timeoutMs": integer(1, MaximumWaitForMs, ""),
 	}
+}
+
+// zoomRegion describes a pointer call's region.
+const zoomRegion = "Only to point at what a zoom shows: that zoom's region, copied from its result; x and y (and toX, toY) are then the zoom's pixels."
+
+// regionSchema is a Region's schema.
+func regionSchema(description string) map[string]interface{} {
+	integer := func(minimum int) map[string]interface{} {
+		return map[string]interface{}{"type": "integer", "minimum": minimum, "maximum": 100000}
+	}
+	return map[string]interface{}{"type": "object", "additionalProperties": false,
+		"required":    []interface{}{"x", "y", "width", "height"},
+		"properties":  map[string]interface{}{"x": integer(0), "y": integer(0), "width": integer(1), "height": integer(1)},
+		"description": description}
 }
 
 // targetSchema is a Target's schema.
