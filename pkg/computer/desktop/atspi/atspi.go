@@ -92,26 +92,47 @@ type reader struct {
 // set). placer places elements on the screen: OnScreen on X11, one that
 // asks the compositor on Wayland, nil where nothing can, so no node
 // claims a position it does not have.
+//
+// Each read connects to the accessibility bus afresh, and connects once
+// more when the bus drops the connection before the read gets its first
+// answer: the bus may have restarted since the address was handed out.
 func Read(ctx context.Context, screen bool, maxNodes int, placer Placer) (desktop.Tree, error) {
-	session, err := dbus.ConnectSessionBus()
-	if err != nil {
-		return desktop.Tree{}, fmt.Errorf("connect to the session bus: %w", err)
+	var tree desktop.Tree
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		var dropped bool
+		tree, dropped, err = read(ctx, screen, maxNodes, placer)
+		if !dropped {
+			return tree, err
+		}
 	}
-	var address string
-	err = session.Object("org.a11y.Bus", "/org/a11y/bus").CallWithContext(ctx, "org.a11y.Bus.GetAddress", 0).Store(&address)
-	session.Close()
+	return tree, fmt.Errorf("%w (%v)", ErrBusDropped, err)
+}
+
+// ErrBusDropped is a read the accessibility bus hung up on as soon as it
+// was asked something. dbus-broker, which runs that bus on most current
+// desktops, hangs up on a new connection when another connection of the
+// same user has stopped reading its messages and they have used up the
+// user's share of the bus: its log says "does not have the resources to
+// receive a reply". Only restarting the app that stopped reading (or
+// logging out) frees it.
+var ErrBusDropped = errors.New("the accessibility bus closed the connection as soon as it was asked something. " +
+	"This happens when another app connected to it has stopped reading its messages and used up this user's share of the bus " +
+	"(journalctl --user shows dbus-broker saying a peer \"does not have the resources\"); restarting that app, or logging out and in, fixes it. " +
+	"Until then, take a screenshot with text true to read the screen")
+
+// read is one Read over a new connection; dropped says the bus closed it
+// before the tree's root answered.
+func read(ctx context.Context, screen bool, maxNodes int, placer Placer) (desktop.Tree, bool, error) {
+	conn, err := connect(ctx)
 	if err != nil {
-		return desktop.Tree{}, fmt.Errorf("find the accessibility bus (is accessibility support, at-spi2-core, installed?): %w", err)
-	}
-	conn, err := dbus.Connect(address)
-	if err != nil {
-		return desktop.Tree{}, fmt.Errorf("connect to the accessibility bus: %w", err)
+		return desktop.Tree{}, false, err
 	}
 	defer conn.Close()
 	r := &reader{ctx: ctx, conn: conn, placer: placer, limit: maxNodes, tree: desktop.Tree{Nodes: []desktop.Node{}}}
 	apps, err := r.children(object{Name: "org.a11y.atspi.Registry", Path: "/org/a11y/atspi/accessible/root"})
 	if err != nil {
-		return desktop.Tree{}, fmt.Errorf("read the accessibility tree: %w", err)
+		return desktop.Tree{}, !conn.Connected(), fmt.Errorf("read the accessibility tree: %w", err)
 	}
 	for _, app := range apps {
 		windows, err := r.children(app)
@@ -130,17 +151,37 @@ func Read(ctx context.Context, screen bool, maxNodes int, placer Placer) (deskto
 			}
 			r.place(app, title)
 			if !r.walk(window, 0) {
-				return r.tree, nil
+				return r.tree, false, nil
 			}
 			if !screen {
-				return r.tree, nil
+				return r.tree, false, nil
 			}
 		}
 	}
 	if !screen && r.tree.Window == "" {
-		return r.tree, ErrNoTree
+		return r.tree, false, ErrNoTree
 	}
-	return r.tree, nil
+	return r.tree, false, nil
+}
+
+// connect connects to the accessibility bus, whose address the session
+// bus's org.a11y.Bus hands out.
+func connect(ctx context.Context) (*dbus.Conn, error) {
+	session, err := dbus.ConnectSessionBus()
+	if err != nil {
+		return nil, fmt.Errorf("connect to the session bus: %w", err)
+	}
+	var address string
+	err = session.Object("org.a11y.Bus", "/org/a11y/bus").CallWithContext(ctx, "org.a11y.Bus.GetAddress", 0).Store(&address)
+	session.Close()
+	if err != nil {
+		return nil, fmt.Errorf("find the accessibility bus (is accessibility support, at-spi2-core, installed?): %w", err)
+	}
+	conn, err := dbus.Connect(address)
+	if err != nil {
+		return nil, fmt.Errorf("connect to the accessibility bus: %w", err)
+	}
+	return conn, nil
 }
 
 // ErrNoTree is a read of the focused window that found none: no window has
