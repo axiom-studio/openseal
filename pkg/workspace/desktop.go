@@ -118,6 +118,11 @@ const (
 	MaximumKeyRepeat = 50
 	// MaximumAppName bounds launch's app.
 	MaximumAppName = 200
+	// LoopWaitMs bounds an act wait step on a computer that runs a Run's
+	// steps itself, where each step's time is the person's: a planned
+	// wait (800 ms after a shortcut, say) mostly waits for nothing, and
+	// wait_for waits for what the step should show instead.
+	LoopWaitMs = 300
 	// MaximumWaitMs bounds an act wait step. act itself takes any number
 	// of steps; its call's timeout grows with them.
 	MaximumWaitMs = 5000
@@ -609,7 +614,8 @@ func desktopDescription(op string) string {
 	case OpAct:
 		return fmt.Sprintf("Do several steps on the person's screen in one go, in order: use it for steps you are sure of, such as click a field, type, press enter. "+
 			"It is much faster than a call per step. Calls in the same turn run at the same time, so steps that must happen in order go in one act. "+
-			"Each step has an op (click, move, drag, scroll, type, key, launch, wait or wait_for) and that action's arguments: target or x and y for a click (as click takes them), target for a type step to click that field first, x and y in the last full screenshot's pixels for the others, text, keys, app and so on; wait pauses ms milliseconds, at most %d. "+
+			"Each step has an op (click, move, drag, scroll, type, key, launch, wait or wait_for) and that action's arguments: target or x and y for a click (as click takes them), target for a type step to click that field first, x and y in the last full screenshot's pixels for the others, text, keys, app and so on; "+
+			"wait pauses ms milliseconds, at most %d, and at most %d when the person's computer runs the steps itself: wait for what a step should show with wait_for instead, and use wait only for a short pause when nothing visible marks a step done. "+
 			"wait_for waits until an element whose name or value contains target's text (and whose role contains target's role, when given) is on screen, or is gone with gone true, reading the accessibility tree, for at most timeoutMs (default %d, at most %d); "+
 			"without target it waits for the screen to change and settle. An app that exposes no accessibility tree (read_screen says so) hides its text from wait_for and click targets: "+
 			"for it wait_for without target, then take a screenshot and click x and y. Use wait_for between steps whose result you can predict, "+
@@ -617,7 +623,7 @@ func desktopDescription(op string) string {
 			"Mark a step that sends, submits, deletes or pays consequential, as with click and key. "+
 			"A step's expect says what the screen shows once it worked; the computer checks it when it can and stops there when it is not so. The steps stop at the first that fails, "+
 			"and success false with error says which, with the screenshot where they stopped. "+ReadingRule,
-			MaximumWaitMs, DefaultWaitForMs, MaximumWaitForMs)
+			MaximumWaitMs, LoopWaitMs, DefaultWaitForMs, MaximumWaitForMs)
 	}
 	return ""
 }

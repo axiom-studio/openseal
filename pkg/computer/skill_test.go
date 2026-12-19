@@ -400,3 +400,24 @@ func TestConsequentialHoldsOnlyWhatCantBeTakenBack(t *testing.T) {
 		}
 	}
 }
+
+func TestShortenWaitsCutsOnlyFixedWaitsOfAct(t *testing.T) {
+	input := map[string]interface{}{"steps": []interface{}{
+		map[string]interface{}{"op": "key", "keys": "ctrl+k"},
+		map[string]interface{}{"op": "wait", "ms": float64(800)},
+		map[string]interface{}{"op": "wait", "ms": float64(100)},
+		map[string]interface{}{"op": "wait_for", "timeoutMs": float64(5000)},
+	}}
+	out := ShortenWaits(Act, input)
+	steps := out["steps"].([]interface{})
+	if steps[1].(map[string]interface{})["ms"] != float64(workspace.LoopWaitMs) || steps[2].(map[string]interface{})["ms"] != float64(100) ||
+		steps[3].(map[string]interface{})["timeoutMs"] != float64(5000) {
+		t.Fatalf("steps = %v", steps)
+	}
+	if input["steps"].([]interface{})[1].(map[string]interface{})["ms"] != float64(800) {
+		t.Fatal("the model's own input changed")
+	}
+	if got := ShortenWaits(workspace.OpClick, map[string]interface{}{"ms": float64(800)}); got["ms"] != float64(800) {
+		t.Fatalf("click = %v", got)
+	}
+}

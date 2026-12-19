@@ -213,6 +213,38 @@ func actTimeout(arguments map[string]interface{}) time.Duration {
 	return timeout
 }
 
+// ShortenWaits is act's input with each fixed wait step at most
+// workspace.LoopWaitMs, for a computer that runs a Run's steps itself;
+// any other action's input is returned as it is.
+func ShortenWaits(action string, input map[string]interface{}) map[string]interface{} {
+	steps, _ := input["steps"].([]interface{})
+	if action != Act || len(steps) == 0 {
+		return input
+	}
+	out := make(map[string]interface{}, len(input))
+	for name, value := range input {
+		out[name] = value
+	}
+	shortened := make([]interface{}, len(steps))
+	for i, raw := range steps {
+		shortened[i] = raw
+		step, _ := raw.(map[string]interface{})
+		if op, _ := step["op"].(string); op != workspace.OpWait {
+			continue
+		}
+		if ms, ok := step["ms"].(float64); ok && ms > workspace.LoopWaitMs {
+			short := make(map[string]interface{}, len(step))
+			for name, value := range step {
+				short[name] = value
+			}
+			short["ms"] = float64(workspace.LoopWaitMs)
+			shortened[i] = short
+		}
+	}
+	out["steps"] = shortened
+	return out
+}
+
 // milliseconds is a step's wait in JSON-decoded arguments, fallback when
 // left out, at most maximum.
 func milliseconds(value interface{}, fallback, maximum int) time.Duration {
