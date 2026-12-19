@@ -3,6 +3,7 @@ package remoteloop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/axiom-studio/openseal/pkg/models"
@@ -92,5 +93,32 @@ func TestCheckStepsRefusesAnOpenCallThatIsNotFinish(t *testing.T) {
 	next := Step{Index: 1, Assistant: models.AssistantEntry{Text: "more"}}
 	if err := CheckSteps(testFrame(), []Step{finishing, next}); err == nil {
 		t.Fatal("a step after a finishing step was accepted")
+	}
+}
+
+// A call the computer could not run at all blocks finish the same way.
+type erroringCalls struct{ countingCalls }
+
+func (c *erroringCalls) Run(_ context.Context, _ string, action string, _ map[string]interface{}) (map[string]interface{}, error) {
+	c.ran = append(c.ran, action)
+	return nil, errors.New("the person moved the mouse during this action")
+}
+
+func TestDriverGoesOnWhenAFinishingStepsCallErred(t *testing.T) {
+	n := 0
+	host := &modelsteptest.RecordingStepHost{Reply: func(req models.ModelStepRequest) models.ModelStepResult {
+		n++
+		if n == 1 {
+			return modelsteptest.StepResult(req, "", keyCall("k"), finishToolCall("f"))
+		}
+		return modelsteptest.StepResult(req, "")
+	}}
+	recorder := &memoryRecorder{}
+	end, err := (&Driver{Host: host, Calls: &erroringCalls{}, Journal: &memoryJournal{}, Recorder: recorder}).Run(context.Background(), testFrame())
+	if err != nil || end != EndFinished || n != 2 {
+		t.Fatalf("end %q, err %v, model calls %d; want a second step that sees the error", end, err, n)
+	}
+	if first := recorder.steps[0]; first.Finishes() || !first.Results[1].NotRun {
+		t.Fatalf("first step %+v; want finish answered, not left open", first.Results)
 	}
 }
