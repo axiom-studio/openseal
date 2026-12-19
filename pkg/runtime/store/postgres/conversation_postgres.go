@@ -413,11 +413,6 @@ func (s *Store) ListChannelMessages(ctx context.Context, filter models.ChannelMe
 	if filter.ChannelTimeline {
 		query += ` AND (thread_root_id = '' OR payload->>'broadcastToChannel' = 'true')`
 	}
-	if filter.RevisedAfter > 0 {
-		query += fmt.Sprintf(` AND revision > $%d`, placeholder)
-		args = append(args, filter.RevisedAfter)
-		placeholder++
-	}
 	if len(filter.Intents) > 0 {
 		intents := make([]string, len(filter.Intents))
 		for index, intent := range filter.Intents {
@@ -427,12 +422,9 @@ func (s *Store) ListChannelMessages(ctx context.Context, filter models.ChannelMe
 		args = append(args, pq.Array(intents))
 		placeholder++
 	}
-	switch {
-	case filter.RevisedAfter > 0:
-		query += ` ORDER BY revision ASC`
-	case filter.Descending:
+	if filter.Descending {
 		query += ` ORDER BY sequence DESC`
-	default:
+	} else {
 		query += ` ORDER BY sequence ASC`
 	}
 	limit := filter.Limit

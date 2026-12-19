@@ -61,12 +61,10 @@ var (
 	ErrSessionEntryNotFound       = errors.New("agent session entry not found")
 	ErrInvalidToolEntryTransition = errors.New("invalid tool entry transition")
 	ErrToolEntryStateConflict     = errors.New("tool entry state changed")
-	// ErrSessionEntryConflict is a stale revision of a revised user entry.
-	ErrSessionEntryConflict     = errors.New("agent session entry changed")
-	ErrToolEntryNotOwned        = errors.New("tool entry belongs to another run")
-	ErrAgentSessionPathTooLarge = errors.New("agent session path is too large")
-	ErrSessionMoved             = errors.New("run is bound to another agent session")
-	ErrChannelWatermarkMoved    = errors.New("agent session channel watermark moved")
+	ErrToolEntryNotOwned          = errors.New("tool entry belongs to another run")
+	ErrAgentSessionPathTooLarge   = errors.New("agent session path is too large")
+	ErrSessionMoved               = errors.New("run is bound to another agent session")
+	ErrChannelWatermarkMoved      = errors.New("agent session channel watermark moved")
 )
 
 type AgentSession struct {

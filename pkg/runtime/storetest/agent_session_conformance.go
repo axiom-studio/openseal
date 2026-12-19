@@ -78,7 +78,6 @@ var agentSessionConformanceSubtests = []struct {
 	{"AppendReplaysSameBatch", conformAppendReplaysSameBatch},
 	{"AppendSkipsExistingSourceKey", conformAppendSkipsExistingSourceKey},
 	{"AppendWatermarkIsMonotonic", conformAppendWatermarkIsMonotonic},
-	{"ReviseUserEntryRewritesContent", conformReviseUserEntryRewritesContent},
 	{"AppendEventsAreAtomic", conformAppendEventsAreAtomic},
 	{"AppendToolEntriesNeedTheirAssistant", conformAppendToolEntriesNeedTheirAssistant},
 	{"AppendRejectsOversize", conformAppendRejectsOversize},

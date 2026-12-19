@@ -498,8 +498,8 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.migrateActionSwitches(ctx, tx); err != nil {
 		return fmt.Errorf("action switches migration: %w", err)
 	}
-	if err := s.migrateChannelMessageRevisions(ctx, tx); err != nil {
-		return fmt.Errorf("channel message revision migration: %w", err)
+	if err := s.migrateRemoveChannelMessageRevisions(ctx, tx); err != nil {
+		return fmt.Errorf("channel message revision removal migration: %w", err)
 	}
 	var schemaVersion int64
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM `+s.table("schema_migrations")).Scan(&schemaVersion); err != nil {
@@ -533,8 +533,9 @@ func (s *Store) postgresMigrationApplied(ctx context.Context, query sqlstore.Row
 // activity, the Project contract, Project run refs, Project Skill
 // references) with kernel Projects; 20 and 22 (event source checkpoints,
 // subscriptions and health) with the Runbook event router; 62 and 89
-// (credential requests and their types) with request_credential. Older
-// databases may retain them; fresh databases omit them.
+// (credential requests and their types) with request_credential; 94
+// (channel message revisions) with Reflex Live's turns. Older databases may
+// retain them; fresh databases omit them.
 func (s *Store) postgresSchemaCurrent(ctx context.Context, query sqlstore.RowQuerier) (bool, int64, error) {
 	var relation sql.NullString
 	if err := query.QueryRowContext(ctx, `SELECT to_regclass($1)`, s.schema+".schema_migrations").Scan(&relation); err != nil {
@@ -546,12 +547,12 @@ func (s *Store) postgresSchemaCurrent(ctx context.Context, query sqlstore.RowQue
 	var knownVersions, schemaVersion int64
 	if err := query.QueryRowContext(ctx, `
 		SELECT
-			COUNT(*) FILTER (WHERE version BETWEEN 1 AND $1 AND version NOT IN (13, 14, 16, 18, 20, 22, 23, 29, 30, 31, 34, 36, 37, 47, 49, 51, 55, 62, 89)),
+			COUNT(*) FILTER (WHERE version BETWEEN 1 AND $1 AND version NOT IN (13, 14, 16, 18, 20, 22, 23, 29, 30, 31, 34, 36, 37, 47, 49, 51, 55, 62, 89, 94)),
 			COALESCE(MAX(version), 0)
 		FROM `+s.table("schema_migrations"), currentPostgresSchemaVersion).Scan(&knownVersions, &schemaVersion); err != nil {
 		return false, 0, err
 	}
-	return knownVersions == currentPostgresSchemaVersion-19, schemaVersion, nil
+	return knownVersions == currentPostgresSchemaVersion-20, schemaVersion, nil
 }
 
 func (s *Store) recordMigrationOutcome(phase MigrationPhase, stats MigrationStats) {
