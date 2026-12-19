@@ -186,10 +186,21 @@ func (o *AppOpener) Open(ctx context.Context, frame *remoteloop.Frame, request s
 		}
 	}
 	a := o.ask(key, request)
-	select {
-	case <-a.done:
-	case <-ctx.Done():
-		return nil
+	// Newer words heard meanwhile (Prefetch) replace the decision: the
+	// step follows the freshest one.
+	for {
+		select {
+		case <-a.done:
+		case <-ctx.Done():
+			return nil
+		}
+		o.mu.Lock()
+		latest := o.asking
+		o.mu.Unlock()
+		if latest == a {
+			break
+		}
+		a = latest
 	}
 	answer := a.answer
 	d.logf("first step: answer for %q ready %s after the step began", key, d.now().Sub(started).Round(time.Millisecond))
@@ -200,7 +211,7 @@ func (o *AppOpener) Open(ctx context.Context, frame *remoteloop.Frame, request s
 	opening := o.opening(frame, tool, answer.app.Name, models.AssistantDecider{By: models.DecidedModel, Confidence: answer.confidence, DurationMS: answer.took.Milliseconds()},
 		answer.usage, only, request)
 	if opening != nil {
-		o.keep(opening, remembering{key: key, remembered: Remembered{App: answer.app.Name, Only: only}})
+		o.keep(opening, remembering{key: a.key, remembered: Remembered{App: answer.app.Name, Only: only}})
 	}
 	return opening
 }
