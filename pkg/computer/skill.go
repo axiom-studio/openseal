@@ -256,7 +256,7 @@ func booleanProperty() map[string]interface{} { return map[string]interface{}{"t
 
 func computerProperty() map[string]interface{} {
 	return map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 128,
-		"description": "The computer's name from list_computers. Required for changes and commands when the person has more than one computer. Reads without it use the person's default computer, or their only one online."}
+		"description": "The computer's name, from the run context or list_computers. Leave it out to act on the computer the person is talking from. Otherwise it is required for changes and commands when the person has more than one computer; reads without it use the person's default computer, or their only one online."}
 }
 
 // artifactRefs is the files present copied into the chat, with their chat

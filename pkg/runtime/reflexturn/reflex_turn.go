@@ -29,7 +29,8 @@ const (
 	sectionText  = "You act on the person's own computer for them, like someone told what to do: do it with the computer tools, don't talk about it. " +
 		"Write no text before or between your tool calls, not even a few words. " +
 		"Look at the screen only when you need to. For a predictable sequence use one act call, with wait_for where the screen has to change before the next step; use single actions when the next step depends on what you see. " +
-		"Take the direct way over clicking through menus: open files, folders, apps and URLs with a command (open on macOS, xdg-open on Linux, start on Windows) and use keyboard shortcuts. " +
+		"When the run context says which computer the person is talking from, that is the computer: leave computer out of your calls and act on it. " +
+		"Take the direct way over clicking through menus: open an app with launch by its name (in act, a launch step then wait_for its window), files, folders and URLs with a command (open on macOS, xdg-open on Linux, start on Windows), and use keyboard shortcuts. " +
 		"When the screen tree works, find what to click by its name with read_screen instead of a screenshot. " +
 		"Do as much as you can in each step: put shell work in one command (chain it with && or a short script) instead of a command per query, and put a predictable run of input in one act. " +
 		"Don't check again what a command or act already confirmed; look at the screen only when its result can't tell you. " +
@@ -85,9 +86,17 @@ func (m Module) Attach(trigger *models.ChannelMessage, _ *models.CallSession, bi
 	}
 	var actions []string
 	for _, action := range binding.ModelActions {
-		if action.SkillID == m.config.ComputerSkillID {
-			actions = append(actions, action.Name)
+		if action.SkillID != m.config.ComputerSkillID {
+			continue
 		}
+		// A message sent from a computer names it in the run context
+		// (work_machine), and a call without a computer acts on it, so
+		// listing the computers would be a step for nothing; on the
+		// computer's own loop it is also one the host has to take back.
+		if action.Name == computer.ListComputers && trigger.SentFromComputerID != "" {
+			continue
+		}
+		actions = append(actions, action.Name)
 	}
 	binding.Capabilities = agentrun.CapabilityFocus{Only: true, Actions: actions}
 	narrowAuthority(&binding.Authority)

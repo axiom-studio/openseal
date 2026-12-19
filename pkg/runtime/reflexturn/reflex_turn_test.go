@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/axiom-studio/openseal/pkg/capability"
+	"github.com/axiom-studio/openseal/pkg/computer"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/conversation"
@@ -82,5 +84,32 @@ func TestRemoteReplacesOnlyAReflexRunsProducer(t *testing.T) {
 func TestReflexRulesExplainTheStillTalkingMark(t *testing.T) {
 	if !strings.Contains(sectionText, conversation.StillTalking) {
 		t.Fatal("the Reflex rules must name the still-talking mark messages carry")
+	}
+}
+
+// A Reflex message sent from a computer acts on that computer: the run
+// context names it and a call without a computer goes there, so the Run
+// gets no list_computers. One sent from elsewhere keeps it.
+func TestReflexFromAComputerHasNoListComputers(t *testing.T) {
+	actions := []capability.ModelAction{
+		{SkillID: computer.SkillID, Name: computer.ListComputers},
+		{SkillID: computer.SkillID, Name: computer.Launch},
+		{SkillID: "openseal.other", Name: "other"},
+	}
+	for _, tc := range []struct {
+		from string
+		want []string
+	}{
+		{from: "computer-1", want: []string{computer.Launch}},
+		{from: "", want: []string{computer.ListComputers, computer.Launch}},
+	} {
+		binding := &agentrun.TurnRunnerBinding{ModelActions: actions}
+		New(DefaultConfig()).Attach(&models.ChannelMessage{RunMode: models.RunModeReflex, SentFromComputerID: tc.from}, nil, binding)
+		if got := binding.Capabilities.Actions; strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("sent from %q: actions = %v, want %v", tc.from, got, tc.want)
+		}
+	}
+	if !strings.Contains(sectionText, "leave computer out") || !strings.Contains(sectionText, "launch") {
+		t.Error("the Reflex rules must say to act on the computer in use and to open apps with launch")
 	}
 }
