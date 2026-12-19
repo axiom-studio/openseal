@@ -94,22 +94,23 @@ func TestControlToolSpecsStableOrderAndPresence(t *testing.T) {
 		want []string
 	}{
 		{"everything", func(*agentrun.ControlAuthority) {}, []string{
-			"turn_report_progress", "wait", "ask_user", "react", "conversation_start_task",
+			"finish", "turn_report_progress", "wait", "ask_user", "react", "conversation_start_task",
 			"start_subagents", "run_operation", "agent_delegate", "agent_delegate_reply",
 		}},
-		{"zero authority offers nothing", func(a *agentrun.ControlAuthority) { *a = agentrun.ControlAuthority{} }, []string{}},
+		{"zero authority offers only finish", func(a *agentrun.ControlAuthority) { *a = agentrun.ControlAuthority{} }, []string{"finish"}},
+		{"control tools only offer no finish", func(a *agentrun.ControlAuthority) { *a = agentrun.ControlAuthority{ControlToolsOnly: true} }, []string{}},
 		{"spoken offers no final tool", func(a *agentrun.ControlAuthority) {
 			*a = agentrun.ControlAuthority{FinalMode: agentrun.FinalModeSpoken, CanReact: true}
-		}, []string{"react"}},
+		}, []string{"finish", "react"}},
 		{"voice call hides task start", func(a *agentrun.ControlAuthority) { a.VoiceCallStarted = true }, []string{
-			"turn_report_progress", "wait", "ask_user", "react",
+			"finish", "turn_report_progress", "wait", "ask_user", "react",
 			"start_subagents", "run_operation", "agent_delegate", "agent_delegate_reply",
 		}},
 		{"task context that cannot start", func(a *agentrun.ControlAuthority) {
 			a.TaskStart = &models.HostedConversationTaskContext{ConversationID: "c1"}
 			a.Operations = nil
 			a.DelegateTargets = nil
-		}, []string{"turn_report_progress", "wait", "ask_user", "react", "start_subagents"}},
+		}, []string{"finish", "turn_report_progress", "wait", "ask_user", "react", "start_subagents"}},
 		{"decision Run offers only its tool", func(a *agentrun.ControlAuthority) { a.FinalMode = agentrun.FinalModeDecision }, []string{"agent_request_decision"}},
 	}
 	for _, tc := range cases {

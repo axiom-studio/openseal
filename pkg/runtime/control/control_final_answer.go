@@ -289,43 +289,61 @@ func (x *Executor) PlainTextFinal(ctx context.Context, cc agentrun.ControlContex
 		}
 		return x.rejectFinal(ctx, cc, true, rejection)
 	}
-	// 2. Background subagents still working.
-	if rejection, err := x.subagentsRunningRejection(ctx, cc); err != nil || rejection != nil {
-		if err != nil {
-			return Result{}, err
-		}
-		return x.rejectFinal(ctx, cc, true, rejection)
-	}
-	answer := strings.TrimSpace(text)
-	output := map[string]interface{}{conversationrun.FinalOutputSummaryKey: answer}
-	// 3. An empty reply: silent when spoken or when the Run may finish
-	// without an answer, the reactions when the Run reacted, nothing to
-	// report for a routine occurrence that changed nothing; otherwise
-	// refused.
-	if answer == "" {
-		empty, rejection, err := x.emptyReply(ctx, cc, mode)
-		if err != nil || rejection != nil {
-			if err != nil {
-				return Result{}, err
-			}
-			return x.rejectFinal(ctx, cc, true, rejection)
-		}
-		output = empty
-	}
-	final := &agentrun.FinalAnswer{PlainText: true, StepID: cc.Step.ID, Answer: answer, Output: output}
-	// 4. OTP wait or pending setup (section 07 §8).
-	park, err := x.finalPark(ctx, cc, answer)
+	final, rejection, err := x.acceptReply(ctx, cc, mode, text, false)
 	if err != nil {
 		return Result{}, err
 	}
-	final.Park = park
+	if rejection != nil {
+		return x.rejectFinal(ctx, cc, true, rejection)
+	}
 	return Result{Kind: Final, Run: cc.Run, Final: final}, nil
+}
+
+// acceptReply turns a reply's text into the final answer, or the rejection
+// of a reply that cannot end the Run: background subagents still working,
+// or an empty reply where silence is not allowed. afterActions marks the
+// reply of a finish call (finishHandler), whose actions did the work.
+func (x *Executor) acceptReply(ctx context.Context, cc agentrun.ControlContext, mode agentrun.FinalAnswerMode, text string, afterActions bool) (*agentrun.FinalAnswer, *finalAnswerRejection, error) {
+	// 2. Background subagents still working.
+	if rejection, err := x.subagentsRunningRejection(ctx, cc); err != nil || rejection != nil {
+		return nil, rejection, err
+	}
+	answer := strings.TrimSpace(text)
+	output := map[string]interface{}{conversationrun.FinalOutputSummaryKey: answer}
+	// 3. An empty reply: silent when spoken, when the Run may finish
+	// without an answer or when its actions did the work, the reactions
+	// when the Run reacted, nothing to report for a routine occurrence
+	// that changed nothing; otherwise refused.
+	if answer == "" && !afterActions && cc.Authority.SilentAfterActions && mode == agentrun.FinalModeDefault {
+		// A plain empty reply after the Run's actions did what was asked
+		// ends silently too: the actions are in the chat.
+		changed, err := x.runChangedSomething(ctx, cc)
+		if err != nil {
+			return nil, nil, err
+		}
+		afterActions = changed
+	}
+	if answer == "" {
+		empty, rejection, err := x.emptyReply(ctx, cc, mode, afterActions)
+		if err != nil || rejection != nil {
+			return nil, rejection, err
+		}
+		output = empty
+	}
+	final := &agentrun.FinalAnswer{PlainText: true, AfterActions: afterActions, StepID: cc.Step.ID, Answer: answer, Output: output}
+	// 4. OTP wait or pending setup (section 07 §8).
+	park, err := x.finalPark(ctx, cc, answer)
+	if err != nil {
+		return nil, nil, err
+	}
+	final.Park = park
+	return final, nil, nil
 }
 
 // emptyReply is the output of an empty reply that is allowed (silent or
 // reactions only), or the rejection of one that is not.
-func (x *Executor) emptyReply(ctx context.Context, cc agentrun.ControlContext, mode agentrun.FinalAnswerMode) (map[string]interface{}, *finalAnswerRejection, error) {
-	if mode == agentrun.FinalModeSpoken || cc.Authority.FinishWithoutAnswer {
+func (x *Executor) emptyReply(ctx context.Context, cc agentrun.ControlContext, mode agentrun.FinalAnswerMode, afterActions bool) (map[string]interface{}, *finalAnswerRejection, error) {
+	if mode == agentrun.FinalModeSpoken || cc.Authority.FinishWithoutAnswer || afterActions && cc.Authority.SilentAfterActions {
 		return map[string]interface{}{agentrun.FinalOutputSilentKey: true}, nil, nil
 	}
 	reacted, err := x.runReacted(ctx, cc)

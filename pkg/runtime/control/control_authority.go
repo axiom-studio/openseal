@@ -105,6 +105,7 @@ func ResolveControlAuthority(ctx context.Context, in AuthorityInput) (agentrun.C
 		authority.CanAskUser = conversation != nil && trigger != nil && run.AssignedAgentID == agentID &&
 			run.AssignedAgentID == runtimeconversation.RunAgentID(conversation, run)
 		authority.ExternalChannelReply = models.IsExternalChannelConversation(conversation)
+		authority.SilentAfterActions = authority.CanReact && !authority.RoutineOccurrence && !authority.ExternalChannelReply
 		_, authority.ApprovalMode, err = action.RunConversationApprovalMode(ctx, in.Runs, in.Conversations, run)
 		if err != nil {
 			return agentrun.ControlAuthority{}, fmt.Errorf("resolve conversation approval mode: %w", err)

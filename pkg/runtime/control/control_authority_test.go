@@ -180,11 +180,11 @@ func TestChatReplyCannotWait(t *testing.T) {
 		t.Fatal("a chat reply may wait")
 	}
 	// The answering Agent of the chat may react and ask the user.
-	if !chat.CanReact || !chat.CanAskUser || chat.ApprovalMode != models.DefaultConversationApprovalMode || chat.ExternalChannelReply {
+	if !chat.CanReact || !chat.CanAskUser || !chat.SilentAfterActions || chat.ApprovalMode != models.DefaultConversationApprovalMode || chat.ExternalChannelReply {
 		t.Fatalf("chat authority = %#v", chat)
 	}
 	got := offeredControlTools(chat)
-	if !reflect.DeepEqual(got, []string{"turn_report_progress", "ask_user", "react", "conversation_start_task", "start_subagents"}) {
+	if !reflect.DeepEqual(got, []string{"finish", "turn_report_progress", "ask_user", "react", "conversation_start_task", "start_subagents"}) {
 		t.Fatalf("chat offered = %v", got)
 	}
 

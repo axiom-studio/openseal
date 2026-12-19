@@ -798,7 +798,8 @@ func (d *drive) recordStep(ctx context.Context, st *stepState, provider, model s
 	if a != nil {
 		record.ToolCallCount = len(a.ToolCalls)
 		record.StopReason = string(a.StopReason)
-		if record.ToolCallCount > 0 {
+		// A finish step's text is its final answer, not narration.
+		if record.ToolCallCount > 0 && !control.IsFinishCall(a.ToolCalls) {
 			record.OutputSummary = a.Text
 			record.SpokenUpdate = spokenUpdate(d.binding.SpokenUpdates, a, st.steered)
 		}

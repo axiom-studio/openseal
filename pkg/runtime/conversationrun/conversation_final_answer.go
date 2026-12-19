@@ -143,10 +143,12 @@ func (h *conversationFinalHandler) Deliver(ctx context.Context, d agentrun.Final
 	}
 
 	// 4. Silent: a spoken reply, a routine occurrence with nothing to
-	// report, or a Run allowed to finish without an answer. The Run's
-	// completion marks the trigger handled; no message is posted.
+	// report, a Run allowed to finish without an answer, or a reply whose
+	// actions did the work (finish). The Run's completion marks the
+	// trigger handled; no message is posted.
 	if answer.Silent() {
-		if trigger.ResponseMode != "spoken" && !models.RoutineOccurrenceRun(run) && !d.Authority.FinishWithoutAnswer {
+		afterActions := answer.AfterActions && d.Authority.SilentAfterActions
+		if trigger.ResponseMode != "spoken" && !models.RoutineOccurrenceRun(run) && !d.Authority.FinishWithoutAnswer && !afterActions {
 			return agentrun.FinalDeliveryResult{Kind: agentrun.FinalDeliveryRetryFinal, RejectionText: conversationSilentNotSpokenText}, nil
 		}
 		output := maps.Clone(base)

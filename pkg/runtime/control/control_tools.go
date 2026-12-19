@@ -28,7 +28,7 @@ import (
 // start and child work. Capability search/load and host tools follow in the
 // harness group; they are not control tools.
 var controlToolOrder = []models.ControlToolName{
-	models.ControlToolRequestDecision,
+	models.ControlToolRequestDecision, models.ControlToolFinish,
 	models.ControlToolReportProgress,
 	models.ControlToolWait, models.ControlToolAskUser, models.ControlToolReact,
 	models.ControlToolStartTask,
@@ -72,6 +72,10 @@ type controlToolRule struct {
 
 var controlToolRules = map[models.ControlToolName]controlToolRule{
 	models.ControlToolRequestDecision: {Phase: PhaseSettle, Alone: true, Quiet: true},
+	// finish settles after the step's other calls ended, so it can see
+	// whether they all succeeded; it has no line of its own: those calls
+	// are what the person sees.
+	models.ControlToolFinish:          {Phase: PhaseSettle, Quiet: true},
 	models.ControlToolReportProgress:  {Phase: PhaseInline, Quiet: true},
 	models.ControlToolWait:            {Phase: PhaseSettle, Step: "Waiting", Silent: true, Waits: true},
 	models.ControlToolAskUser:         {Phase: PhaseSettle, Step: "Asking you a question"},
@@ -327,6 +331,7 @@ func BuiltinTools() []Tool {
 		{name: models.ControlToolRunOperation, handler: operationHandler{}},
 		{name: models.ControlToolReportProgress, handler: reportProgressHandler{}},
 		{name: models.ControlToolRequestDecision, handler: requestDecisionHandler{}},
+		{name: models.ControlToolFinish, handler: finishHandler{}},
 		{name: models.ControlToolStartTask, handler: startTaskHandler{}},
 	}
 }

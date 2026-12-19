@@ -15,6 +15,9 @@ func ControlToolOffered(name models.ControlToolName, a agentrun.ControlAuthority
 	switch name {
 	case models.ControlToolRequestDecision:
 		return false
+	case models.ControlToolFinish:
+		// It ends a reply that acts: only a Run offered actions has any.
+		return a.OffersCapabilities()
 	case models.ControlToolReportProgress:
 		return a.CanReportProgress
 	case models.ControlToolWait:

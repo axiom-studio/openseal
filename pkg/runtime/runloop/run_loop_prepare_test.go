@@ -111,7 +111,7 @@ func TestPrepareToolOrderStableAcrossSteps(t *testing.T) {
 	first := f.prepare("step-1")
 
 	want := []string{
-		"turn_report_progress", "wait", "ask_user", "react",
+		"finish", "turn_report_progress", "wait", "ask_user", "react",
 		"conversation_start_task", "start_subagents", "search_capabilities", "load_capabilities",
 	}
 	for _, spec := range modelstep.HostToolSpecs(workspace.ChatAuthority("chat-1")) {
@@ -256,7 +256,7 @@ func TestPrepareSectionsFixedOrder(t *testing.T) {
 	if got.System.Sections[0].Text != modelstep.LoopProgressRulesText {
 		t.Errorf("progress text not used")
 	}
-	if names := toolNames(got.Tools); !reflect.DeepEqual(names, []string{"turn_report_progress", "search_capabilities", "load_capabilities", "action_openseal_discover_skills", "action_openseal_list_setup_requests"}) {
+	if names := toolNames(got.Tools); !reflect.DeepEqual(names, []string{"finish", "turn_report_progress", "search_capabilities", "load_capabilities", "action_openseal_discover_skills", "action_openseal_list_setup_requests"}) {
 		t.Errorf("bare tools = %v", names)
 	}
 

@@ -63,6 +63,7 @@ const (
 	computerSectionTitle = "Your person's computer"
 	computerSectionText  = "The person is speaking from their computer, and you may work on its screen yourself: for a quick action there (open an app or a tab, click, type, press keys, scroll, look at the screen) call the computer tools directly instead of starting a subagent, and say one short sentence before the calls. " +
 		"For a short predictable sequence use act, with wait_for where the screen has to change first. " +
+		"When those calls alone complete the request, add finish to the same response: the turn ends as soon as they succeed, and your sentence is spoken then. " +
 		workspace.ReadingRule + " " +
 		"Hand longer or complex work (several apps, a lot of reading, files, research) to a background subagent as described above."
 )

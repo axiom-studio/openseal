@@ -43,6 +43,12 @@ type ControlAuthority struct {
 	// completion (output "silent") is what marks the message handled. A
 	// turn module sets it for Runs that act for the person, such as Reflex.
 	FinishWithoutAnswer bool
+	// SilentAfterActions lets a reply whose actions did what the person
+	// asked (finish) end with nothing posted: the actions show in the
+	// chat, and a confirmation would only repeat them. Set for a reply to
+	// a person's message in a HelloSeal chat; a routine, a subagent or an
+	// external channel, where nobody watches the actions, still answers.
+	SilentAfterActions bool
 	// ControlToolsOnly offers the Run's steps its control tools and nothing
 	// else: no capability search or load, host or governed tool, so none
 	// can be loaded or called either. Work the Run cannot do itself goes to

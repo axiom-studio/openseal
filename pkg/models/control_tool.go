@@ -18,6 +18,9 @@ type ControlToolName string
 
 const (
 	ControlToolRequestDecision ControlToolName = "agent_request_decision"
+	// ControlToolFinish ends the Run with the reply it is called in once
+	// that reply's other calls have all succeeded (control_finish.go).
+	ControlToolFinish          ControlToolName = "finish"
 	ControlToolReportProgress  ControlToolName = "turn_report_progress"
 	ControlToolWait            ControlToolName = "wait"
 	ControlToolAskUser         ControlToolName = "ask_user"

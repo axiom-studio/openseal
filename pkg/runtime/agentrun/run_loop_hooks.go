@@ -114,9 +114,13 @@ type FinalAnswer struct {
 	ToolEntryID string // the final tool's entry; "" for plain text
 	ToolCallID  string // the final tool's call; "" for plain text
 	PlainText   bool
-	Answer      string
-	Output      map[string]interface{}
-	Park        *FinalPark // OTP wait or pending setup
+	// AfterActions marks the reply of a finish call: its step's actions
+	// succeeded and did what was asked, so an empty answer is the silent
+	// finish where the authority allows it (SilentAfterActions).
+	AfterActions bool
+	Answer       string
+	Output       map[string]interface{}
+	Park         *FinalPark // OTP wait or pending setup
 }
 
 // FinalPark parks the Run after (Deliver) or instead of posting the answer.
