@@ -87,6 +87,13 @@ type Driver struct {
 	Inbox Inbox
 	// Opener, when set, may take the first step (Opener).
 	Opener Opener
+	// Listening, when set, keeps a model step with no tool calls from
+	// ending the Run while the person may still be saying what they want
+	// (a Run started on their first words): it waits until new words
+	// reach the steps (more: the step is dropped and made again with
+	// them) or the person finished (the step ends the Run). Its error
+	// stops the steps.
+	Listening func(ctx context.Context, frame *Frame) (more bool, err error)
 	// Log, when set, takes a line per step with where its time went.
 	Log io.Writer
 	Now func() time.Time
@@ -145,6 +152,9 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		index++
 	}
 	var finishing *models.AssistantEntry
+	// heard are the messages a dropped step read: already in the local
+	// session, they belong to the step made again in its place.
+	var heard []models.AgentRunIntervention
 	for ; ; index++ {
 		if ctx.Err() != nil {
 			return EndStopped, nil
@@ -156,6 +166,7 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		if err := local.steer(&step); err != nil {
 			return EndFailed, err
 		}
+		step.Steering, heard = append(heard, step.Steering...), nil
 		var opening *Opening
 		started := d.now()
 		// Where the step's time goes, for its log line: the model call's
@@ -187,6 +198,21 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 			step.Assistant = *out.Assistant
 		}
 		decided := d.now()
+		if step.Final() && step.Assistant.Decider == nil {
+			more, err := d.listen(ctx, frame)
+			if err != nil {
+				if ctx.Err() != nil {
+					return EndStopped, nil
+				}
+				return EndFailed, err
+			}
+			if more {
+				d.logf("step %d: made before the person finished; made again with their new words", index)
+				heard = step.Steering
+				index--
+				continue
+			}
+		}
 		step.Assistant.Limits = nil
 		saved := d.now()
 		if err := d.Journal.Save(ctx, frame.RunID, step); err != nil {
@@ -205,6 +231,20 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 			}
 		}
 	}
+}
+
+// listen reports whether the person said more since a step with no tool
+// calls was made, waiting while they may still be talking (Listening).
+func (d *Driver) listen(ctx context.Context, frame *Frame) (bool, error) {
+	if d.Listening == nil {
+		return false, nil
+	}
+	started := d.now()
+	more, err := d.Listening(ctx, frame)
+	if waited := d.now().Sub(started); waited >= 50*time.Millisecond {
+		d.logf("listened %s for the person to finish (more words: %t)", waited.Round(time.Millisecond), more)
+	}
+	return more, err
 }
 
 // first makes the first step: the model call and the Opener at the same

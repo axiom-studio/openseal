@@ -77,3 +77,69 @@ func TestKeeperRefusesMessagesTheRunDoesNotHave(t *testing.T) {
 		t.Fatalf("err %v; want refused", err)
 	}
 }
+
+func TestDriverMakesAnEmptyStepAgainWhenThePersonSaysMore(t *testing.T) {
+	inbox := &queuedInbox{}
+	n := 0
+	host := &modelsteptest.RecordingStepHost{Reply: func(req models.ModelStepRequest) models.ModelStepResult {
+		n++
+		switch n {
+		case 1:
+			// Made on "can you open", before the rest of the words.
+			return modelsteptest.StepResult(req, "")
+		case 2:
+			return modelsteptest.StepResult(req, "", keyCall("call-1"))
+		}
+		return modelsteptest.StepResult(req, "")
+	}}
+	listened := 0
+	listening := func(context.Context, *Frame) (bool, error) {
+		listened++
+		if listened == 1 {
+			inbox.messages = []models.AgentRunIntervention{followUp("i1", "Spotify")}
+			return true, nil
+		}
+		return false, nil
+	}
+	recorder := &memoryRecorder{}
+	journal := &memoryJournal{}
+	end, err := (&Driver{Host: host, Calls: &countingCalls{}, Journal: journal, Recorder: recorder, Inbox: inbox, Listening: listening}).Run(context.Background(), testFrame())
+	if err != nil || end != EndFinished {
+		t.Fatalf("end %q, err %v", end, err)
+	}
+	if len(recorder.steps) != 2 || recorder.steps[0].Final() || len(recorder.steps[0].Steering) != 1 || recorder.steps[0].Index != 0 {
+		t.Fatalf("steps %+v; want the step made again with the new words, then the final one", recorder.steps)
+	}
+	if listened != 2 || n != 3 {
+		t.Fatalf("listened %d, model calls %d; want the dropped step, the step again and the final", listened, n)
+	}
+}
+
+func TestDriverMakesAnEmptyStepAgainWithTheWordsItHadAlreadyRead(t *testing.T) {
+	inbox := &queuedInbox{messages: []models.AgentRunIntervention{followUp("i1", "um let's search")}}
+	n := 0
+	host := &modelsteptest.RecordingStepHost{Reply: func(req models.ModelStepRequest) models.ModelStepResult {
+		n++
+		return modelsteptest.StepResult(req, "")
+	}}
+	listened := 0
+	listening := func(context.Context, *Frame) (bool, error) {
+		listened++
+		if listened == 1 {
+			inbox.messages = []models.AgentRunIntervention{followUp("i2", "for Hindi songs")}
+			return true, nil
+		}
+		return false, nil
+	}
+	recorder := &memoryRecorder{}
+	end, err := (&Driver{Host: host, Calls: &countingCalls{}, Journal: &memoryJournal{}, Recorder: recorder, Inbox: inbox, Listening: listening}).Run(context.Background(), testFrame())
+	if err != nil || end != EndFinished {
+		t.Fatalf("end %q, err %v", end, err)
+	}
+	if len(recorder.steps) != 1 || len(recorder.steps[0].Steering) != 2 || recorder.steps[0].Steering[0].ID != "i1" || recorder.steps[0].Steering[1].ID != "i2" {
+		t.Fatalf("steps %+v; want one final step carrying both messages in order", recorder.steps)
+	}
+	if got := len(host.Requests[1].Entries); got != len(host.Requests[0].Entries)+1 {
+		t.Fatalf("second request renders %d entries after %d; want the earlier message once and the new one", got, len(host.Requests[0].Entries))
+	}
+}
