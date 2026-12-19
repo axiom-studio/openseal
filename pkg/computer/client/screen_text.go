@@ -26,7 +26,7 @@ var plainTextRoles = map[string]bool{
 // windowRoles are the roles of a window or app, which head a group of lines.
 var windowRoles = map[string]bool{"frame": true, "window": true, "dialog": true, "application": true}
 
-func normalRole(role string) string { return strings.TrimPrefix(compact(role), "ax") }
+func normalRole(role string) string { return strings.TrimPrefix(workspace.CompactRole(role), "ax") }
 
 // plainText reports whether a node only shows text: read in text, not
 // listed in nodes. A focused one is listed, since it takes typing.

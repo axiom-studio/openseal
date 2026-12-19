@@ -82,7 +82,7 @@ func onScreen(tree desktop.Tree, target workspace.Target) bool {
 		return true
 	}
 	for _, node := range tree.Nodes {
-		if roleMatches(node.Role, target.Role) && (has(node.Name) || has(node.Value)) {
+		if workspace.RoleMatches(node.Role, target.Role) && (has(node.Name) || has(node.Value)) {
 			return true
 		}
 	}

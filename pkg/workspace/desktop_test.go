@@ -221,3 +221,20 @@ func TestDesktopDescriptionsSayHowToReadTheScreen(t *testing.T) {
 		}
 	}
 }
+func TestRoleMatchesAcrossPlatforms(t *testing.T) {
+	for _, tc := range []struct {
+		role, asked string
+		want        bool
+	}{
+		{"push button", "button", true}, {"AXButton", "button", true}, {"Button", "button", true},
+		{"hyperlink", "link", true}, {"Hyperlink", "link", true},
+		{"entry", "textbox", true}, {"Edit", "textbox", true}, {"TextField", "textbox", true},
+		{"check box", "checkbox", true}, {"CheckBox", "checkbox", true},
+		{"menu item", "menuitem", true}, {"page tab", "tab", true},
+		{"link", "button", false}, {"label", "textbox", false}, {"anything", "", true},
+	} {
+		if got := RoleMatches(tc.role, tc.asked); got != tc.want {
+			t.Errorf("RoleMatches(%q, %q) = %v", tc.role, tc.asked, got)
+		}
+	}
+}

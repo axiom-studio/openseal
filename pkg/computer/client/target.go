@@ -16,46 +16,6 @@ import (
 // maxCandidatesListed bounds the elements an ambiguous target lists.
 const maxCandidatesListed = 5
 
-// roleAliases are other role names the trees of macOS (AX), Windows (UI
-// Automation) and Linux (AT-SPI) give the kinds of element a model names.
-// A role matches when the element's role, without case or spaces,
-// contains the asked role or one of its aliases.
-var roleAliases = map[string][]string{
-	"textbox":  {"entry", "edit", "textfield", "textarea", "searchfield", "combobox"},
-	"link":     {"hyperlink"},
-	"checkbox": {"checkbutton"},
-	"menuitem": {"menuitem"},
-	"tab":      {"pagetab", "tabitem", "radiobutton"},
-	"image":    {"img", "graphic", "icon"},
-}
-
-func compact(text string) string {
-	return strings.Map(func(r rune) rune {
-		if r == ' ' || r == '_' || r == '-' {
-			return -1
-		}
-		return r
-	}, strings.ToLower(strings.TrimSpace(text)))
-}
-
-// roleMatches reports whether an element's role is the asked role, or
-// any role when none is asked.
-func roleMatches(role, asked string) bool {
-	if asked == "" {
-		return true
-	}
-	role, asked = compact(role), compact(asked)
-	if strings.Contains(role, asked) {
-		return true
-	}
-	for _, alias := range roleAliases[asked] {
-		if strings.Contains(role, alias) {
-			return true
-		}
-	}
-	return false
-}
-
 // checkTarget refuses a target no element could match.
 func checkTarget(target workspace.Target) error {
 	if strings.TrimSpace(target.Text) == "" {
@@ -168,7 +128,7 @@ func matching(tree desktop.Tree, target workspace.Target, display image.Rectangl
 	var found []candidate
 	unplaced := 0
 	for _, node := range tree.Nodes {
-		if !roleMatches(node.Role, target.Role) {
+		if !workspace.RoleMatches(node.Role, target.Role) {
 			continue
 		}
 		name, value := strings.ToLower(strings.TrimSpace(node.Name)), strings.ToLower(strings.TrimSpace(node.Value))

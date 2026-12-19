@@ -214,6 +214,48 @@ type Target struct {
 	Role string `json:"role,omitempty"`
 }
 
+// roleAliases are other role names the trees of macOS (AX), Windows (UI
+// Automation) and Linux (AT-SPI) give the kinds of element a model names.
+// A role matches when the element's role, without case or spaces,
+// contains the asked role or one of its aliases.
+var roleAliases = map[string][]string{
+	"textbox":  {"entry", "edit", "textfield", "textarea", "searchfield", "combobox"},
+	"link":     {"hyperlink"},
+	"checkbox": {"checkbutton"},
+	"menuitem": {"menuitem"},
+	"tab":      {"pagetab", "tabitem", "radiobutton"},
+	"image":    {"img", "graphic", "icon"},
+}
+
+// CompactRole folds case and drops spaces, dashes and underscores, so
+// roles of different trees compare.
+func CompactRole(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r == ' ' || r == '_' || r == '-' {
+			return -1
+		}
+		return r
+	}, strings.ToLower(strings.TrimSpace(text)))
+}
+
+// RoleMatches reports whether an element's role is the asked role (a
+// Target's), or any role when none is asked.
+func RoleMatches(role, asked string) bool {
+	if asked == "" {
+		return true
+	}
+	role, asked = CompactRole(role), CompactRole(asked)
+	if strings.Contains(role, asked) {
+		return true
+	}
+	for _, alias := range roleAliases[asked] {
+		if strings.Contains(role, alias) {
+			return true
+		}
+	}
+	return false
+}
+
 // MaximumTargetRole bounds a Target's role.
 const MaximumTargetRole = 64
 

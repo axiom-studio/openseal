@@ -162,21 +162,3 @@ func TestActTypesIntoATargetField(t *testing.T) {
 	}
 	fake.took(t, "move 600,120", "button 0 true 1", "button 0 false 1", "type notes")
 }
-
-func TestRoleMatchesAcrossPlatforms(t *testing.T) {
-	for _, tc := range []struct {
-		role, asked string
-		want        bool
-	}{
-		{"push button", "button", true}, {"AXButton", "button", true}, {"Button", "button", true},
-		{"hyperlink", "link", true}, {"Hyperlink", "link", true},
-		{"entry", "textbox", true}, {"Edit", "textbox", true}, {"TextField", "textbox", true},
-		{"check box", "checkbox", true}, {"CheckBox", "checkbox", true},
-		{"menu item", "menuitem", true}, {"page tab", "tab", true},
-		{"link", "button", false}, {"label", "textbox", false}, {"anything", "", true},
-	} {
-		if got := roleMatches(tc.role, tc.asked); got != tc.want {
-			t.Errorf("roleMatches(%q, %q) = %v", tc.role, tc.asked, got)
-		}
-	}
-}
