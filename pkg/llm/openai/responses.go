@@ -1,4 +1,4 @@
-package llm
+package openai
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/axiom-studio/openseal/pkg/llm"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 	"github.com/openai/openai-go/packages/param"
@@ -14,11 +15,11 @@ import (
 	"github.com/openai/openai-go/shared"
 )
 
-// responsesStepProvider calls the OpenAI Responses API for one model step
+// Responses calls the OpenAI Responses API for one model step
 // (section 06 §7.2).
-type responsesStepProvider struct{}
+type Responses struct{}
 
-var _ StepProvider = responsesStepProvider{}
+var _ llm.StepProvider = Responses{}
 
 const (
 	// stepGatewayReasoningTTL is how long reasoning stays replayable through
@@ -29,18 +30,20 @@ const (
 	stepGatewayEncryptedReasoningCap = 128
 )
 
-func (responsesStepProvider) API() models.ModelStepProvider { return models.ModelStepProviderResponses }
+func (Responses) API() models.ModelStepProvider { return models.ModelStepProviderResponses }
 
 // Replay: the gateway keeps Responses provenance for a while and takes a
 // bounded number of encrypted reasoning items.
-func (responsesStepProvider) Replay() ReplayRules {
-	return ReplayRules{GatewayTTL: stepGatewayReasoningTTL, GatewayEncryptedCap: stepGatewayEncryptedReasoningCap}
+func (Responses) Replay() llm.ReplayRules {
+	return llm.ReplayRules{GatewayTTL: stepGatewayReasoningTTL, GatewayEncryptedCap: stepGatewayEncryptedReasoningCap}
 }
 
 // OutputCap keeps the shared cap; 0 leaves the call to the provider default.
-func (responsesStepProvider) OutputCap(Call) (int64, OutputLimitSource, error) { return 0, "", nil }
+func (Responses) OutputCap(llm.Call) (int64, llm.OutputLimitSource, error) {
+	return 0, "", nil
+}
 
-func (responsesStepProvider) Render(c Call) (any, int, int, error) {
+func (Responses) Render(c llm.Call) (any, int, int, error) {
 	params, images, imageBytes, err := renderResponsesStep(c)
 	if err != nil {
 		return nil, 0, 0, err
@@ -48,7 +51,7 @@ func (responsesStepProvider) Render(c Call) (any, int, int, error) {
 	return params, images, imageBytes, nil
 }
 
-func (responsesStepProvider) Call(ctx context.Context, c Call) (*Outcome, error) {
+func (Responses) Call(ctx context.Context, c llm.Call) (*llm.Outcome, error) {
 	params, _, _, err := renderResponsesStep(c)
 	if err != nil {
 		return nil, err
@@ -63,7 +66,7 @@ func (responsesStepProvider) Call(ctx context.Context, c Call) (*Outcome, error)
 
 // renderResponsesStep builds the Responses request for a step. It also
 // returns the number of images rendered and their base64 bytes.
-func renderResponsesStep(c Call) (responses.ResponseNewParams, int, int, error) {
+func renderResponsesStep(c llm.Call) (responses.ResponseNewParams, int, int, error) {
 	input, images, imageBytes, err := responsesStepInput(c)
 	if err != nil {
 		return responses.ResponseNewParams{}, 0, 0, err
@@ -89,7 +92,7 @@ func renderResponsesStep(c Call) (responses.ResponseNewParams, int, int, error) 
 	// prefix ends at the tools (see model_step_surface.go).
 	tools := c.Tools
 	if c.Binding.ToolAdditions {
-		tools = StartTools(tools)
+		tools = llm.StartTools(tools)
 	}
 	for _, tool := range tools {
 		function := responses.ToolParamOfFunction(tool.Name, tool.InputSchema, false)
@@ -104,9 +107,9 @@ func renderResponsesStep(c Call) (responses.ResponseNewParams, int, int, error) 
 		params.ToolChoice.OfToolChoiceMode = param.NewOpt(responses.ToolChoiceOptionsNone)
 	}
 	switch c.Binding.ThinkingMode {
-	case ThinkingEnabled:
+	case llm.ThinkingEnabled:
 		params.Reasoning.Effort = shared.ReasoningEffortMedium
-	case ThinkingDisabled:
+	case llm.ThinkingDisabled:
 		params.Reasoning.Effort = shared.ReasoningEffort("none")
 	}
 	if c.Binding.ThinkingEffort != "" && c.Binding.ThinkingEffort != "automatic" {
@@ -117,7 +120,7 @@ func renderResponsesStep(c Call) (responses.ResponseNewParams, int, int, error) 
 }
 
 // responsesStepInput renders the entries as Responses input items.
-func responsesStepInput(c Call) (responses.ResponseInputParam, int, int, error) {
+func responsesStepInput(c llm.Call) (responses.ResponseInputParam, int, int, error) {
 	var (
 		items      responses.ResponseInputParam
 		images     int
@@ -128,7 +131,7 @@ func responsesStepInput(c Call) (responses.ResponseInputParam, int, int, error) 
 		toolImages responses.ResponseInputMessageContentListParam
 	)
 	image := func(part models.ContentPart) (responses.ResponseInputContentUnionParam, error) {
-		detail, err := ImageMedia(part)
+		detail, err := llm.ImageMedia(part)
 		if err != nil {
 			return responses.ResponseInputContentUnionParam{}, err
 		}
@@ -147,7 +150,7 @@ func responsesStepInput(c Call) (responses.ResponseInputParam, int, int, error) 
 	// entry surfaced, declared after those results and their images.
 	var surfaced map[string][]models.ModelStepTool
 	if c.Binding.ToolAdditions {
-		surfaced = SurfacedBy(c.Tools)
+		surfaced = llm.SurfacedBy(c.Tools)
 	}
 	var additions []models.ModelStepTool
 	flushToolImages := func() error {
@@ -178,18 +181,18 @@ func responsesStepInput(c Call) (responses.ResponseInputParam, int, int, error) 
 				continue
 			}
 			var parts responses.ResponseInputMessageContentListParam
-			if prefix := AuthorPrefix(entry.User.Author); prefix != "" {
+			if prefix := llm.AuthorPrefix(entry.User.Author); prefix != "" {
 				parts = append(parts, responses.ResponseInputContentParamOfInputText(prefix))
 			}
 			for _, part := range entry.User.Content {
-				if text, ok := PartText(part); ok {
+				if text, ok := llm.PartText(part); ok {
 					if text != "" {
 						parts = append(parts, responses.ResponseInputContentParamOfInputText(text))
 					}
 					continue
 				}
 				if c.OmitImages {
-					parts = append(parts, responses.ResponseInputContentParamOfInputText(ImageOmittedText))
+					parts = append(parts, responses.ResponseInputContentParamOfInputText(llm.ImageOmittedText))
 					continue
 				}
 				block, err := image(part)
@@ -202,14 +205,14 @@ func responsesStepInput(c Call) (responses.ResponseInputParam, int, int, error) 
 				items = append(items, responses.ResponseInputItemParamOfMessage(parts, responses.EasyInputMessageRoleUser))
 			}
 		case models.SessionEntryNote:
-			userText(NoteText(entry.Note))
+			userText(llm.NoteText(entry.Note))
 		case models.SessionEntryCompaction:
-			userText(CompactionText(entry.Compaction))
+			userText(llm.CompactionText(entry.Compaction))
 		case models.SessionEntryTool:
 			if entry.Tool == nil {
 				continue
 			}
-			text := ToolEntryText(c, entry)
+			text := llm.ToolEntryText(c, entry)
 			items = append(items, responses.ResponseInputItemParamOfFunctionCallOutput(entry.Tool.CallID, text))
 			additions = append(additions, surfaced[entry.ID]...)
 			if c.OmitImages {
@@ -273,7 +276,7 @@ func responsesAdditionalTools(tools []models.ModelStepTool) (responses.ResponseI
 // an fc_ id whose reasoning item is missing.
 func responsesAssistantItems(entry *models.SessionEntryView, cutoff int64) []responses.ResponseInputItemUnionParam {
 	assistant := entry.Assistant
-	if ReplaysReasoning(entry, models.ModelStepProviderResponses, cutoff) && assistant.Native != nil && len(assistant.Native.Responses) > 0 {
+	if llm.ReplaysReasoning(entry, models.ModelStepProviderResponses, cutoff) && assistant.Native != nil && len(assistant.Native.Responses) > 0 {
 		items := make([]responses.ResponseInputItemUnionParam, 0, len(assistant.Native.Responses))
 		for _, raw := range assistant.Native.Responses {
 			items = append(items, param.Override[responses.ResponseInputItemUnionParam](raw))
@@ -304,11 +307,11 @@ type responsesEventStream interface {
 
 // streamResponsesStep streams one Responses call and accumulates the step's
 // assistant entry from the terminal response.
-func streamResponsesStep(ctx context.Context, stream responsesEventStream, c Call) (*Outcome, error) {
+func streamResponsesStep(ctx context.Context, stream responsesEventStream, c llm.Call) (*llm.Outcome, error) {
 	defer stream.Close()
 	started := time.Now()
 	var response responses.Response
-	var timing StreamTiming
+	var timing llm.StreamTiming
 	var streamed strings.Builder
 	terminal := false
 	// The preview sees the function calls as they stream: names from
@@ -351,24 +354,24 @@ func streamResponsesStep(ctx context.Context, stream responsesEventStream, c Cal
 			terminal = true
 		case responses.ResponseFailedEvent:
 			code := string(typed.Response.Error.Code)
-			slog.WarnContext(ctx, "model step Responses stream failed", append(StepIdentityFields(ctx), "model", c.Binding.Model, "code", code,
-				"provider_message", ProviderMessage(c.Binding, typed.Response.Error.Message))...)
+			slog.WarnContext(ctx, "model step Responses stream failed", append(llm.StepIdentityFields(ctx), "model", c.Binding.Model, "code", code,
+				"provider_message", llm.ProviderMessage(c.Binding, typed.Response.Error.Message))...)
 			return nil, hostedResponsesStreamFailure(code)
 		case responses.ResponseErrorEvent:
-			slog.WarnContext(ctx, "model step Responses stream error", append(StepIdentityFields(ctx), "model", c.Binding.Model, "code", typed.Code,
-				"provider_message", ProviderMessage(c.Binding, typed.Message))...)
+			slog.WarnContext(ctx, "model step Responses stream error", append(llm.StepIdentityFields(ctx), "model", c.Binding.Model, "code", typed.Code,
+				"provider_message", llm.ProviderMessage(c.Binding, typed.Message))...)
 			return nil, hostedResponsesStreamFailure(typed.Code)
 		}
-		ObserveTiming(ctx, &timing, time.Since(started), output)
+		llm.ObserveTiming(ctx, &timing, time.Since(started), output)
 		if previewErr != nil {
 			return nil, previewErr
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return nil, ProviderError(ctx, c.Binding, "responses", err, openAIAPIError(err), c.Tools)
+		return nil, llm.ProviderError(ctx, c.Binding, "responses", err, openAIAPIError(err), c.Tools)
 	}
 	if !terminal {
-		return nil, StreamIncompleteFailure()
+		return nil, llm.StreamIncompleteFailure()
 	}
 	duration := time.Since(started).Milliseconds()
 	outcome, err := responsesStepOutcome(ctx, c.Binding, response)
@@ -376,16 +379,16 @@ func streamResponsesStep(ctx context.Context, stream responsesEventStream, c Cal
 		return nil, err
 	}
 	outcome.Timing = timing
-	UsageFromTiming(&outcome.Usage, timing, duration)
+	llm.UsageFromTiming(&outcome.Usage, timing, duration)
 	outcome.Assistant.Usage = outcome.Usage
-	TracePhase(ctx, "model.token_usage", "input_tokens", outcome.Usage.InputTokens, "output_tokens", outcome.Usage.OutputTokens,
+	llm.TracePhase(ctx, "model.token_usage", "input_tokens", outcome.Usage.InputTokens, "output_tokens", outcome.Usage.OutputTokens,
 		"reasoning_tokens", outcome.Usage.ReasoningTokens, "cache_read_input_tokens", outcome.Usage.CacheReadTokens)
 	return outcome, nil
 }
 
 // responsesStepOutcome turns a terminal response into the step's outcome.
-func responsesStepOutcome(ctx context.Context, binding Binding, response responses.Response) (*Outcome, error) {
-	outcome := &Outcome{}
+func responsesStepOutcome(ctx context.Context, binding llm.Binding, response responses.Response) (*llm.Outcome, error) {
+	outcome := &llm.Outcome{}
 	native := make([]json.RawMessage, 0, len(response.Output))
 	var narration strings.Builder
 	seenCall, refused := false, false
@@ -433,11 +436,11 @@ func responsesStepOutcome(ctx context.Context, binding Binding, response respons
 	// matching when the provider reports a dated id for an alias binding.
 	outcome.Reported = strings.TrimSpace(string(response.Model))
 	if reported := outcome.Reported; reported != "" && !strings.EqualFold(reported, binding.Model) {
-		TracePhase(ctx, "model.reported_model", "binding_model", binding.Model, "reported_model", reported)
+		llm.TracePhase(ctx, "model.reported_model", "binding_model", binding.Model, "reported_model", reported)
 	}
 	outcome.Assistant.Provider = models.ModelStepProviderResponses
 	outcome.Assistant.Model = binding.Model
-	outcome.Assistant.Gateway = UsesGateway(binding)
+	outcome.Assistant.Gateway = llm.UsesGateway(binding)
 	outcome.Assistant.Text = text
 	if len(native) > 0 {
 		outcome.Assistant.Native = &models.AssistantNative{Responses: native}
@@ -451,7 +454,23 @@ func responsesStepOutcome(ctx context.Context, binding Binding, response respons
 		OutputTokens:    response.Usage.OutputTokens,
 		ReasoningTokens: response.Usage.OutputTokensDetails.ReasoningTokens,
 		CacheReadTokens: response.Usage.InputTokensDetails.CachedTokens,
-		Cost:            GatewayCost(response.Usage.JSON.ExtraFields["cost"].Raw()),
+		Cost:            llm.GatewayCost(response.Usage.JSON.ExtraFields["cost"].Raw()),
 	}
 	return outcome, nil
+}
+
+// hostedResponsesStreamFailure classifies a Responses stream that the
+// provider accepted and then ended with response.failed or an error event.
+// Codes that describe the request itself are deterministic rejections; any
+// other failure, including one the gateway reports without a known code, is
+// a provider-side failure the host retries.
+func hostedResponsesStreamFailure(code string) error {
+	normalized := strings.ToLower(strings.TrimSpace(code))
+	switch {
+	case normalized == "invalid_prompt", normalized == "modality_contract_violation", strings.HasPrefix(normalized, "invalid_"),
+		strings.Contains(normalized, "image"), strings.Contains(normalized, "content_policy"), strings.Contains(normalized, "context_length"):
+		return modelstep.NewTurnHostFailure("provider_request_rejected", "Model provider rejected the Responses request; verify model compatibility.", false)
+	default:
+		return modelstep.NewTurnHostFailure("provider_response_failed", "The model provider ended the response with an error.", true)
+	}
 }

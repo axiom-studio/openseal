@@ -1,4 +1,4 @@
-package llm
+package anthropic
 
 import (
 	"encoding/json"
@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/axiom-studio/openseal/pkg/llm"
 )
 
 func anthropicMessageText(message anthropic.Message) string {
@@ -20,7 +21,7 @@ func anthropicMessageText(message anthropic.Message) string {
 
 // anthropicAPIError reads an anthropic-sdk-go error response for the shared
 // classification (ProviderError); nil when err is not one.
-func anthropicAPIError(err error) *APIError {
+func anthropicAPIError(err error) *llm.APIError {
 	var anthropicErr *anthropic.Error
 	if !errors.As(err, &anthropicErr) {
 		return nil
@@ -37,13 +38,13 @@ func anthropicAPIError(err error) *APIError {
 	if strings.TrimSpace(message) == "" {
 		message = anthropicErr.RawJSON()
 	}
-	return &APIError{
+	return &llm.APIError{
 		Status: anthropicErr.StatusCode,
 		Body:   []byte(anthropicErr.RawJSON()),
 		RejectsTools: parsed &&
-			RejectsNativeTools(anthropicErr.StatusCode, envelope.Error.Param, envelope.Error.Message, envelope.Error.Type),
-		LogFields: []any{"type", DiagnosticIdentifier(envelope.Error.Type),
-			"param", DiagnosticParameter(envelope.Error.Param), "hint", DiagnosticHint(envelope.Error.Message)},
+			llm.RejectsNativeTools(anthropicErr.StatusCode, envelope.Error.Param, envelope.Error.Message, envelope.Error.Type),
+		LogFields: []any{"type", llm.DiagnosticIdentifier(envelope.Error.Type),
+			"param", llm.DiagnosticParameter(envelope.Error.Param), "hint", llm.DiagnosticHint(envelope.Error.Message)},
 		Message:  message,
 		Response: anthropicErr.Response,
 	}

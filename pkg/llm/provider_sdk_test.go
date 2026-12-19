@@ -8,30 +8,7 @@ import (
 	"io"
 	"syscall"
 	"testing"
-
-	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 )
-
-func TestResponsesStreamFailureSeparatesRejectionsFromFailedResponses(t *testing.T) {
-	for _, test := range []struct {
-		code      string
-		wantCode  string
-		retryable bool
-	}{
-		{"modality_contract_violation", "provider_request_rejected", false},
-		{"invalid_prompt", "provider_request_rejected", false},
-		{"image_too_large", "provider_request_rejected", false},
-		{"server_error", "provider_response_failed", true},
-		{"rate_limit_exceeded", "provider_response_failed", true},
-		{"provider_response_failed", "provider_response_failed", true},
-		{"", "provider_response_failed", true},
-	} {
-		var failure *modelstep.TurnHostFailure
-		if err := hostedResponsesStreamFailure(test.code); !errors.As(err, &failure) || failure.Code != test.wantCode || failure.Retryable != test.retryable {
-			t.Fatalf("code=%s failure=%+v", test.code, failure)
-		}
-	}
-}
 
 func TestHostedProviderDiagnosticsDoNotRetainRawErrorText(t *testing.T) {
 	for _, test := range []struct {

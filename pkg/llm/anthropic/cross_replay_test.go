@@ -1,4 +1,4 @@
-package llm
+package anthropic
 
 import (
 	"encoding/json"
@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/axiom-studio/openseal/pkg/llm"
+	"github.com/axiom-studio/openseal/pkg/llm/internal/steptest"
 	"github.com/axiom-studio/openseal/pkg/models"
 )
 
@@ -35,12 +37,8 @@ func gptResponsesStep(text string, calls ...models.ModelToolCall) models.Assista
 		Text: text, ToolCalls: calls, Native: &models.AssistantNative{Responses: native}}
 }
 
-func toolCall(id, name, arguments string) models.ModelToolCall {
-	return models.ModelToolCall{ID: id, Name: name, Arguments: json.RawMessage(arguments)}
-}
-
 func crossToolEntry(id string, sequence int64, callID, name, text string, state models.ToolEntryState, parts ...models.ContentPart) models.SessionEntryView {
-	entry := anthToolView(id, sequence, callID, name, text)
+	entry := steptest.ToolView(id, sequence, callID, name, text)
 	entry.Tool.State = state
 	entry.Tool.Result.Content = append(entry.Tool.Result.Content, parts...)
 	return entry
@@ -52,18 +50,18 @@ func crossToolEntry(id string, sequence int64, callID, name, text string, state 
 func gptSessionEntries() []models.SessionEntryView {
 	screenshot := models.ContentPart{Type: models.ContentPartImage, MediaType: "image/png", DataBase64: "iVBORw0KGgo="}
 	return []models.SessionEntryView{
-		anthUserView("u1", 1, "Open my Airbnb listing and read the reviews."),
-		anthNoteView("n1", 2, "<run_context>Reply to message m1.</run_context>"),
-		anthAssistantView("a1", 3, gptResponsesStep("I'll open the listing.",
-			toolCall("call_P2W8e4jNgKMzFv9UXCwrvh8C", "lookup_order", `{"id":"listing"}`),
-			toolCall("call_46f53c35b1ca4cf484727d8e3852faba", "lookup_order", `{"id":"reviews"}`))),
+		steptest.UserView("u1", 1, "Open my Airbnb listing and read the reviews."),
+		steptest.NoteView("n1", 2, "<run_context>Reply to message m1.</run_context>"),
+		steptest.AssistantView("a1", 3, gptResponsesStep("I'll open the listing.",
+			steptest.ToolCall("call_P2W8e4jNgKMzFv9UXCwrvh8C", "lookup_order", `{"id":"listing"}`),
+			steptest.ToolCall("call_46f53c35b1ca4cf484727d8e3852faba", "lookup_order", `{"id":"reviews"}`))),
 		crossToolEntry("t1", 4, "call_P2W8e4jNgKMzFv9UXCwrvh8C", "lookup_order", `{"elements":[]}`, models.ToolEntryCompleted, screenshot),
 		crossToolEntry("t2", 5, "call_46f53c35b1ca4cf484727d8e3852faba", "lookup_order", `{"error":"timeout"}`, models.ToolEntryError),
-		anthAssistantView("a2", 6, gptResponsesStep("I'll give you my take.", toolCall("call_HhuhcfsvgwlM0qdY1XQ196yu", "turn_report_progress", `{"summary":"Reviews read."}`))),
+		steptest.AssistantView("a2", 6, gptResponsesStep("I'll give you my take.", steptest.ToolCall("call_HhuhcfsvgwlM0qdY1XQ196yu", "turn_report_progress", `{"summary":"Reviews read."}`))),
 		crossToolEntry("t3", 7, "call_HhuhcfsvgwlM0qdY1XQ196yu", "turn_report_progress", `{"status":"reported"}`, models.ToolEntryCompleted),
-		anthUserView("u2", 8, "how far is the old town?"),
-		anthAssistantView("a3", 9, gptResponsesStep("About 3.7 km.")),
-		anthUserView("u3", 10, "Also what do I get staying there?"),
+		steptest.UserView("u2", 8, "how far is the old town?"),
+		steptest.AssistantView("a3", 9, gptResponsesStep("About 3.7 km.")),
+		steptest.UserView("u3", 10, "Also what do I get staying there?"),
 	}
 }
 
@@ -163,9 +161,9 @@ func anthropicHasToolResult(blocks []map[string]any, id string) bool {
 
 func renderAnthropicTestRequest(t *testing.T, entries []models.SessionEntryView) anthropicTestRequest {
 	t.Helper()
-	binding := Binding{Endpoint: "https://gateway.test/llm-gateway/v1/messages", APIKey: "agw.test", Model: "claude-haiku-test",
-		Provider: CredentialAnthropic, ThinkingMode: ThinkingEnabled}
-	params, _, _, err := anthropicStepProvider{}.Render(anthStepCall(binding, entries))
+	binding := llm.Binding{Endpoint: "https://gateway.test/llm-gateway/v1/messages", APIKey: "agw.test", Model: "claude-haiku-test",
+		Provider: llm.CredentialAnthropic, ThinkingMode: llm.ThinkingEnabled}
+	params, _, _, err := Messages{}.Render(anthStepCall(binding, entries))
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -208,22 +206,22 @@ func TestCrossReplayDeepSeekHistoryToAnthropicIsValid(t *testing.T) {
 	// such as "functions.lookup_order:0".
 	viaResponses := models.AssistantEntry{Provider: models.ModelStepProviderResponses, Model: "deepseek-v4-flash", Gateway: true, StopReason: models.ModelStopToolCalls,
 		Text: "I'll look both up.", ToolCalls: []models.ModelToolCall{
-			toolCall("call_00_gFhYCc561zlIQFKzyZtP1090", "lookup_order", `{"id":"a"}`),
-			toolCall("call_01_HoSEbxSCKYwygD91Bbpl1639", "lookup_order", `{"id":"b"}`)},
+			steptest.ToolCall("call_00_gFhYCc561zlIQFKzyZtP1090", "lookup_order", `{"id":"a"}`),
+			steptest.ToolCall("call_01_HoSEbxSCKYwygD91Bbpl1639", "lookup_order", `{"id":"b"}`)},
 		Native: &models.AssistantNative{Responses: []json.RawMessage{
 			json.RawMessage(`{"id":"86d4a4b0-52e2-4dcb-849e-3663d6a4e376","type":"reasoning","status":"completed","content":[{"text":"The user asks","type":"reasoning_text"}]}`),
 		}}}
 	viaChat := models.AssistantEntry{Provider: models.ModelStepProviderChat, Model: "deepseek-v4.1-flash", StopReason: models.ModelStopToolCalls,
-		ToolCalls: []models.ModelToolCall{toolCall("functions.lookup_order:0", "lookup_order", `{"id":"c"}`)},
+		ToolCalls: []models.ModelToolCall{steptest.ToolCall("functions.lookup_order:0", "lookup_order", `{"id":"c"}`)},
 		Native:    &models.AssistantNative{ChatReasoningField: "reasoning_content", ChatReasoning: "Need order c."}}
 	entries := []models.SessionEntryView{
-		anthUserView("u1", 1, "Where are orders a, b and c?"),
-		anthAssistantView("a1", 2, viaResponses),
-		anthToolView("t1", 3, "call_00_gFhYCc561zlIQFKzyZtP1090", "lookup_order", "shipped"),
-		anthToolView("t2", 4, "call_01_HoSEbxSCKYwygD91Bbpl1639", "lookup_order", "pending"),
-		anthAssistantView("a2", 5, viaChat),
-		anthToolView("t3", 6, "functions.lookup_order:0", "lookup_order", "lost"),
-		anthUserView("u2", 7, "Thanks, and now?"),
+		steptest.UserView("u1", 1, "Where are orders a, b and c?"),
+		steptest.AssistantView("a1", 2, viaResponses),
+		steptest.ToolView("t1", 3, "call_00_gFhYCc561zlIQFKzyZtP1090", "lookup_order", "shipped"),
+		steptest.ToolView("t2", 4, "call_01_HoSEbxSCKYwygD91Bbpl1639", "lookup_order", "pending"),
+		steptest.AssistantView("a2", 5, viaChat),
+		steptest.ToolView("t3", 6, "functions.lookup_order:0", "lookup_order", "lost"),
+		steptest.UserView("u2", 7, "Thanks, and now?"),
 	}
 	request := renderAnthropicTestRequest(t, entries)
 	checkAnthropicRequest(t, request)
@@ -244,51 +242,6 @@ func TestCrossReplayDeepSeekHistoryToAnthropicIsValid(t *testing.T) {
 	}
 }
 
-func TestCrossReplayAnthropicHistoryToResponsesIsValid(t *testing.T) {
-	claude := models.AssistantEntry{Provider: models.ModelStepProviderAnthropic, Model: "claude-haiku-test", StopReason: models.ModelStopToolCalls,
-		Text: "Looking up the order.", ToolCalls: []models.ModelToolCall{toolCall("toolu_014JCGZfNVAr3hbTjdRj94XC", "lookup_order", `{"id":"42"}`)},
-		Native: &models.AssistantNative{Anthropic: []json.RawMessage{
-			json.RawMessage(`{"type":"thinking","thinking":"Order 42 needs a lookup.","signature":"EqQBCkgIARABGAIiQL"}`),
-			json.RawMessage(`{"type":"redacted_thinking","data":"EmwKAhgBEgy3va"}`),
-			json.RawMessage(`{"type":"text","text":"Looking up the order."}`),
-			json.RawMessage(`{"type":"tool_use","id":"toolu_014JCGZfNVAr3hbTjdRj94XC","name":"lookup_order","input":{"id":"42"}}`),
-		}}}
-	entries := []models.SessionEntryView{
-		anthUserView("u1", 1, "Where is order 42?"),
-		anthAssistantView("a1", 2, claude),
-		anthToolView("t1", 3, "toolu_014JCGZfNVAr3hbTjdRj94XC", "lookup_order", "shipped"),
-		anthUserView("u2", 4, "And when does it arrive?"),
-	}
-	fake := newFakeResponses(t, "/v1/responses")
-	params, _, _, err := responsesStepProvider{}.Render(rsStepCall(fake.binding(), entries))
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, _ := json.Marshal(params)
-	for _, leaked := range []string{"thinking", "signature", "EqQBCkgIARABGAIiQL", "EmwKAhgBEgy3va"} {
-		if strings.Contains(string(encoded), leaked) {
-			t.Fatalf("Anthropic artifact %q reached the Responses request: %s", leaked, encoded)
-		}
-	}
-	var request responsesTestRequest
-	if err := json.Unmarshal(encoded, &request); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(inputItemKinds(t, request.Input), ","); got != "user,assistant,function_call,function_call_output,user" {
-		t.Fatalf("input kinds = %s\n%s", got, encoded)
-	}
-	call := inputItem(t, request.Input[2])
-	output := inputItem(t, request.Input[3])
-	if call["call_id"] != "toolu_014JCGZfNVAr3hbTjdRj94XC" || output["call_id"] != call["call_id"] || call["arguments"] != `{"id":"42"}` {
-		t.Fatalf("function_call / output = %#v / %#v", call, output)
-	}
-	for i, raw := range request.Input {
-		if _, ok := inputItem(t, raw)["id"]; ok {
-			t.Fatalf("item %d carries a provider item id: %s", i, raw)
-		}
-	}
-}
-
 func TestCrossReplaySameProviderKeepsNativeBlocks(t *testing.T) {
 	native := []json.RawMessage{
 		json.RawMessage(`{"signature":"EqQBCkgIARABGAIiQL+/s1g==","thinking":"Order 42 needs a lookup.","type":"thinking"}`),
@@ -296,15 +249,15 @@ func TestCrossReplaySameProviderKeepsNativeBlocks(t *testing.T) {
 		json.RawMessage(`{"id":"toolu_014JCGZfNVAr3hbTjdRj94XC","input":{"id":"42"},"name":"lookup_order","type":"tool_use"}`),
 	}
 	claude := models.AssistantEntry{Provider: models.ModelStepProviderAnthropic, Model: "claude-test", StopReason: models.ModelStopToolCalls,
-		SystemDigest: ModelStepDigest([]byte(stepTestSystem)), ToolsDigest: ToolsDigest(stepTestTools),
-		Text: "Looking up the order.", ToolCalls: []models.ModelToolCall{toolCall("toolu_014JCGZfNVAr3hbTjdRj94XC", "lookup_order", `{"id":"42"}`)},
+		SystemDigest: llm.ModelStepDigest([]byte(steptest.System)), ToolsDigest: llm.ToolsDigest(steptest.Tools),
+		Text: "Looking up the order.", ToolCalls: []models.ModelToolCall{steptest.ToolCall("toolu_014JCGZfNVAr3hbTjdRj94XC", "lookup_order", `{"id":"42"}`)},
 		Native: &models.AssistantNative{Anthropic: native}}
 	entries := []models.SessionEntryView{
-		anthUserView("u1", 1, "Where is order 42?"),
-		anthAssistantView("a1", 2, claude),
-		anthToolView("t1", 3, "toolu_014JCGZfNVAr3hbTjdRj94XC", "lookup_order", "shipped"),
+		steptest.UserView("u1", 1, "Where is order 42?"),
+		steptest.AssistantView("a1", 2, claude),
+		steptest.ToolView("t1", 3, "toolu_014JCGZfNVAr3hbTjdRj94XC", "lookup_order", "shipped"),
 	}
-	binding := Binding{Endpoint: "https://api.anthropic.test/v1/messages", APIKey: "secret", Model: "claude-test", Provider: CredentialAnthropic}
+	binding := llm.Binding{Endpoint: "https://api.anthropic.test/v1/messages", APIKey: "secret", Model: "claude-test", Provider: llm.CredentialAnthropic}
 	call := anthStepCall(binding, entries)
 	if call.Cutoff != 0 {
 		t.Fatalf("cutoff = %d, want 0", call.Cutoff)

@@ -147,19 +147,3 @@ func hostedRetryAfter(response *http.Response) time.Duration {
 	}
 	return 0
 }
-
-// hostedResponsesStreamFailure classifies a Responses stream that the
-// provider accepted and then ended with response.failed or an error event.
-// Codes that describe the request itself are deterministic rejections; any
-// other failure, including one the gateway reports without a known code, is
-// a provider-side failure the host retries.
-func hostedResponsesStreamFailure(code string) error {
-	normalized := strings.ToLower(strings.TrimSpace(code))
-	switch {
-	case normalized == "invalid_prompt", normalized == "modality_contract_violation", strings.HasPrefix(normalized, "invalid_"),
-		strings.Contains(normalized, "image"), strings.Contains(normalized, "content_policy"), strings.Contains(normalized, "context_length"):
-		return modelstep.NewTurnHostFailure("provider_request_rejected", "Model provider rejected the Responses request; verify model compatibility.", false)
-	default:
-		return modelstep.NewTurnHostFailure("provider_response_failed", "The model provider ended the response with an error.", true)
-	}
-}

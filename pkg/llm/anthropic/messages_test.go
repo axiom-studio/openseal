@@ -1,4 +1,4 @@
-package llm
+package anthropic
 
 import (
 	"context"
@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/axiom-studio/openseal/pkg/llm"
+	"github.com/axiom-studio/openseal/pkg/llm/internal/steptest"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 )
@@ -115,8 +117,8 @@ func newFakeAnthropic(t *testing.T, streams ...string) *fakeAnthropic {
 	return fake
 }
 
-func (f *fakeAnthropic) binding() Binding {
-	return Binding{Endpoint: f.server.URL + "/v1/messages", APIKey: "secret", Model: "claude-test", Provider: CredentialAnthropic}
+func (f *fakeAnthropic) binding() llm.Binding {
+	return llm.Binding{Endpoint: f.server.URL + "/v1/messages", APIKey: "secret", Model: "claude-test", Provider: llm.CredentialAnthropic}
 }
 
 func (f *fakeAnthropic) client() *http.Client {
@@ -159,53 +161,17 @@ func blockTypes(blocks []map[string]any) []string {
 	return types
 }
 
-var stepTestTools = []models.ModelStepTool{
-	{Name: "turn_report_progress", Description: "Report progress", InputSchema: map[string]interface{}{"type": "object"}, Group: models.ModelStepToolHarness},
-	{Name: "lookup_order", Description: "Look up an order", InputSchema: map[string]interface{}{"type": "object", "properties": map[string]interface{}{"id": map[string]interface{}{"type": "string"}}}, Group: models.ModelStepToolCore},
-	{Name: "loaded_tool", Description: "Loaded later", InputSchema: map[string]interface{}{"type": "object"}, Group: models.ModelStepToolLoaded},
-}
-
-const stepTestSystem = "You are an agent."
-
-func anthUserView(id string, sequence int64, text string) models.SessionEntryView {
-	return models.SessionEntryView{ID: id, Sequence: sequence, Type: models.SessionEntryUser, CreatedAt: time.Now(),
-		User: &models.UserEntryView{Content: []models.ContentPart{{Type: models.ContentPartText, Text: text}}}}
-}
-
-func anthToolView(id string, sequence int64, callID, name, text string) models.SessionEntryView {
-	return models.SessionEntryView{ID: id, Sequence: sequence, Type: models.SessionEntryTool, CreatedAt: time.Now(),
-		Tool: &models.ToolEntryView{CallID: callID, Name: name, Arguments: json.RawMessage(`{}`), State: models.ToolEntryCompleted,
-			Result: models.ToolResultView{Content: []models.ContentPart{{Type: models.ContentPartText, Text: text}}}}}
-}
-
-func anthNoteView(id string, sequence int64, text string) models.SessionEntryView {
-	return models.SessionEntryView{ID: id, Sequence: sequence, Type: models.SessionEntryNote, CreatedAt: time.Now(),
-		Note: &models.NoteEntryView{Kind: "run_context", Text: text}}
-}
-
-func anthAssistantView(id string, sequence int64, assistant models.AssistantEntry) models.SessionEntryView {
-	return models.SessionEntryView{ID: id, Sequence: sequence, Type: models.SessionEntryAssistant, CreatedAt: time.Now(), Assistant: &assistant}
-}
-
 // stepCall builds the provider call the executor would build: digests and
 // the cutoff computed from the entries.
-func anthStepCall(binding Binding, entries []models.SessionEntryView) Call {
-	current := NewStepBinding(anthropicStepProvider{}, binding, ModelStepDigest([]byte(stepTestSystem)), ToolsDigest(stepTestTools))
-	return Call{Binding: binding, System: stepTestSystem, Tools: stepTestTools, Entries: entries,
-		Cutoff: ReasoningCutoff(entries, current, time.Now(), false), MaxTokens: 2048}
+func anthStepCall(binding llm.Binding, entries []models.SessionEntryView) llm.Call {
+	current := llm.NewStepBinding(Messages{}, binding, llm.ModelStepDigest([]byte(steptest.System)), llm.ToolsDigest(steptest.Tools))
+	return llm.Call{Binding: binding, System: steptest.System, Tools: steptest.Tools, Entries: entries,
+		Cutoff: llm.ReasoningCutoff(entries, current, time.Now(), false), MaxTokens: 2048}
 }
 
-// stamped returns an outcome's assistant entry as the executor stores it.
-func anthStamped(outcome *Outcome) models.AssistantEntry {
-	assistant := outcome.Assistant
-	assistant.SystemDigest = ModelStepDigest([]byte(stepTestSystem))
-	assistant.ToolsDigest = ToolsDigest(stepTestTools)
-	return assistant
-}
-
-func runAnthropicStep(t *testing.T, fake *fakeAnthropic, call Call) *Outcome {
+func runAnthropicStep(t *testing.T, fake *fakeAnthropic, call llm.Call) *llm.Outcome {
 	t.Helper()
-	outcome, err := anthropicStepProvider{}.Call(t.Context(), clientCall(call, fake.client()))
+	outcome, err := Messages{}.Call(t.Context(), steptest.ClientCall(call, fake.client()))
 	if err != nil {
 		t.Fatalf("anthropic step: %v", err)
 	}
@@ -219,14 +185,14 @@ func TestAnthropicStepReplaysSignedThinkingByteExact(t *testing.T) {
 		anthropicTestStream("tool_use", thinkingBlock(thinking, signature), textBlock("Looking up the order."), toolUseBlock("toolu_1", "lookup_order", `{"id": "ord-1"}`)),
 		anthropicTestStream("end_turn", textBlock("It shipped.")),
 	)
-	entries := []models.SessionEntryView{anthUserView("u1", 1, "Where is my order?")}
+	entries := []models.SessionEntryView{steptest.UserView("u1", 1, "Where is my order?")}
 	first := runAnthropicStep(t, fake, anthStepCall(fake.binding(), entries))
 	if first.Assistant.StopReason != models.ModelStopToolCalls || len(first.Assistant.ToolCalls) != 1 {
 		t.Fatalf("first step = %#v", first.Assistant)
 	}
 
 	// The stored entry survives a JSON round trip, as it does in the session log.
-	stored, err := json.Marshal(anthStamped(first))
+	stored, err := json.Marshal(steptest.Stamped(first))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +200,7 @@ func TestAnthropicStepReplaysSignedThinkingByteExact(t *testing.T) {
 	if err := json.Unmarshal(stored, &assistant); err != nil {
 		t.Fatal(err)
 	}
-	entries = append(entries, anthAssistantView("a1", 2, assistant), anthToolView("t1", 3, "toolu_1", "lookup_order", "shipped"))
+	entries = append(entries, steptest.AssistantView("a1", 2, assistant), steptest.ToolView("t1", 3, "toolu_1", "lookup_order", "shipped"))
 	call := anthStepCall(fake.binding(), entries)
 	if call.Cutoff != 0 {
 		t.Fatalf("cutoff = %d, want 0", call.Cutoff)
@@ -269,12 +235,12 @@ func TestAnthropicStepAliasBindingReplaysThinking(t *testing.T) {
 	)
 	binding := fake.binding()
 	binding.Model = "claude-x"
-	entries := []models.SessionEntryView{anthUserView("u1", 1, "go")}
+	entries := []models.SessionEntryView{steptest.UserView("u1", 1, "go")}
 	first := runAnthropicStep(t, fake, anthStepCall(binding, entries))
 	if first.Assistant.Model != "claude-x" {
 		t.Fatalf("assistant model = %q, want the binding's", first.Assistant.Model)
 	}
-	entries = append(entries, anthAssistantView("a1", 2, anthStamped(first)), anthToolView("t1", 3, "toolu_1", "lookup_order", "ok"))
+	entries = append(entries, steptest.AssistantView("a1", 2, steptest.Stamped(first)), steptest.ToolView("t1", 3, "toolu_1", "lookup_order", "ok"))
 	call := anthStepCall(binding, entries)
 	if call.Cutoff != 0 {
 		t.Fatalf("cutoff = %d, want 0", call.Cutoff)
@@ -291,15 +257,15 @@ func TestAnthropicStepSkipsEmptyTextBlocks(t *testing.T) {
 		anthropicTestStream("tool_use", textBlock(""), toolUseBlock("toolu_1", "lookup_order", `{"id":"a"}`)),
 		anthropicTestStream("end_turn", textBlock("Done.")),
 	)
-	entries := []models.SessionEntryView{anthUserView("u1", 1, "go")}
+	entries := []models.SessionEntryView{steptest.UserView("u1", 1, "go")}
 	first := runAnthropicStep(t, fake, anthStepCall(fake.binding(), entries))
 	if len(first.Assistant.Native.Anthropic) != 1 {
 		t.Fatalf("native blocks = %s", first.Assistant.Native.Anthropic)
 	}
-	stored := anthStamped(first)
+	stored := steptest.Stamped(first)
 	// An entry stored with an empty text block is still replayed without it.
 	stored.Native.Anthropic = append([]json.RawMessage{json.RawMessage(`{"type":"text","text":""}`)}, stored.Native.Anthropic...)
-	entries = append(entries, anthAssistantView("a1", 2, stored), anthToolView("t1", 3, "toolu_1", "lookup_order", "ok"))
+	entries = append(entries, steptest.AssistantView("a1", 2, stored), steptest.ToolView("t1", 3, "toolu_1", "lookup_order", "ok"))
 	runAnthropicStep(t, fake, anthStepCall(fake.binding(), entries))
 	request := fake.request(t, 1)
 	if got := strings.Join(blockTypes(request.Messages[1].Content), ","); got != "tool_use" {
@@ -314,7 +280,7 @@ func TestAnthropicStepPreservesInterleavedBlockOrder(t *testing.T) {
 			anthropicTestBlock{kind: "redacted_thinking", text: "opaque"}, thinkingBlock("second", "sig-2"), toolUseBlock("toolu_2", "lookup_order", `{"id":"b"}`)),
 		anthropicTestStream("end_turn", textBlock("Done.")),
 	)
-	entries := []models.SessionEntryView{anthUserView("u1", 1, "Check a and b")}
+	entries := []models.SessionEntryView{steptest.UserView("u1", 1, "Check a and b")}
 	first := runAnthropicStep(t, fake, anthStepCall(fake.binding(), entries))
 	want := "thinking,text,tool_use,redacted_thinking,thinking,tool_use"
 	var nativeTypes []string
@@ -328,8 +294,8 @@ func TestAnthropicStepPreservesInterleavedBlockOrder(t *testing.T) {
 	if strings.Join(nativeTypes, ",") != want {
 		t.Fatalf("native blocks = %v", nativeTypes)
 	}
-	entries = append(entries, anthAssistantView("a1", 2, anthStamped(first)),
-		anthToolView("t1", 3, "toolu_1", "lookup_order", "a ok"), anthToolView("t2", 4, "toolu_2", "lookup_order", "b ok"))
+	entries = append(entries, steptest.AssistantView("a1", 2, steptest.Stamped(first)),
+		steptest.ToolView("t1", 3, "toolu_1", "lookup_order", "a ok"), steptest.ToolView("t2", 4, "toolu_2", "lookup_order", "b ok"))
 	runAnthropicStep(t, fake, anthStepCall(fake.binding(), entries))
 	request := fake.request(t, 1)
 	if got := strings.Join(blockTypes(request.Messages[1].Content), ","); got != want {
@@ -343,7 +309,7 @@ func TestAnthropicStepPreservesInterleavedBlockOrder(t *testing.T) {
 func TestAnthropicStepDropsThinkingAtCutoffKeepsToolUse(t *testing.T) {
 	fake := newFakeAnthropic(t, anthropicTestStream("end_turn", textBlock("Done.")))
 	assistant := models.AssistantEntry{Provider: models.ModelStepProviderAnthropic, Model: "claude-test",
-		SystemDigest: "sha256:old-system", ToolsDigest: ToolsDigest(stepTestTools), StopReason: models.ModelStopToolCalls,
+		SystemDigest: "sha256:old-system", ToolsDigest: llm.ToolsDigest(steptest.Tools), StopReason: models.ModelStopToolCalls,
 		Text: "Looking.", ToolCalls: []models.ModelToolCall{{ID: "toolu_1", Name: "lookup_order", Arguments: json.RawMessage(`{"id":"a"}`)}},
 		Native: &models.AssistantNative{Anthropic: []json.RawMessage{
 			json.RawMessage(`{"type":"thinking","thinking":"hm","signature":"sig"}`),
@@ -351,7 +317,7 @@ func TestAnthropicStepDropsThinkingAtCutoffKeepsToolUse(t *testing.T) {
 			json.RawMessage(`{"type":"redacted_thinking","data":"x"}`),
 			json.RawMessage(`{"type":"tool_use","id":"toolu_1","name":"lookup_order","input":{"id":"a"}}`),
 		}}}
-	entries := []models.SessionEntryView{anthUserView("u1", 1, "go"), anthAssistantView("a1", 2, assistant), anthToolView("t1", 3, "toolu_1", "lookup_order", "ok")}
+	entries := []models.SessionEntryView{steptest.UserView("u1", 1, "go"), steptest.AssistantView("a1", 2, assistant), steptest.ToolView("t1", 3, "toolu_1", "lookup_order", "ok")}
 	call := anthStepCall(fake.binding(), entries)
 	if call.Cutoff < 2 {
 		t.Fatalf("a changed system digest must force the cutoff past the entry, got %d", call.Cutoff)
@@ -370,11 +336,11 @@ func TestAnthropicStepToolResultsPrecedeNoteText(t *testing.T) {
 	fake := newFakeAnthropic(t, anthropicTestStream("end_turn", textBlock("Done.")))
 	assistant := models.AssistantEntry{Provider: models.ModelStepProviderAnthropic, Model: "claude-test", StopReason: models.ModelStopToolCalls,
 		ToolCalls: []models.ModelToolCall{{ID: "toolu_1", Name: "lookup_order", Arguments: json.RawMessage(`{}`)}, {ID: "toolu_2", Name: "lookup_order", Arguments: json.RawMessage(`{}`)}}}
-	failed := anthToolView("t2", 5, "toolu_2", "lookup_order", "not found")
+	failed := steptest.ToolView("t2", 5, "toolu_2", "lookup_order", "not found")
 	failed.Tool.State = models.ToolEntryError
 	entries := []models.SessionEntryView{
-		anthUserView("u1", 1, "go"), anthAssistantView("a1", 2, assistant),
-		anthToolView("t1", 3, "toolu_1", "lookup_order", "ok"), anthNoteView("n1", 4, "The browser is waiting for a code."), failed,
+		steptest.UserView("u1", 1, "go"), steptest.AssistantView("a1", 2, assistant),
+		steptest.ToolView("t1", 3, "toolu_1", "lookup_order", "ok"), steptest.NoteView("n1", 4, "The browser is waiting for a code."), failed,
 	}
 	runAnthropicStep(t, fake, anthStepCall(fake.binding(), entries))
 	request := fake.request(t, 0)
@@ -394,7 +360,7 @@ func TestAnthropicStepCacheBreakpointsAtMostFour(t *testing.T) {
 	fake := newFakeAnthropic(t, anthropicTestStream("end_turn", textBlock("Done.")))
 	assistant := func(id string) models.AssistantEntry {
 		return models.AssistantEntry{Provider: models.ModelStepProviderAnthropic, Model: "claude-test", StopReason: models.ModelStopToolCalls,
-			SystemDigest: ModelStepDigest([]byte(stepTestSystem)), ToolsDigest: ToolsDigest(stepTestTools),
+			SystemDigest: llm.ModelStepDigest([]byte(steptest.System)), ToolsDigest: llm.ToolsDigest(steptest.Tools),
 			ToolCalls: []models.ModelToolCall{{ID: id, Name: "lookup_order", Arguments: json.RawMessage(`{}`)}},
 			Native: &models.AssistantNative{Anthropic: []json.RawMessage{
 				json.RawMessage(`{"type":"tool_use","id":"` + id + `","name":"lookup_order","input":{}}`),
@@ -402,9 +368,9 @@ func TestAnthropicStepCacheBreakpointsAtMostFour(t *testing.T) {
 			}}}
 	}
 	entries := []models.SessionEntryView{
-		anthUserView("u1", 1, "go"),
-		anthAssistantView("a1", 2, assistant("toolu_1")), anthToolView("t1", 3, "toolu_1", "lookup_order", "one"),
-		anthAssistantView("a2", 4, assistant("toolu_2")), anthToolView("t2", 5, "toolu_2", "lookup_order", "two"),
+		steptest.UserView("u1", 1, "go"),
+		steptest.AssistantView("a1", 2, assistant("toolu_1")), steptest.ToolView("t1", 3, "toolu_1", "lookup_order", "one"),
+		steptest.AssistantView("a2", 4, assistant("toolu_2")), steptest.ToolView("t2", 5, "toolu_2", "lookup_order", "two"),
 	}
 	// loaded_tool surfaced at t1: it is deferred and outside the prefix.
 	entries[2].Surfaces = []string{"loaded_tool"}
@@ -451,7 +417,7 @@ func TestAnthropicStepCacheBreakpointsAtMostFour(t *testing.T) {
 
 func TestAnthropicStepNoParallelRestriction(t *testing.T) {
 	fake := newFakeAnthropic(t, anthropicTestStream("end_turn", textBlock("Done.")))
-	runAnthropicStep(t, fake, anthStepCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "go")}))
+	runAnthropicStep(t, fake, anthStepCall(fake.binding(), []models.SessionEntryView{steptest.UserView("u1", 1, "go")}))
 	request := fake.request(t, 0)
 	if request.ToolChoice["type"] != "auto" {
 		t.Fatalf("tool_choice = %#v", request.ToolChoice)
@@ -469,14 +435,14 @@ func TestAnthropicStepNarrationIsTextBeforeFirstToolUse(t *testing.T) {
 		anthropicTestStream("tool_use", thinkingBlock("plan", "sig"), textBlock("  Looking up the order. "), toolUseBlock("toolu_1", "lookup_order", `{}`), textBlock("Then more.")),
 		anthropicTestStream("end_turn", textBlock("It shipped.")),
 	)
-	outcome := runAnthropicStep(t, fake, anthStepCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "go")}))
+	outcome := runAnthropicStep(t, fake, anthStepCall(fake.binding(), []models.SessionEntryView{steptest.UserView("u1", 1, "go")}))
 	if outcome.Narration != "Looking up the order." {
 		t.Fatalf("narration = %q", outcome.Narration)
 	}
 	if outcome.Assistant.Text != "Looking up the order. Then more." {
 		t.Fatalf("text = %q", outcome.Assistant.Text)
 	}
-	plain := runAnthropicStep(t, fake, anthStepCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "go")}))
+	plain := runAnthropicStep(t, fake, anthStepCall(fake.binding(), []models.SessionEntryView{steptest.UserView("u1", 1, "go")}))
 	if plain.Narration != "" || plain.Assistant.StopReason != models.ModelStopEnd {
 		t.Fatalf("a text answer has narration %q / stop %s", plain.Narration, plain.Assistant.StopReason)
 	}
@@ -484,7 +450,7 @@ func TestAnthropicStepNarrationIsTextBeforeFirstToolUse(t *testing.T) {
 
 func TestAnthropicStepRefusalIsResult(t *testing.T) {
 	fake := newFakeAnthropic(t, anthropicTestStream("refusal"))
-	outcome := runAnthropicStep(t, fake, anthStepCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "go")}))
+	outcome := runAnthropicStep(t, fake, anthStepCall(fake.binding(), []models.SessionEntryView{steptest.UserView("u1", 1, "go")}))
 	if outcome.Assistant.StopReason != models.ModelStopRefusal || outcome.Truncated {
 		t.Fatalf("refusal outcome = %#v", outcome.Assistant)
 	}
@@ -493,7 +459,7 @@ func TestAnthropicStepRefusalIsResult(t *testing.T) {
 func TestAnthropicStepSummaryToolChoiceNoneSameToolsAndSystem(t *testing.T) {
 	fake := newFakeAnthropic(t, anthropicTestStream("end_turn", textBlock("Done.")), anthropicTestStream("end_turn", textBlock("Objective: ...")))
 	assistant := models.AssistantEntry{Provider: models.ModelStepProviderAnthropic, Model: "claude-test", Text: "Answer.", StopReason: models.ModelStopEnd}
-	entries := []models.SessionEntryView{anthUserView("u1", 1, "go"), anthAssistantView("a1", 2, assistant), anthUserView("u2", 3, "and then?")}
+	entries := []models.SessionEntryView{steptest.UserView("u1", 1, "go"), steptest.AssistantView("a1", 2, assistant), steptest.UserView("u2", 3, "and then?")}
 	runAnthropicStep(t, fake, anthStepCall(fake.binding(), entries))
 	summary := anthStepCall(fake.binding(), entries)
 	summary.ToolChoiceNone = true
@@ -537,7 +503,7 @@ func TestAnthropicStepCrossProviderNeutralRender(t *testing.T) {
 	assistant := models.AssistantEntry{Provider: models.ModelStepProviderResponses, Model: "gpt-test", StopReason: models.ModelStopToolCalls,
 		Text: "Checking.", ToolCalls: []models.ModelToolCall{{ID: "call_abc", Name: "lookup_order", Arguments: json.RawMessage(`{"id":"a"}`)}},
 		Native: &models.AssistantNative{Responses: []json.RawMessage{json.RawMessage(`{"type":"reasoning","id":"rs_1","encrypted_content":"enc"}`)}}}
-	entries := []models.SessionEntryView{anthUserView("u1", 1, "go"), anthAssistantView("a1", 2, assistant), anthToolView("t1", 3, "call_abc", "lookup_order", "ok")}
+	entries := []models.SessionEntryView{steptest.UserView("u1", 1, "go"), steptest.AssistantView("a1", 2, assistant), steptest.ToolView("t1", 3, "call_abc", "lookup_order", "ok")}
 	runAnthropicStep(t, fake, anthStepCall(fake.binding(), entries))
 	request := fake.request(t, 0)
 	blocks := request.Messages[1].Content
@@ -562,15 +528,15 @@ func TestAnthropicStepImagesAndPlaceholders(t *testing.T) {
 	const png = "iVBORw0KGgo="
 	assistant := models.AssistantEntry{Provider: models.ModelStepProviderAnthropic, Model: "claude-test", StopReason: models.ModelStopToolCalls,
 		ToolCalls: []models.ModelToolCall{{ID: "toolu_1", Name: "lookup_order", Arguments: json.RawMessage(`{}`)}}}
-	user := anthUserView("u1", 1, "look")
+	user := steptest.UserView("u1", 1, "look")
 	user.User.Author = &models.EntryAuthor{Kind: "person", Label: "Ana"}
 	user.User.Content = append(user.User.Content, models.ContentPart{Type: models.ContentPartImage, MediaType: "image/png", DataBase64: png})
-	tool := anthToolView("t1", 3, "toolu_1", "lookup_order", "screenshot")
+	tool := steptest.ToolView("t1", 3, "toolu_1", "lookup_order", "screenshot")
 	tool.Tool.Result.Content = append(tool.Tool.Result.Content, models.ContentPart{Type: models.ContentPartImage, MediaType: "image/png", DataBase64: png})
-	entries := []models.SessionEntryView{user, anthAssistantView("a1", 2, assistant), tool}
+	entries := []models.SessionEntryView{user, steptest.AssistantView("a1", 2, assistant), tool}
 
 	fake := newFakeAnthropic(t)
-	params, images, imageBytes, err := anthropicStepProvider{}.Render(anthStepCall(fake.binding(), entries))
+	params, images, imageBytes, err := Messages{}.Render(anthStepCall(fake.binding(), entries))
 	if err != nil || images != 2 || imageBytes != 2*len(png) {
 		t.Fatalf("render images=%d bytes=%d err=%v", images, imageBytes, err)
 	}
@@ -588,23 +554,23 @@ func TestAnthropicStepImagesAndPlaceholders(t *testing.T) {
 
 	omitted := anthStepCall(fake.binding(), entries)
 	omitted.OmitImages = true
-	params, images, _, err = anthropicStepProvider{}.Render(omitted)
+	params, images, _, err = Messages{}.Render(omitted)
 	encoded, _ = json.Marshal(params)
-	if err != nil || images != 0 || strings.Contains(string(encoded), `"image"`) || strings.Count(string(encoded), ImageOmittedText) != 2 {
+	if err != nil || images != 0 || strings.Contains(string(encoded), `"image"`) || strings.Count(string(encoded), llm.ImageOmittedText) != 2 {
 		t.Fatalf("omitted images render = %s err=%v", encoded, err)
 	}
 
 	bad := anthStepCall(fake.binding(), []models.SessionEntryView{{ID: "u1", Sequence: 1, Type: models.SessionEntryUser,
 		User: &models.UserEntryView{Content: []models.ContentPart{{Type: models.ContentPartImage, MediaType: "image/gif", DataBase64: png}}}}})
 	var failure *modelstep.TurnHostFailure
-	if _, _, _, err := (anthropicStepProvider{}).Render(bad); !errors.As(err, &failure) || failure.Code != "invalid_image_input" {
+	if _, _, _, err := (Messages{}).Render(bad); !errors.As(err, &failure) || failure.Code != "invalid_image_input" {
 		t.Fatalf("unsupported image media = %v", err)
 	}
 }
 
 func TestAnthropicStepUsageAndCost(t *testing.T) {
 	fake := newFakeAnthropic(t, anthropicTestStream("end_turn", textBlock("Done.")))
-	outcome := runAnthropicStep(t, fake, anthStepCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "go")}))
+	outcome := runAnthropicStep(t, fake, anthStepCall(fake.binding(), []models.SessionEntryView{steptest.UserView("u1", 1, "go")}))
 	usage := outcome.Assistant.Usage
 	if usage.InputTokens != 150 || usage.CacheReadTokens != 30 || usage.CacheWriteTokens != 20 || usage.OutputTokens != 7 || usage.Cost != 0.5 {
 		t.Fatalf("usage = %#v", usage)
@@ -623,14 +589,14 @@ func TestAnthropicStepTruncatedEmptyAndIncomplete(t *testing.T) {
 		anthropicTestStream("end_turn"),
 		anthropicTestStream("pause_turn"),
 	)
-	entries := []models.SessionEntryView{anthUserView("u1", 1, "go")}
+	entries := []models.SessionEntryView{steptest.UserView("u1", 1, "go")}
 	truncated := runAnthropicStep(t, fake, anthStepCall(fake.binding(), entries))
 	if !truncated.Truncated || truncated.Assistant.StopReason != models.ModelStopMaxTokens {
 		t.Fatalf("max_tokens outcome = %#v", truncated)
 	}
 	var failure *modelstep.TurnHostFailure
 	for _, name := range []string{"end_turn", "pause_turn"} {
-		empty, err := anthropicStepProvider{}.Call(t.Context(), clientCall(anthStepCall(fake.binding(), entries), fake.client()))
+		empty, err := Messages{}.Call(t.Context(), steptest.ClientCall(anthStepCall(fake.binding(), entries), fake.client()))
 		if err != nil || empty.Assistant.Text != "" || len(empty.Assistant.ToolCalls) != 0 {
 			t.Fatalf("empty %s = %#v, %v", name, empty, err)
 		}
@@ -639,15 +605,15 @@ func TestAnthropicStepTruncatedEmptyAndIncomplete(t *testing.T) {
 	incomplete := anthropicTestStream("end_turn", textBlock("partial"))
 	incomplete = incomplete[:strings.Index(incomplete, "event: message_delta")]
 	fake = newFakeAnthropic(t, incomplete)
-	_, err := anthropicStepProvider{}.Call(t.Context(), clientCall(anthStepCall(fake.binding(), entries), fake.client()))
-	if !errors.As(err, &failure) || failure.Code != FailureStreamIncomplete {
+	_, err := Messages{}.Call(t.Context(), steptest.ClientCall(anthStepCall(fake.binding(), entries), fake.client()))
+	if !errors.As(err, &failure) || failure.Code != llm.FailureStreamIncomplete {
 		t.Fatalf("incomplete stream = %v", err)
 	}
 }
 
 func TestAnthropicStepInvalidToolInputIsReturnedRaw(t *testing.T) {
 	fake := newFakeAnthropic(t, anthropicTestStream("tool_use", toolUseBlock("toolu_1", "lookup_order", `{"id": "a`)))
-	outcome := runAnthropicStep(t, fake, anthStepCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "go")}))
+	outcome := runAnthropicStep(t, fake, anthStepCall(fake.binding(), []models.SessionEntryView{steptest.UserView("u1", 1, "go")}))
 	if len(outcome.Assistant.ToolCalls) != 1 || string(outcome.Assistant.ToolCalls[0].Arguments) != `{"id": "a` {
 		t.Fatalf("tool calls = %#v", outcome.Assistant.ToolCalls)
 	}
@@ -663,17 +629,17 @@ func TestAnthropicStepToolsUnsupportedCode(t *testing.T) {
 		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"This model does not support tool calling."}}`))
 	}))
 	defer server.Close()
-	binding := Binding{Endpoint: server.URL, APIKey: "secret", Model: "claude-test", Provider: CredentialAnthropic}
-	_, err := anthropicStepProvider{}.Call(context.Background(), clientCall(anthStepCall(binding, []models.SessionEntryView{anthUserView("u1", 1, "go")}), server.Client()))
+	binding := llm.Binding{Endpoint: server.URL, APIKey: "secret", Model: "claude-test", Provider: llm.CredentialAnthropic}
+	_, err := Messages{}.Call(context.Background(), steptest.ClientCall(anthStepCall(binding, []models.SessionEntryView{steptest.UserView("u1", 1, "go")}), server.Client()))
 	var failure *modelstep.TurnHostFailure
-	if !errors.As(err, &failure) || failure.Code != FailureToolsUnsupported || failure.Retryable {
+	if !errors.As(err, &failure) || failure.Code != llm.FailureToolsUnsupported || failure.Retryable {
 		t.Fatalf("tools unsupported = %v", err)
 	}
 }
 
-// surfacedStepTools is stepTestTools with loaded_tool surfaced at entry.
+// surfacedStepTools is steptest.Tools with loaded_tool surfaced at entry.
 func surfacedStepTools(entry string) []models.ModelStepTool {
-	tools := append([]models.ModelStepTool(nil), stepTestTools...)
+	tools := append([]models.ModelStepTool(nil), steptest.Tools...)
 	tools[2].Surface = entry
 	return tools
 }
@@ -695,8 +661,8 @@ func TestAnthropicToolSchemaBytesDeterministic(t *testing.T) {
 		{Name: "core", Description: "C", InputSchema: schema(), Group: models.ModelStepToolCore},
 		{Name: "surfaced", Description: "S", InputSchema: schema(), Group: models.ModelStepToolLoaded, Surface: "t1"},
 	}
-	call := Call{Binding: Binding{Model: "claude-test"}, System: stepTestSystem, Tools: tools,
-		Entries: []models.SessionEntryView{anthUserView("u1", 1, "go")}}
+	call := llm.Call{Binding: llm.Binding{Model: "claude-test"}, System: steptest.System, Tools: tools,
+		Entries: []models.SessionEntryView{steptest.UserView("u1", 1, "go")}}
 	var first []byte
 	for i := 0; i < 200; i++ {
 		for j := range tools {
@@ -729,11 +695,11 @@ func TestAnthropicToolSchemaBytesDeterministic(t *testing.T) {
 }
 
 func TestAnthropicB1OnLastNonDeferred(t *testing.T) {
-	entries := []models.SessionEntryView{anthUserView("u1", 1, "go"), anthToolView("t1", 2, "toolu_1", "load_capabilities", "Loaded.")}
+	entries := []models.SessionEntryView{steptest.UserView("u1", 1, "go"), steptest.ToolView("t1", 2, "toolu_1", "load_capabilities", "Loaded.")}
 	entries[1].Surfaces = []string{"loaded_tool"}
 	for name, tools := range map[string][]models.ModelStepTool{
 		// A carried loaded tool is callable from the start: B1 is on it.
-		"carried":  stepTestTools,
+		"carried":  steptest.Tools,
 		"surfaced": surfacedStepTools("t1"),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -741,7 +707,7 @@ func TestAnthropicB1OnLastNonDeferred(t *testing.T) {
 			if name == "carried" {
 				path = []models.SessionEntryView{entries[0]}
 			}
-			params, _, _, err := renderAnthropicStep(Call{Binding: Binding{Model: "claude-test"}, System: stepTestSystem, Tools: tools, Entries: path})
+			params, _, _, err := renderAnthropicStep(llm.Call{Binding: llm.Binding{Model: "claude-test"}, System: steptest.System, Tools: tools, Entries: path})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -764,16 +730,16 @@ func TestAnthropicB1OnLastNonDeferred(t *testing.T) {
 func TestAnthropicNoCacheControlOnDeferred(t *testing.T) {
 	// Only surfaced tools, after a start list of one tool.
 	tools := []models.ModelStepTool{
-		stepTestTools[0],
+		steptest.Tools[0],
 		{Name: "s1", Description: "One", InputSchema: map[string]interface{}{"type": "object"}, Group: models.ModelStepToolLoaded, Surface: "t1"},
 		{Name: "s2", Description: "Two", InputSchema: map[string]interface{}{"type": "object"}, Group: models.ModelStepToolLoaded, Surface: "t1"},
 	}
 	load := models.AssistantEntry{Provider: models.ModelStepProviderAnthropic, Model: "claude-test", StopReason: models.ModelStopToolCalls,
 		ToolCalls: []models.ModelToolCall{{ID: "toolu_1", Name: "load_capabilities", Arguments: json.RawMessage(`{}`)}}}
-	entries := []models.SessionEntryView{anthUserView("u1", 1, "go"), anthAssistantView("a1", 2, load),
-		anthToolView("t1", 3, "toolu_1", "load_capabilities", "Loaded.")}
+	entries := []models.SessionEntryView{steptest.UserView("u1", 1, "go"), steptest.AssistantView("a1", 2, load),
+		steptest.ToolView("t1", 3, "toolu_1", "load_capabilities", "Loaded.")}
 	entries[2].Surfaces = []string{"s1", "s2"}
-	params, _, _, err := renderAnthropicStep(Call{Binding: Binding{Model: "claude-test"}, System: stepTestSystem, Tools: tools, Entries: entries})
+	params, _, _, err := renderAnthropicStep(llm.Call{Binding: llm.Binding{Model: "claude-test"}, System: steptest.System, Tools: tools, Entries: entries})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -818,17 +784,17 @@ func TestAnthropicNoCacheControlOnDeferred(t *testing.T) {
 	if params.Metadata.UserID.Valid() {
 		t.Fatalf("metadata.user_id without a cache key")
 	}
-	params, _, _, _ = renderAnthropicStep(Call{Binding: Binding{Model: "claude-test"}, System: stepTestSystem, Tools: tools, Entries: entries, CacheKey: "atlas-key"})
+	params, _, _, _ = renderAnthropicStep(llm.Call{Binding: llm.Binding{Model: "claude-test"}, System: steptest.System, Tools: tools, Entries: entries, CacheKey: "atlas-key"})
 	if params.Metadata.UserID.Value != "atlas-key" {
 		t.Fatalf("metadata.user_id = %#v", params.Metadata.UserID)
 	}
 }
 
 func TestAnthropicRejectsUndeclaredReference(t *testing.T) {
-	entries := []models.SessionEntryView{anthUserView("u1", 1, "go"), anthToolView("t1", 2, "toolu_1", "load_capabilities", "Loaded.")}
+	entries := []models.SessionEntryView{steptest.UserView("u1", 1, "go"), steptest.ToolView("t1", 2, "toolu_1", "load_capabilities", "Loaded.")}
 	entries[1].Surfaces = []string{"ghost"}
 	for name, tools := range map[string][]models.ModelStepTool{
-		"missing":       stepTestTools,
+		"missing":       steptest.Tools,
 		"other surface": surfacedStepTools("t9"),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -836,7 +802,7 @@ func TestAnthropicRejectsUndeclaredReference(t *testing.T) {
 			if name == "other surface" {
 				path[1].Surfaces = []string{"loaded_tool"}
 			}
-			_, _, _, err := renderAnthropicStep(Call{Binding: Binding{Model: "claude-test"}, System: stepTestSystem, Tools: tools, Entries: path})
+			_, _, _, err := renderAnthropicStep(llm.Call{Binding: llm.Binding{Model: "claude-test"}, System: steptest.System, Tools: tools, Entries: path})
 			var failure *modelstep.TurnHostFailure
 			if !errors.As(err, &failure) || failure.Code != "invalid_model_step_request" {
 				t.Fatalf("err = %v", err)
@@ -852,34 +818,51 @@ func slicesCloneEntries(entries []models.SessionEntryView) []models.SessionEntry
 func TestAnthropicStepPreviewsTextThenToolCalls(t *testing.T) {
 	long := strings.Repeat("An answer line that reads like prose. ", 10)
 	fake := newFakeAnthropic(t, anthropicTestStream("tool_use", textBlock(long), toolUseBlock("toolu_1", "lookup_order", "")))
-	preview := &previewEvents{}
-	call := anthStepCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "go")})
+	preview := &steptest.Preview{}
+	call := anthStepCall(fake.binding(), []models.SessionEntryView{steptest.UserView("u1", 1, "go")})
 	call.Preview = preview
-	if _, err := (anthropicStepProvider{}).Call(t.Context(), clientCall(call, fake.client())); err != nil {
+	if _, err := (Messages{}).Call(t.Context(), steptest.ClientCall(call, fake.client())); err != nil {
 		t.Fatal(err)
 	}
-	if preview.phases() != "text,tools" || preview.last("text") != "text:"+long || !strings.HasPrefix(preview.last("tools"), "tools:lookup_order(") {
-		t.Fatalf("preview events = %q", preview.events)
+	if preview.Phases() != "text,tools" || preview.Last("text") != "text:"+long || !strings.HasPrefix(preview.Last("tools"), "tools:lookup_order(") {
+		t.Fatalf("preview events = %q", preview.Events)
 	}
 }
 
 func TestAnthropicStepPreviewsReasoningNarrationAndCalls(t *testing.T) {
 	fake := newFakeAnthropic(t, anthropicTestStream("tool_use", thinkingBlock("Plan the lookup.", "sig"), textBlock("Checking the order."), toolUseBlock("toolu_1", "lookup_order", `{"id":"7"}`)))
-	preview := &previewEvents{}
-	call := anthStepCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "go")})
+	preview := &steptest.Preview{}
+	call := anthStepCall(fake.binding(), []models.SessionEntryView{steptest.UserView("u1", 1, "go")})
 	call.Preview = preview
-	if _, err := (anthropicStepProvider{}).Call(t.Context(), clientCall(call, fake.client())); err != nil {
+	if _, err := (Messages{}).Call(t.Context(), steptest.ClientCall(call, fake.client())); err != nil {
 		t.Fatal(err)
 	}
-	if preview.phases() != "thinking,text,tools" || preview.last("text") != "text:Checking the order." {
-		t.Fatalf("preview events = %q", preview.events)
+	if preview.Phases() != "thinking,text,tools" || preview.Last("text") != "text:Checking the order." {
+		t.Fatalf("preview events = %q", preview.Events)
 	}
 }
 
 // Anthropic reasoning is never replayed through the gateway, and its
 // signatures bind the system prompt and the tool set.
 func TestAnthropicStepReplayRules(t *testing.T) {
-	if got, want := (anthropicStepProvider{}).Replay(), (ReplayRules{GatewayDropsAll: true, SignsPrefix: true}); got != want {
+	if got, want := (Messages{}).Replay(), (llm.ReplayRules{GatewayDropsAll: true, SignsPrefix: true}); got != want {
 		t.Fatalf("replay rules = %+v, want %+v", got, want)
+	}
+}
+
+func TestAnthropicReplayBlocksDropsOnlyReasoning(t *testing.T) {
+	native := &models.AssistantNative{Anthropic: []json.RawMessage{
+		json.RawMessage(`{"type":"thinking","thinking":"t","signature":"s"}`),
+		json.RawMessage(`{"type":"text","text":"Checking."}`),
+		json.RawMessage(`{"type":"redacted_thinking","data":"d"}`),
+		json.RawMessage(`{"type":"tool_use","id":"toolu_1","name":"lookup","input":{}}`),
+	}}
+	kept := anthropicReplayBlocks(native, true)
+	if len(kept) != 4 {
+		t.Fatalf("kept %d blocks, want 4", len(kept))
+	}
+	stripped := anthropicReplayBlocks(native, false)
+	if len(stripped) != 2 || string(stripped[0]) != `{"type":"text","text":"Checking."}` || !strings.Contains(string(stripped[1]), "tool_use") {
+		t.Fatalf("stripped = %s", stripped)
 	}
 }

@@ -37,21 +37,6 @@ func NewStepBinding(provider StepProvider, binding Binding, systemDigest, toolsD
 	}
 }
 
-// ProviderAPI names the provider API a binding is called through: OpenAI
-// credentials use Responses, Anthropic credentials use Messages, and every
-// other credential (DeepSeek, Groq, Mistral, Azure, ...) uses Chat
-// Completions.
-func ProviderAPI(binding Binding) models.ModelStepProvider {
-	switch binding.Provider {
-	case CredentialOpenAI:
-		return models.ModelStepProviderResponses
-	case CredentialAnthropic:
-		return models.ModelStepProviderAnthropic
-	default:
-		return models.ModelStepProviderChat
-	}
-}
-
 // UsesGateway reports whether calls go through the AxiomCloud LLM
 // gateway, either by its endpoint or by a gateway grant token.
 func UsesGateway(binding Binding) bool {
@@ -246,28 +231,6 @@ func encryptedReasoningItems(native *models.AssistantNative) int {
 func ReplaysReasoning(entry *models.SessionEntryView, provider models.ModelStepProvider, cutoff int64) bool {
 	return entry != nil && entry.Assistant != nil && entry.Sequence > cutoff &&
 		SameProvider(entry.Assistant.Provider, provider)
-}
-
-// anthropicReplayBlocks returns an Anthropic assistant entry's native blocks
-// in order, without thinking and redacted_thinking blocks unless reasoning is
-// replayed. A block that cannot be read is kept as is.
-func anthropicReplayBlocks(native *models.AssistantNative, keepReasoning bool) []json.RawMessage {
-	if native == nil {
-		return nil
-	}
-	blocks := make([]json.RawMessage, 0, len(native.Anthropic))
-	for _, raw := range native.Anthropic {
-		if !keepReasoning {
-			var block struct {
-				Type string `json:"type"`
-			}
-			if json.Unmarshal(raw, &block) == nil && (block.Type == "thinking" || block.Type == "redacted_thinking") {
-				continue
-			}
-		}
-		blocks = append(blocks, raw)
-	}
-	return blocks
 }
 
 // Shared entry conversions (section 06 §7), used by every provider adapter.

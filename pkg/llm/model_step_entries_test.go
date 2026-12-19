@@ -389,23 +389,6 @@ func TestNewStepBindingProviderAndGateway(t *testing.T) {
 	}
 }
 
-func TestAnthropicReplayBlocksDropsOnlyReasoning(t *testing.T) {
-	native := &models.AssistantNative{Anthropic: []json.RawMessage{
-		json.RawMessage(`{"type":"thinking","thinking":"t","signature":"s"}`),
-		json.RawMessage(`{"type":"text","text":"Checking."}`),
-		json.RawMessage(`{"type":"redacted_thinking","data":"d"}`),
-		json.RawMessage(`{"type":"tool_use","id":"toolu_1","name":"lookup","input":{}}`),
-	}}
-	kept := anthropicReplayBlocks(native, true)
-	if len(kept) != 4 {
-		t.Fatalf("kept %d blocks, want 4", len(kept))
-	}
-	stripped := anthropicReplayBlocks(native, false)
-	if len(stripped) != 2 || string(stripped[0]) != `{"type":"text","text":"Checking."}` || !strings.Contains(string(stripped[1]), "tool_use") {
-		t.Fatalf("stripped = %s", stripped)
-	}
-}
-
 func TestStepEntryConversions(t *testing.T) {
 	if got := CompactionText(&models.CompactionEntryView{Summary: "The conversation was compacted.\n\nObjective: x"}); got != "The conversation was compacted.\n\nObjective: x" {
 		t.Fatalf("compaction text = %q", got)
@@ -442,22 +425,6 @@ func TestStepEntryConversions(t *testing.T) {
 	}
 	if !ToolResultIsError(&models.ToolEntryView{State: models.ToolEntryCompleted, Result: models.ToolResultView{IsError: true}}) {
 		t.Fatalf("result IsError ignored")
-	}
-}
-
-// A load only adds surfaced tools, so the digest Anthropic reasoning replay
-// compares (ReasoningCutoff (b)) does not change.
-func TestToolsDigestIgnoresSurfaced(t *testing.T) {
-	before := []models.ModelStepTool{stepTestTools[0], stepTestTools[1]}
-	surfaced := stepTestTools[2]
-	surfaced.Surface = "t1"
-	after := append(append([]models.ModelStepTool(nil), before...), surfaced)
-	if ToolsDigest(before) != ToolsDigest(after) {
-		t.Fatal("a surfaced tool changed the tools digest")
-	}
-	// A carried loaded tool is callable from the start and counts.
-	if ToolsDigest(before) == ToolsDigest(stepTestTools) {
-		t.Fatal("a carried tool did not change the tools digest")
 	}
 }
 

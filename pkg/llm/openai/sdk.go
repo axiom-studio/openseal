@@ -1,4 +1,4 @@
-package llm
+package openai
 
 import (
 	"encoding/json"
@@ -7,12 +7,13 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/axiom-studio/openseal/pkg/llm"
 	openai "github.com/openai/openai-go"
 	openaioption "github.com/openai/openai-go/option"
 )
 
-func openAISDKClient(client *http.Client, provider Binding, suffix string) (openai.Client, error) {
-	baseURL, err := SDKBaseURL(provider.Endpoint, suffix)
+func openAISDKClient(client *http.Client, provider llm.Binding, suffix string) (openai.Client, error) {
+	baseURL, err := llm.SDKBaseURL(provider.Endpoint, suffix)
 	if err != nil {
 		return openai.Client{}, err
 	}
@@ -26,7 +27,7 @@ func openAISDKClient(client *http.Client, provider Binding, suffix string) (open
 
 // openAIAPIError reads an openai-go error response for the shared
 // classification (ProviderError); nil when err is not one.
-func openAIAPIError(err error) *APIError {
+func openAIAPIError(err error) *llm.APIError {
 	var openAIErr *openai.Error
 	if !errors.As(err, &openAIErr) {
 		return nil
@@ -41,12 +42,12 @@ func openAIAPIError(err error) *APIError {
 	if !json.Valid(body) {
 		body = []byte(fmt.Sprintf(`{"error":{"message":%q,"type":%q,"code":%q}}`, openAIErr.Message, openAIErr.Type, openAIErr.Code))
 	}
-	return &APIError{
+	return &llm.APIError{
 		Status:       openAIErr.StatusCode,
 		Body:         body,
-		RejectsTools: RejectsNativeTools(openAIErr.StatusCode, openAIErr.Param, openAIErr.Message, openAIErr.Code),
-		LogFields: []any{"type", DiagnosticIdentifier(openAIErr.Type), "code", DiagnosticIdentifier(openAIErr.Code),
-			"param", DiagnosticParameter(openAIErr.Param), "hint", DiagnosticHint(openAIErr.Message)},
+		RejectsTools: llm.RejectsNativeTools(openAIErr.StatusCode, openAIErr.Param, openAIErr.Message, openAIErr.Code),
+		LogFields: []any{"type", llm.DiagnosticIdentifier(openAIErr.Type), "code", llm.DiagnosticIdentifier(openAIErr.Code),
+			"param", llm.DiagnosticParameter(openAIErr.Param), "hint", llm.DiagnosticHint(openAIErr.Message)},
 		Message:  message,
 		Response: openAIErr.Response,
 	}

@@ -33,18 +33,6 @@ const (
 // (SPEC A13).
 const NarrationLimit = 2000
 
-// stepProviderFor picks the adapter for the binding's provider API.
-func stepProviderFor(binding Binding) StepProvider {
-	switch ProviderAPI(binding) {
-	case models.ModelStepProviderResponses:
-		return responsesStepProvider{}
-	case models.ModelStepProviderAnthropic:
-		return anthropicStepProvider{}
-	default:
-		return chatStepProvider{}
-	}
-}
-
 // CacheKey keys the provider prompt cache (and the gateway's Automatic
 // lane) by the root of the session's fork chain, so one conversation stays
 // on one cache shard (§7.4) and a background task or fork child, whose

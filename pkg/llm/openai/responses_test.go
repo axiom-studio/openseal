@@ -1,4 +1,4 @@
-package llm
+package openai
 
 import (
 	"bytes"
@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/axiom-studio/openseal/pkg/llm"
+	"github.com/axiom-studio/openseal/pkg/llm/internal/steptest"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 )
@@ -126,8 +128,8 @@ func newFakeResponses(t *testing.T, path string, streams ...string) *fakeRespons
 	return fake
 }
 
-func (f *fakeResponses) binding() Binding {
-	return Binding{Endpoint: f.server.URL + f.path, APIKey: "secret", Model: "gpt-test", Provider: CredentialOpenAI}
+func (f *fakeResponses) binding() llm.Binding {
+	return llm.Binding{Endpoint: f.server.URL + f.path, APIKey: "secret", Model: "gpt-test", Provider: llm.CredentialOpenAI}
 }
 
 func (f *fakeResponses) client() *http.Client {
@@ -186,15 +188,15 @@ func inputItemKinds(t *testing.T, items []json.RawMessage) []string {
 	return kinds
 }
 
-func rsStepCall(binding Binding, entries []models.SessionEntryView) Call {
-	current := NewStepBinding(responsesStepProvider{}, binding, ModelStepDigest([]byte(stepTestSystem)), ToolsDigest(stepTestTools))
-	return Call{Binding: binding, System: stepTestSystem, Tools: stepTestTools, Entries: entries,
-		Cutoff: ReasoningCutoff(entries, current, time.Now(), false), MaxTokens: 2048, CacheKey: "atlas-session-a"}
+func rsStepCall(binding llm.Binding, entries []models.SessionEntryView) llm.Call {
+	current := llm.NewStepBinding(Responses{}, binding, llm.ModelStepDigest([]byte(steptest.System)), llm.ToolsDigest(steptest.Tools))
+	return llm.Call{Binding: binding, System: steptest.System, Tools: steptest.Tools, Entries: entries,
+		Cutoff: llm.ReasoningCutoff(entries, current, time.Now(), false), MaxTokens: 2048, CacheKey: "atlas-session-a"}
 }
 
-func runResponsesStep(t *testing.T, fake *fakeResponses, call Call) *Outcome {
+func runResponsesStep(t *testing.T, fake *fakeResponses, call llm.Call) *llm.Outcome {
 	t.Helper()
-	outcome, err := responsesStepProvider{}.Call(t.Context(), clientCall(call, fake.client()))
+	outcome, err := Responses{}.Call(t.Context(), steptest.ClientCall(call, fake.client()))
 	if err != nil {
 		t.Fatalf("responses step: %v", err)
 	}
@@ -203,7 +205,7 @@ func runResponsesStep(t *testing.T, fake *fakeResponses, call Call) *Outcome {
 
 // twoStepReplay runs a first step that reasons and calls a tool, then a
 // second step over the session the kernel would have appended.
-func twoStepReplay(t *testing.T, path string) (*fakeResponses, *Outcome) {
+func twoStepReplay(t *testing.T, path string) (*fakeResponses, *llm.Outcome) {
 	t.Helper()
 	first := responsesTestStream(responsesTestResponse{output: []map[string]any{
 		rsReasoning("rs_1", "gAAAA-encrypted-1"),
@@ -212,9 +214,9 @@ func twoStepReplay(t *testing.T, path string) (*fakeResponses, *Outcome) {
 	}})
 	second := responsesTestStream(responsesTestResponse{output: []map[string]any{rsMessage("msg_2", "Order 42 shipped.")}})
 	fake := newFakeResponses(t, path, first, second)
-	user := anthUserView("u1", 1, "Where is order 42?")
+	user := steptest.UserView("u1", 1, "Where is order 42?")
 	outcome := runResponsesStep(t, fake, rsStepCall(fake.binding(), []models.SessionEntryView{user}))
-	entries := []models.SessionEntryView{user, anthAssistantView("a1", 2, anthStamped(outcome)), anthToolView("t1", 3, "call_1", "lookup_order", "shipped")}
+	entries := []models.SessionEntryView{user, steptest.AssistantView("a1", 2, steptest.Stamped(outcome)), steptest.ToolView("t1", 3, "call_1", "lookup_order", "shipped")}
 	runResponsesStep(t, fake, rsStepCall(fake.binding(), entries))
 	return fake, outcome
 }
@@ -266,18 +268,18 @@ func TestResponsesStepNeutralRenderAfterDropHasNoItemIDs(t *testing.T) {
 		ToolCalls: []models.ModelToolCall{{ID: "toolu_2", Name: "lookup_order", Arguments: json.RawMessage(`{"id":"43"}`)}},
 		Native:    &models.AssistantNative{Anthropic: []json.RawMessage{json.RawMessage(`{"type":"thinking","thinking":"x","signature":"sig"}`)}}}
 	entries := []models.SessionEntryView{
-		anthUserView("u1", 1, "Where is order 42?"),
-		anthAssistantView("a1", 2, stored),
-		anthToolView("t1", 3, "call_1", "lookup_order", "shipped"),
-		anthAssistantView("a2", 4, anthropicEntry),
-		anthToolView("t2", 5, "toolu_2", "lookup_order", "pending"),
+		steptest.UserView("u1", 1, "Where is order 42?"),
+		steptest.AssistantView("a1", 2, stored),
+		steptest.ToolView("t1", 3, "call_1", "lookup_order", "shipped"),
+		steptest.AssistantView("a2", 4, anthropicEntry),
+		steptest.ToolView("t2", 5, "toolu_2", "lookup_order", "pending"),
 	}
 	fake := newFakeResponses(t, "/v1/responses")
 	call := rsStepCall(fake.binding(), entries)
 	if call.Cutoff < 4 {
 		t.Fatalf("cutoff = %d, want the model change to drop both entries", call.Cutoff)
 	}
-	params, _, _, err := responsesStepProvider{}.Render(call)
+	params, _, _, err := Responses{}.Render(call)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +330,7 @@ func TestResponsesStepGatewayKeepsFullReplay(t *testing.T) {
 	if request.Store == nil || *request.Store || len(request.Include) != 1 || request.Include[0] != "reasoning.encrypted_content" {
 		t.Fatalf("store/include = %v %v", request.Store, request.Include)
 	}
-	if request.Instructions != stepTestSystem {
+	if request.Instructions != steptest.System {
 		t.Fatalf("gateway instructions changed: %q", request.Instructions)
 	}
 }
@@ -337,16 +339,16 @@ func TestResponsesStepToolImagesFollowOutputsAsUserMessage(t *testing.T) {
 	const png = "iVBORw0KGgo="
 	assistant := models.AssistantEntry{Provider: models.ModelStepProviderResponses, Model: "gpt-test", StopReason: models.ModelStopToolCalls,
 		ToolCalls: []models.ModelToolCall{{ID: "call_1", Name: "browser_screenshot", Arguments: json.RawMessage(`{}`)}, {ID: "call_2", Name: "lookup_order", Arguments: json.RawMessage(`{}`)}}}
-	user := anthUserView("u1", 1, "look")
+	user := steptest.UserView("u1", 1, "look")
 	user.User.Author = &models.EntryAuthor{Kind: "person", Label: "Ana"}
 	user.User.Content = append(user.User.Content, models.ContentPart{Type: models.ContentPartImage, MediaType: "image/png", DataBase64: png, Detail: "high"})
-	shot := anthToolView("t1", 3, "call_1", "browser_screenshot", "page captured")
+	shot := steptest.ToolView("t1", 3, "call_1", "browser_screenshot", "page captured")
 	shot.Tool.Result.Content = append(shot.Tool.Result.Content, models.ContentPart{Type: models.ContentPartImage, MediaType: "image/png", DataBase64: png})
-	entries := []models.SessionEntryView{user, anthAssistantView("a1", 2, assistant), shot,
-		anthToolView("t2", 4, "call_2", "lookup_order", "shipped"), anthNoteView("n1", 5, "Budget is low.")}
+	entries := []models.SessionEntryView{user, steptest.AssistantView("a1", 2, assistant), shot,
+		steptest.ToolView("t2", 4, "call_2", "lookup_order", "shipped"), steptest.NoteView("n1", 5, "Budget is low.")}
 
 	fake := newFakeResponses(t, "/v1/responses")
-	params, images, imageBytes, err := responsesStepProvider{}.Render(rsStepCall(fake.binding(), entries))
+	params, images, imageBytes, err := Responses{}.Render(rsStepCall(fake.binding(), entries))
 	if err != nil || images != 2 || imageBytes != 2*len(png) {
 		t.Fatalf("render images=%d bytes=%d err=%v", images, imageBytes, err)
 	}
@@ -374,17 +376,17 @@ func TestResponsesStepToolImagesFollowOutputsAsUserMessage(t *testing.T) {
 
 	omitted := rsStepCall(fake.binding(), entries)
 	omitted.OmitImages = true
-	params, images, _, err = responsesStepProvider{}.Render(omitted)
+	params, images, _, err = Responses{}.Render(omitted)
 	encoded, _ = json.Marshal(params)
 	if err != nil || images != 0 || strings.Contains(string(encoded), "input_image") || strings.Contains(string(encoded), "Images from") ||
-		strings.Count(string(encoded), ImageOmittedText) != 2 {
+		strings.Count(string(encoded), llm.ImageOmittedText) != 2 {
 		t.Fatalf("omitted images render = %s err=%v", encoded, err)
 	}
 
 	bad := rsStepCall(fake.binding(), []models.SessionEntryView{{ID: "u1", Sequence: 1, Type: models.SessionEntryUser,
 		User: &models.UserEntryView{Content: []models.ContentPart{{Type: models.ContentPartImage, MediaType: "image/gif", DataBase64: png}}}}})
 	var failure *modelstep.TurnHostFailure
-	if _, _, _, err := (responsesStepProvider{}).Render(bad); !errors.As(err, &failure) || failure.Code != "invalid_image_input" {
+	if _, _, _, err := (Responses{}).Render(bad); !errors.As(err, &failure) || failure.Code != "invalid_image_input" {
 		t.Fatalf("unsupported image media = %v", err)
 	}
 }
@@ -394,7 +396,7 @@ func TestResponsesStepPromptCacheKeyPerSession(t *testing.T) {
 		return responsesTestStream(responsesTestResponse{output: []map[string]any{rsMessage("msg_1", "Hello.")}})
 	}
 	fake := newFakeResponses(t, "/v1/responses", stream(), stream())
-	entries := []models.SessionEntryView{anthUserView("u1", 1, "hi")}
+	entries := []models.SessionEntryView{steptest.UserView("u1", 1, "hi")}
 	a := rsStepCall(fake.binding(), entries)
 	b := rsStepCall(fake.binding(), entries)
 	b.CacheKey = "atlas-session-b"
@@ -412,19 +414,19 @@ func TestResponsesStepPromptCacheKeyPerSession(t *testing.T) {
 	if first.ParallelCalls != nil || first.ToolChoice != nil || first.MaxOutputTokens != 2048 {
 		t.Fatalf("parallel=%v toolChoice=%v max=%d", first.ParallelCalls, first.ToolChoice, first.MaxOutputTokens)
 	}
-	if len(first.Tools) != len(stepTestTools) || first.Tools[1]["name"] != "lookup_order" || first.Tools[1]["strict"] != false {
+	if len(first.Tools) != len(steptest.Tools) || first.Tools[1]["name"] != "lookup_order" || first.Tools[1]["strict"] != false {
 		t.Fatalf("tools = %#v", first.Tools)
 	}
 }
 
 func TestResponsesStepSummaryToolChoiceNoneSameTools(t *testing.T) {
 	fake := newFakeResponses(t, "/v1/responses", responsesTestStream(responsesTestResponse{output: []map[string]any{rsMessage("msg_1", "Summary.")}}))
-	call := rsStepCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "hi")})
+	call := rsStepCall(fake.binding(), []models.SessionEntryView{steptest.UserView("u1", 1, "hi")})
 	call.ToolChoiceNone = true
 	call.SummaryText = "Summarize the conversation."
 	outcome := runResponsesStep(t, fake, call)
 	request := fake.request(t, 0)
-	if request.ToolChoice != "none" || len(request.Tools) != len(stepTestTools) {
+	if request.ToolChoice != "none" || len(request.Tools) != len(steptest.Tools) {
 		t.Fatalf("tool_choice=%v tools=%d", request.ToolChoice, len(request.Tools))
 	}
 	if last := inputItem(t, request.Input[len(request.Input)-1]); last["role"] != "user" || last["content"] != "Summarize the conversation." {
@@ -443,7 +445,7 @@ func TestResponsesStepOutcomeNarrationStopAndUsage(t *testing.T) {
 		rsMessage("msg_2", "after"),
 	}})
 	fake := newFakeResponses(t, "/v1/responses", stream)
-	outcome := runResponsesStep(t, fake, rsStepCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "hi")}))
+	outcome := runResponsesStep(t, fake, rsStepCall(fake.binding(), []models.SessionEntryView{steptest.UserView("u1", 1, "hi")}))
 	a := outcome.Assistant
 	if a.Provider != models.ModelStepProviderResponses || a.Model != "gpt-test" || a.StopReason != models.ModelStopToolCalls || a.Gateway {
 		t.Fatalf("assistant = %#v", a)
@@ -472,7 +474,7 @@ func TestResponsesStepOutcomeNarrationStopAndUsage(t *testing.T) {
 	}
 	for _, tc := range cases {
 		fake := newFakeResponses(t, "/v1/responses", responsesTestStream(tc.response))
-		outcome, err := responsesStepProvider{}.Call(t.Context(), clientCall(rsStepCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "hi")}), fake.client()))
+		outcome, err := Responses{}.Call(t.Context(), steptest.ClientCall(rsStepCall(fake.binding(), []models.SessionEntryView{steptest.UserView("u1", 1, "hi")}), fake.client()))
 		if err != nil || outcome.Assistant.StopReason != tc.stop || outcome.Truncated != tc.trunc {
 			t.Fatalf("%s: outcome=%#v err=%v", tc.name, outcome, err)
 		}
@@ -482,7 +484,7 @@ func TestResponsesStepOutcomeNarrationStopAndUsage(t *testing.T) {
 func TestResponsesStepEmptyAndIncompleteStream(t *testing.T) {
 	var failure *modelstep.TurnHostFailure
 	fake := newFakeResponses(t, "/v1/responses", responsesTestStream(responsesTestResponse{output: []map[string]any{rsReasoning("rs_1", "gAAAA")}}))
-	empty, err := responsesStepProvider{}.Call(t.Context(), clientCall(rsStepCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "hi")}), fake.client()))
+	empty, err := Responses{}.Call(t.Context(), steptest.ClientCall(rsStepCall(fake.binding(), []models.SessionEntryView{steptest.UserView("u1", 1, "hi")}), fake.client()))
 	if err != nil || empty.Assistant.StopReason != models.ModelStopEnd || empty.Assistant.Text != "" {
 		t.Fatalf("empty reply = %#v, %v", empty, err)
 	}
@@ -490,15 +492,15 @@ func TestResponsesStepEmptyAndIncompleteStream(t *testing.T) {
 	full := responsesTestStream(responsesTestResponse{output: []map[string]any{rsMessage("m", "Hello there.")}})
 	partial := full[:strings.Index(full, "event: response.completed")]
 	fake = newFakeResponses(t, "/v1/responses", partial)
-	_, err = responsesStepProvider{}.Call(t.Context(), clientCall(rsStepCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "hi")}), fake.client()))
-	if !errors.As(err, &failure) || failure.Code != FailureStreamIncomplete {
+	_, err = Responses{}.Call(t.Context(), steptest.ClientCall(rsStepCall(fake.binding(), []models.SessionEntryView{steptest.UserView("u1", 1, "hi")}), fake.client()))
+	if !errors.As(err, &failure) || failure.Code != llm.FailureStreamIncomplete {
 		t.Fatalf("incomplete stream = %v", err)
 	}
 
 	failed := rsEvent(map[string]any{"type": "response.failed", "sequence_number": 1, "response": map[string]any{"id": "resp_1", "object": "response", "status": "failed",
 		"output": []any{}, "error": map[string]any{"code": "server_error", "message": "boom"}}})
 	fake = newFakeResponses(t, "/v1/responses", failed)
-	_, err = responsesStepProvider{}.Call(t.Context(), clientCall(rsStepCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "hi")}), fake.client()))
+	_, err = Responses{}.Call(t.Context(), steptest.ClientCall(rsStepCall(fake.binding(), []models.SessionEntryView{steptest.UserView("u1", 1, "hi")}), fake.client()))
 	if !errors.As(err, &failure) || failure.Code != "provider_response_failed" || !failure.Retryable {
 		t.Fatalf("failed response = %v", err)
 	}
@@ -508,19 +510,19 @@ func TestResponsesStepEmptyAndIncompleteStream(t *testing.T) {
 // item right after the surfacing output and its images, and the top-level
 // tools are only the tools callable from the start.
 func TestResponsesAdditionalToolsAtSurface(t *testing.T) {
-	tools := append([]models.ModelStepTool(nil), stepTestTools...)
+	tools := append([]models.ModelStepTool(nil), steptest.Tools...)
 	tools[2].Surface = "t1"
 	image := models.ContentPart{Type: models.ContentPartImage, MediaType: "image/png", DataBase64: "iVBORw0KGgo="}
-	load := anthToolView("t1", 3, "call_1", "load_capabilities", "Loaded.")
+	load := steptest.ToolView("t1", 3, "call_1", "load_capabilities", "Loaded.")
 	load.Tool.Result.Content = append(load.Tool.Result.Content, image)
 	load.Surfaces = []string{"loaded_tool"}
 	calls := models.AssistantEntry{Provider: models.ModelStepProviderResponses, Model: "gpt-test", StopReason: models.ModelStopToolCalls,
 		ToolCalls: []models.ModelToolCall{{ID: "call_1", Name: "load_capabilities", Arguments: json.RawMessage(`{}`)}, {ID: "call_2", Name: "lookup_order", Arguments: json.RawMessage(`{}`)}}}
-	entries := []models.SessionEntryView{anthUserView("u1", 1, "go"), anthAssistantView("a1", 2, calls), load,
-		anthToolView("t2", 4, "call_2", "lookup_order", "found"), anthUserView("u2", 5, "next")}
+	entries := []models.SessionEntryView{steptest.UserView("u1", 1, "go"), steptest.AssistantView("a1", 2, calls), load,
+		steptest.ToolView("t2", 4, "call_2", "lookup_order", "found"), steptest.UserView("u2", 5, "next")}
 	render := func(additions bool) map[string]any {
 		t.Helper()
-		params, _, _, err := renderResponsesStep(Call{Binding: Binding{Model: "gpt-test", ToolAdditions: additions}, System: stepTestSystem, Tools: tools, Entries: entries})
+		params, _, _, err := renderResponsesStep(llm.Call{Binding: llm.Binding{Model: "gpt-test", ToolAdditions: additions}, System: steptest.System, Tools: tools, Entries: entries})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -576,22 +578,43 @@ func TestResponsesStepPreviewsReasoningNarrationAndCalls(t *testing.T) {
 	fake := newFakeResponses(t, "/v1/responses", responsesTestStream(responsesTestResponse{output: []map[string]any{
 		rsReasoning("rs_1", "enc"), rsMessage("msg_1", "Checking the order."), rsFunctionCall("fc_1", "call_1", "lookup_order", `{"id":"7"}`),
 	}}))
-	preview := &previewEvents{}
-	call := rsStepCall(fake.binding(), []models.SessionEntryView{anthUserView("u1", 1, "go")})
+	preview := &steptest.Preview{}
+	call := rsStepCall(fake.binding(), []models.SessionEntryView{steptest.UserView("u1", 1, "go")})
 	call.Preview = preview
-	if _, err := (responsesStepProvider{}).Call(t.Context(), clientCall(call, fake.client())); err != nil {
+	if _, err := (Responses{}).Call(t.Context(), steptest.ClientCall(call, fake.client())); err != nil {
 		t.Fatal(err)
 	}
-	if preview.phases() != "thinking,text,tools" || preview.last("text") != "text:Checking the order." || preview.last("tools") != `tools:lookup_order({"id":"7"})` {
-		t.Fatalf("preview events = %q", preview.events)
+	if preview.Phases() != "thinking,text,tools" || preview.Last("text") != "text:Checking the order." || preview.Last("tools") != `tools:lookup_order({"id":"7"})` {
+		t.Fatalf("preview events = %q", preview.Events)
 	}
 }
 
 // Through the gateway, Responses reasoning is replayed for 23 hours and at
 // most 128 encrypted items at a time.
 func TestResponsesStepReplayRules(t *testing.T) {
-	want := ReplayRules{GatewayTTL: 23 * time.Hour, GatewayEncryptedCap: 128}
-	if got := (responsesStepProvider{}).Replay(); got != want {
+	want := llm.ReplayRules{GatewayTTL: 23 * time.Hour, GatewayEncryptedCap: 128}
+	if got := (Responses{}).Replay(); got != want {
 		t.Fatalf("replay rules = %+v, want %+v", got, want)
+	}
+}
+
+func TestResponsesStreamFailureSeparatesRejectionsFromFailedResponses(t *testing.T) {
+	for _, test := range []struct {
+		code      string
+		wantCode  string
+		retryable bool
+	}{
+		{"modality_contract_violation", "provider_request_rejected", false},
+		{"invalid_prompt", "provider_request_rejected", false},
+		{"image_too_large", "provider_request_rejected", false},
+		{"server_error", "provider_response_failed", true},
+		{"rate_limit_exceeded", "provider_response_failed", true},
+		{"provider_response_failed", "provider_response_failed", true},
+		{"", "provider_response_failed", true},
+	} {
+		var failure *modelstep.TurnHostFailure
+		if err := hostedResponsesStreamFailure(test.code); !errors.As(err, &failure) || failure.Code != test.wantCode || failure.Retryable != test.retryable {
+			t.Fatalf("code=%s failure=%+v", test.code, failure)
+		}
 	}
 }

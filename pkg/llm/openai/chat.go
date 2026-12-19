@@ -1,4 +1,4 @@
-package llm
+package openai
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/axiom-studio/openseal/pkg/llm"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 	"github.com/google/uuid"
@@ -17,19 +18,19 @@ import (
 	"github.com/openai/openai-go/shared"
 )
 
-// chatStepProvider calls an OpenAI-compatible Chat Completions API (DeepSeek,
+// Chat calls an OpenAI-compatible Chat Completions API (DeepSeek,
 // Groq, Mistral, gateway chat, ...) for one model step (section 06 §7.3).
-type chatStepProvider struct{}
+type Chat struct{}
 
-var _ StepProvider = chatStepProvider{}
+var _ llm.StepProvider = Chat{}
 
-func (chatStepProvider) API() models.ModelStepProvider { return models.ModelStepProviderChat }
+func (Chat) API() models.ModelStepProvider { return models.ModelStepProviderChat }
 
 // Replay: chat reasoning belongs to the current exchange only.
-func (chatStepProvider) Replay() ReplayRules { return ReplayRules{CurrentExchangeOnly: true} }
+func (Chat) Replay() llm.ReplayRules { return llm.ReplayRules{CurrentExchangeOnly: true} }
 
 // OutputCap keeps the shared cap; 0 leaves the call to the provider default.
-func (chatStepProvider) OutputCap(Call) (int64, OutputLimitSource, error) { return 0, "", nil }
+func (Chat) OutputCap(llm.Call) (int64, llm.OutputLimitSource, error) { return 0, "", nil }
 
 // chatReasoningFields are the non-standard delta fields compatible providers
 // stream their reasoning in, in the order they are checked.
@@ -39,7 +40,7 @@ var chatReasoningFields = []string{"reasoning_content", "reasoning"}
 // when the entry does not name one.
 const chatDefaultReasoningField = "reasoning_content"
 
-func (chatStepProvider) Render(c Call) (any, int, int, error) {
+func (Chat) Render(c llm.Call) (any, int, int, error) {
 	params, images, imageBytes, err := renderChatStep(c)
 	if err != nil {
 		return nil, 0, 0, err
@@ -47,7 +48,7 @@ func (chatStepProvider) Render(c Call) (any, int, int, error) {
 	return params, images, imageBytes, nil
 }
 
-func (chatStepProvider) Call(ctx context.Context, c Call) (*Outcome, error) {
+func (Chat) Call(ctx context.Context, c llm.Call) (*llm.Outcome, error) {
 	params, _, _, err := renderChatStep(c)
 	if err != nil {
 		return nil, err
@@ -61,9 +62,9 @@ func (chatStepProvider) Call(ctx context.Context, c Call) (*Outcome, error) {
 
 // chatStepRequestOptions sets the binding's thinking controls, which are not
 // part of the SDK params.
-func chatStepRequestOptions(binding Binding) []openaioption.RequestOption {
+func chatStepRequestOptions(binding llm.Binding) []openaioption.RequestOption {
 	var options []openaioption.RequestOption
-	if binding.ThinkingMode != ThinkingDefault {
+	if binding.ThinkingMode != llm.ThinkingDefault {
 		options = append(options, openaioption.WithJSONSet("thinking", map[string]string{"type": string(binding.ThinkingMode)}))
 	}
 	if binding.ThinkingEffort != "" && binding.ThinkingEffort != "automatic" {
@@ -74,7 +75,7 @@ func chatStepRequestOptions(binding Binding) []openaioption.RequestOption {
 
 // renderChatStep builds the Chat Completions request for a step. It also
 // returns the number of images rendered and their base64 bytes.
-func renderChatStep(c Call) (openai.ChatCompletionNewParams, int, int, error) {
+func renderChatStep(c llm.Call) (openai.ChatCompletionNewParams, int, int, error) {
 	messages, images, imageBytes, err := chatStepMessages(c)
 	if err != nil {
 		return openai.ChatCompletionNewParams{}, 0, 0, err
@@ -88,7 +89,7 @@ func renderChatStep(c Call) (openai.ChatCompletionNewParams, int, int, error) {
 	// message, so a load keeps the cached prefix; elsewhere it is appended
 	// (grow-only) and a load ends the prefix at the tools (see
 	// model_step_surface.go).
-	ordered := StartTools(c.Tools)
+	ordered := llm.StartTools(c.Tools)
 	for _, tool := range c.Tools {
 		if tool.Surface != "" {
 			ordered = append(ordered, tool)
@@ -127,7 +128,7 @@ type chatToolImages struct {
 }
 
 // chatStepMessages renders the entries as Chat Completions messages.
-func chatStepMessages(c Call) ([]openai.ChatCompletionMessageParamUnion, int, int, error) {
+func chatStepMessages(c llm.Call) ([]openai.ChatCompletionMessageParamUnion, int, int, error) {
 	messages := []openai.ChatCompletionMessageParamUnion{openai.SystemMessage(c.System)}
 	// surfaced maps each surfaced tool to its surfacing entry; a
 	// tool_reference to anything else would name an undeclared tool.
@@ -143,7 +144,7 @@ func chatStepMessages(c Call) ([]openai.ChatCompletionMessageParamUnion, int, in
 		pending    []chatToolImages
 	)
 	imagePart := func(part models.ContentPart) (openai.ChatCompletionContentPartUnionParam, error) {
-		detail, err := ImageMedia(part)
+		detail, err := llm.ImageMedia(part)
 		if err != nil {
 			return openai.ChatCompletionContentPartUnionParam{}, err
 		}
@@ -192,11 +193,11 @@ func chatStepMessages(c Call) ([]openai.ChatCompletionMessageParamUnion, int, in
 			}
 			messages = append(messages, message)
 		case models.SessionEntryNote:
-			if text := NoteText(entry.Note); text != "" {
+			if text := llm.NoteText(entry.Note); text != "" {
 				messages = append(messages, openai.UserMessage(text))
 			}
 		case models.SessionEntryCompaction:
-			if text := CompactionText(entry.Compaction); text != "" {
+			if text := llm.CompactionText(entry.Compaction); text != "" {
 				messages = append(messages, openai.UserMessage(text))
 			}
 		case models.SessionEntryTool:
@@ -242,8 +243,8 @@ func chatStepMessages(c Call) ([]openai.ChatCompletionMessageParamUnion, int, in
 // chatToolMessage renders a tool entry. On the gateway (deferredChatTools) a
 // result that surfaced tools also references each of them with a
 // tool_reference part, which the SDK has no type for.
-func chatToolMessage(c Call, entry *models.SessionEntryView, surfaced map[string]string) (openai.ChatCompletionMessageParamUnion, error) {
-	text := ToolEntryText(c, entry)
+func chatToolMessage(c llm.Call, entry *models.SessionEntryView, surfaced map[string]string) (openai.ChatCompletionMessageParamUnion, error) {
+	text := llm.ToolEntryText(c, entry)
 	if !c.Binding.DeferredChatTools || len(entry.Surfaces) == 0 {
 		return openai.ToolMessage(text, entry.Tool.CallID), nil
 	}
@@ -270,14 +271,14 @@ func chatToolMessage(c Call, entry *models.SessionEntryView, surfaced map[string
 func chatUserMessage(user *models.UserEntryView, omitImages bool, imagePart func(models.ContentPart) (openai.ChatCompletionContentPartUnionParam, error)) (openai.ChatCompletionMessageParamUnion, error) {
 	var texts []string
 	hasImages := false
-	if prefix := AuthorPrefix(user.Author); prefix != "" {
+	if prefix := llm.AuthorPrefix(user.Author); prefix != "" {
 		texts = append(texts, prefix)
 	}
 	for _, part := range user.Content {
-		if text, ok := PartText(part); ok {
+		if text, ok := llm.PartText(part); ok {
 			texts = append(texts, text)
 		} else if omitImages {
-			texts = append(texts, ImageOmittedText)
+			texts = append(texts, llm.ImageOmittedText)
 		} else {
 			hasImages = true
 		}
@@ -286,11 +287,11 @@ func chatUserMessage(user *models.UserEntryView, omitImages bool, imagePart func
 		return openai.UserMessage(chatJoinUserText(texts)), nil
 	}
 	var parts []openai.ChatCompletionContentPartUnionParam
-	if prefix := AuthorPrefix(user.Author); prefix != "" {
+	if prefix := llm.AuthorPrefix(user.Author); prefix != "" {
 		parts = append(parts, openai.TextContentPart(prefix))
 	}
 	for _, part := range user.Content {
-		if text, ok := PartText(part); ok {
+		if text, ok := llm.PartText(part); ok {
 			if text != "" {
 				parts = append(parts, openai.TextContentPart(text))
 			}
@@ -328,7 +329,7 @@ func chatAssistantMessage(entry *models.SessionEntryView, cutoff int64) (openai.
 	if assistant.Text != "" {
 		message.Content.OfString = param.NewOpt(assistant.Text)
 	}
-	replay := ReplaysReasoning(entry, models.ModelStepProviderChat, cutoff)
+	replay := llm.ReplaysReasoning(entry, models.ModelStepProviderChat, cutoff)
 	for _, call := range assistant.ToolCalls {
 		arguments := string(call.Arguments)
 		if strings.TrimSpace(arguments) == "" {
@@ -424,9 +425,9 @@ func (s *chatStreamCalls) byID() map[string]json.RawMessage {
 
 // streamChatStep streams one Chat Completions call and accumulates the step's
 // assistant entry.
-func streamChatStep(ctx context.Context, client openai.Client, c Call, params openai.ChatCompletionNewParams, options ...openaioption.RequestOption) (*Outcome, error) {
+func streamChatStep(ctx context.Context, client openai.Client, c llm.Call, params openai.ChatCompletionNewParams, options ...openaioption.RequestOption) (*llm.Outcome, error) {
 	started := time.Now()
-	var timing StreamTiming
+	var timing llm.StreamTiming
 	stream := client.Chat.Completions.NewStreaming(ctx, params, options...)
 	defer stream.Close()
 	acc := openai.ChatCompletionAccumulator{}
@@ -465,7 +466,7 @@ func streamChatStep(ctx context.Context, client openai.Client, c Call, params op
 				}
 			}
 		}
-		ObserveTiming(ctx, &timing, time.Since(started), output)
+		llm.ObserveTiming(ctx, &timing, time.Since(started), output)
 		if !acc.AddChunk(chunk) {
 			return nil, modelstep.NewTurnHostFailure("provider_response_failed", "The model provider's response could not be read.", true)
 		}
@@ -476,7 +477,7 @@ func streamChatStep(ctx context.Context, client openai.Client, c Call, params op
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return nil, ProviderError(ctx, c.Binding, "chat.completions", err, openAIAPIError(err), c.Tools)
+		return nil, llm.ProviderError(ctx, c.Binding, "chat.completions", err, openAIAPIError(err), c.Tools)
 	}
 	completion := acc.ChatCompletion
 	if usage != nil {
@@ -487,7 +488,7 @@ func streamChatStep(ctx context.Context, client openai.Client, c Call, params op
 	// holds text then; accepting it would publish a partial answer or
 	// incomplete tool arguments.
 	if len(completion.Choices) == 0 || completion.Choices[0].FinishReason == "" {
-		return nil, StreamIncompleteFailure()
+		return nil, llm.StreamIncompleteFailure()
 	}
 	duration := time.Since(started).Milliseconds()
 	native := &models.AssistantNative{}
@@ -501,16 +502,16 @@ func streamChatStep(ctx context.Context, client openai.Client, c Call, params op
 		return nil, err
 	}
 	outcome.Timing = timing
-	UsageFromTiming(&outcome.Usage, timing, duration)
+	llm.UsageFromTiming(&outcome.Usage, timing, duration)
 	outcome.Assistant.Usage = outcome.Usage
-	TracePhase(ctx, "model.token_usage", "input_tokens", outcome.Usage.InputTokens, "output_tokens", outcome.Usage.OutputTokens,
+	llm.TracePhase(ctx, "model.token_usage", "input_tokens", outcome.Usage.InputTokens, "output_tokens", outcome.Usage.OutputTokens,
 		"reasoning_tokens", outcome.Usage.ReasoningTokens, "cache_read_input_tokens", outcome.Usage.CacheReadTokens)
 	return outcome, nil
 }
 
 // chatStepPreview feeds the step's answer preview from the message so far:
 // the tool calls once one has started, otherwise the text.
-func chatStepPreview(ctx context.Context, preview Preview, message openai.ChatCompletionMessage) error {
+func chatStepPreview(ctx context.Context, preview llm.Preview, message openai.ChatCompletionMessage) error {
 	if preview == nil {
 		return nil
 	}
@@ -541,10 +542,10 @@ func withoutLeakedCallMarkup(content string) string {
 
 // chatStepOutcome turns a finished completion into the step's outcome. Only
 // the first choice counts: a step asks for one.
-func chatStepOutcome(ctx context.Context, binding Binding, completion openai.ChatCompletion, native *models.AssistantNative) (*Outcome, error) {
+func chatStepOutcome(ctx context.Context, binding llm.Binding, completion openai.ChatCompletion, native *models.AssistantNative) (*llm.Outcome, error) {
 	choice := completion.Choices[0]
 	message := choice.Message
-	outcome := &Outcome{}
+	outcome := &llm.Outcome{}
 	for _, call := range message.ToolCalls {
 		id := call.ID
 		if id == "" {
@@ -580,11 +581,11 @@ func chatStepOutcome(ctx context.Context, binding Binding, completion openai.Cha
 	// against it (§3.3).
 	outcome.Reported = strings.TrimSpace(completion.Model)
 	if reported := outcome.Reported; reported != "" && !strings.EqualFold(reported, binding.Model) {
-		TracePhase(ctx, "model.reported_model", "binding_model", binding.Model, "reported_model", reported)
+		llm.TracePhase(ctx, "model.reported_model", "binding_model", binding.Model, "reported_model", reported)
 	}
 	outcome.Assistant.Provider = models.ModelStepProviderChat
 	outcome.Assistant.Model = binding.Model
-	outcome.Assistant.Gateway = UsesGateway(binding)
+	outcome.Assistant.Gateway = llm.UsesGateway(binding)
 	outcome.Assistant.Text = text
 	if native != nil && (native.ChatReasoning != "" || len(native.ChatToolCallExtras) > 0) {
 		outcome.Assistant.Native = native
@@ -596,7 +597,7 @@ func chatStepOutcome(ctx context.Context, binding Binding, completion openai.Cha
 	// prompt-cache writes (a translated Anthropic call) outside them, so
 	// budgets add them to the input like the Messages adapter does.
 	cacheWrite := int64(0)
-	if UsesGateway(binding) {
+	if llm.UsesGateway(binding) {
 		cacheWrite = hostedChatGatewayCacheWriteTokens(completion.Usage)
 	}
 	outcome.Usage = models.ModelStepUsage{
@@ -605,7 +606,7 @@ func chatStepOutcome(ctx context.Context, binding Binding, completion openai.Cha
 		ReasoningTokens:  completion.Usage.CompletionTokensDetails.ReasoningTokens,
 		CacheReadTokens:  hostedChatCachedTokens(completion.Usage),
 		CacheWriteTokens: cacheWrite,
-		Cost:             GatewayCost(completion.Usage.JSON.ExtraFields["cost"].Raw()),
+		Cost:             llm.GatewayCost(completion.Usage.JSON.ExtraFields["cost"].Raw()),
 	}
 	return outcome, nil
 }
