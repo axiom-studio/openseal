@@ -63,11 +63,8 @@ type PostChannelMessageRequest struct {
 	SentFromComputerID string
 	// RunMode is the run mode the person asked for
 	// (models.ChannelMessage.RunMode).
-	RunMode string
-	// LiveModel is the live model the person asked for
-	// (models.ChannelMessage.LiveModel).
-	LiveModel string
-	Audience  models.ConversationAudience
+	RunMode  string
+	Audience models.ConversationAudience
 	// StartThread is a host option. The canonical root remains in the channel
 	// timeline while its responses are routed to its own durable thread.
 	StartThread      bool `json:"-"`
@@ -93,8 +90,7 @@ type PostChannelMessageRequest struct {
 	// RoutingReason is set by a routed Team member's answer.
 	RoutingReason string
 	// CallSessionID and Provisional are set by the call session service
-	// (callsession.Service), which checks the session first, and Provisional
-	// by the live turn service (liveturn.Service) for a live turn.
+	// (callsession.Service), which checks the session first.
 	CallSessionID string
 	Provisional   bool
 	// SummaryUpdateID marks an Agent's answer whose short version its Run
@@ -353,7 +349,7 @@ func (s *Service) PostChannelMessage(ctx context.Context, req PostChannelMessage
 		Mentions:          models.CloneConversationParticipants(req.Mentions),
 		References:        models.CloneConversationReferences(req.References), RequiresResponse: req.RequiresResponse, ResponseMode: req.ResponseMode,
 		ServiceTier: strings.TrimSpace(req.ServiceTier), SentFromComputerID: strings.TrimSpace(req.SentFromComputerID),
-		RunMode: strings.TrimSpace(req.RunMode), LiveModel: strings.TrimSpace(req.LiveModel),
+		RunMode:           strings.TrimSpace(req.RunMode),
 		ResolvesMessageID: strings.TrimSpace(req.ResolvesMessageID), SupersedesMessageID: strings.TrimSpace(req.SupersedesMessageID),
 		RoutingReason: strings.TrimSpace(req.RoutingReason), CallSessionID: strings.TrimSpace(req.CallSessionID), Provisional: req.Provisional,
 		SummaryUpdateID: strings.TrimSpace(req.SummaryUpdateID), Visual: models.CloneChannelMessageVisual(req.Visual),
@@ -906,8 +902,6 @@ func answerNeedsQuote(triggerID string, answerer models.ConversationParticipant,
 }
 
 func sameChannelMessageRequest(existing *models.ChannelMessage, req PostChannelMessageRequest) bool {
-	// A request repeats a message as it was posted, before any revision.
-	existing = existing.AsPosted()
 	if existing == nil || existing.ResponseMode != req.ResponseMode {
 		return false
 	}
@@ -924,7 +918,7 @@ func sameChannelMessageRequest(existing *models.ChannelMessage, req PostChannelM
 		existing.RoutingReason == strings.TrimSpace(req.RoutingReason) &&
 		existing.ServiceTier == strings.TrimSpace(req.ServiceTier) &&
 		existing.SentFromComputerID == strings.TrimSpace(req.SentFromComputerID) &&
-		existing.RunMode == strings.TrimSpace(req.RunMode) && existing.LiveModel == strings.TrimSpace(req.LiveModel) &&
+		existing.RunMode == strings.TrimSpace(req.RunMode) &&
 		existing.CallSessionID == strings.TrimSpace(req.CallSessionID) && existing.Provisional == req.Provisional &&
 		existing.SummaryUpdateID == strings.TrimSpace(req.SummaryUpdateID) &&
 		sameMessageVisual(existing.Visual, req.Visual) &&
