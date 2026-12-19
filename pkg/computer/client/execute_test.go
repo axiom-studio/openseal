@@ -311,3 +311,34 @@ func TestNoPathStartsInTheFirstWriteFolder(t *testing.T) {
 		t.Fatalf("read_file of a relative path = %+v", result)
 	}
 }
+
+// A list or search from the home folder leaves out ~/Library, where macOS
+// keeps iCloud Drive and asks the person before its files are read; one
+// that starts inside it reads it.
+func TestWalksLeaveOutTheSystemFolderUnlessStartedInIt(t *testing.T) {
+	w := newWorkspace(t)
+	t.Setenv("HOME", w.write)
+	library := filepath.Join(w.write, "Library", "Mobile Documents")
+	if err := os.MkdirAll(library, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(library, "synced.txt"), "needle\n")
+	mustWrite(t, filepath.Join(w.write, "mine.txt"), "needle\n")
+	result := call(t, w, workspace.OpSearchFiles, map[string]any{"query": "needle", "path": w.write})
+	var found workspace.SearchFilesResult
+	_ = json.Unmarshal(result.Result, &found)
+	if !result.OK || len(found.Matches) != 1 || found.Matches[0].Path != filepath.Join(w.write, "mine.txt") {
+		t.Fatalf("search from home = %+v %+v", result.Error, found)
+	}
+	result = call(t, w, workspace.OpListDirectory, map[string]any{"path": w.write, "depth": 5})
+	var listed workspace.ListDirectoryResult
+	_ = json.Unmarshal(result.Result, &listed)
+	if !result.OK || len(listed.Entries) != 2 || listed.Entries[0].Path != filepath.Join(w.write, "Library") || listed.Entries[0].Type != workspace.EntryDirectory {
+		t.Fatalf("list from home = %+v %+v", result.Error, listed)
+	}
+	result = call(t, w, workspace.OpSearchFiles, map[string]any{"query": "needle", "path": filepath.Join(w.write, "Library")})
+	_ = json.Unmarshal(result.Result, &found)
+	if !result.OK || len(found.Matches) != 1 || found.Matches[0].Path != filepath.Join(library, "synced.txt") {
+		t.Fatalf("search in Library = %+v %+v", result.Error, found)
+	}
+}

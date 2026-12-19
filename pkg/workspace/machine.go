@@ -181,11 +181,11 @@ func (t MachineTarget) description(op string) string {
 	}
 	switch op {
 	case OpListDirectory:
-		return ComputerPreamble + "List the files below a path on the person's computer."
+		return ComputerPreamble + "List the files below a path on the person's computer. " + unwalkedSentence
 	case OpReadFile:
 		return ComputerPreamble + "Read a text file on the person's computer."
 	case OpSearchFiles:
-		return ComputerPreamble + "Search the text of files below a path on the person's computer for text or a regular expression."
+		return ComputerPreamble + "Search the text of files below a path on the person's computer for text or a regular expression. " + unwalkedSentence
 	case OpWriteFile:
 		return ComputerPreamble + "Create or replace a text file on the person's computer, in a folder the person allowed with write access."
 	case OpEditFile:
@@ -289,3 +289,7 @@ func connectionsProperty() map[string]interface{} {
 func chatProperty() map[string]interface{} {
 	return map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 256, "description": "The id of another of your chats, from list_chats. Leave out for this chat."}
 }
+
+// unwalkedSentence says which folders a computer's list or search leaves
+// out (the bridge's unwalkedFolders).
+const unwalkedSentence = "It does not go into the system's Library folder in the home folder (where macOS keeps iCloud Drive) or a cloud drive such as OneDrive unless path is inside it."

@@ -195,8 +195,10 @@ func (m machine) list(ctx context.Context, args map[string]interface{}) (workspa
 	listing := workspace.NewListing(func(parts []string) string { return filepath.Join(append([]string{root}, parts...)...) },
 		depth, workspace.Integer(args, "maxEntries", workspace.DefaultListEntries, workspace.MaximumListEntries))
 	stopAt := answerBy(ctx)
+	walking := newWalker(root)
 	// walk adds the leaves below dir: files, symlinks (never followed),
-	// empty directories, and directories at the depth limit.
+	// empty directories, and directories at the depth limit. A folder
+	// the walk leaves out (unwalkedFolders) is listed, not entered.
 	var walk func(dir string, parts []string) bool
 	walk = func(dir string, parts []string) bool {
 		entries, _ := children(dir)
@@ -213,7 +215,7 @@ func (m machine) list(ctx context.Context, args map[string]interface{}) (workspa
 					return false
 				}
 			case entry.IsDir():
-				if len(here) < depth {
+				if len(here) < depth && walking.enters(path) {
 					if inner, err := os.ReadDir(path); err == nil && len(inner) > 0 {
 						if !walk(path, here) {
 							return false
@@ -288,6 +290,7 @@ func (m machine) search(ctx context.Context, args map[string]interface{}) (works
 	// folder, as a chat's glob matches paths from the top of its files.
 	top, _ := m.allowed.containing(root)
 	stopAt := answerBy(ctx)
+	walking := newWalker(root)
 	scan := func(path string, size int64) bool {
 		rel, err := filepath.Rel(top.path, path)
 		if err != nil || !search.Wants(filepath.ToSlash(rel)) || !workspace.Searchable(mediaTypeOf(path), size) {
@@ -311,7 +314,7 @@ func (m machine) search(ctx context.Context, args map[string]interface{}) (works
 			switch {
 			case entry.Type()&fs.ModeSymlink != 0:
 			case entry.IsDir():
-				if !walk(path) {
+				if walking.enters(path) && !walk(path) {
 					return false
 				}
 			case entry.Type().IsRegular():

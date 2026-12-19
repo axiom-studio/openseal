@@ -200,6 +200,53 @@ func lexicallyWithin(root, path string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
 }
 
+// unwalkedFolders are the folders a list or search below them leaves out
+// unless it starts inside them: the system's own folder in the home
+// folder (macOS's ~/Library, which holds iCloud Drive and the other
+// cloud drives) and cloud drives elsewhere (Windows' OneDrive). Reading
+// a cloud drive's files may download them or have the system ask the
+// person (macOS: "access files managed by iCloud Drive"), and nothing in
+// the system's folder is what a person means by their files.
+func unwalkedFolders() []string {
+	var folders []string
+	if home, err := os.UserHomeDir(); err == nil {
+		folders = append(folders, filepath.Join(home, "Library"))
+	}
+	for _, variable := range []string{"OneDrive", "OneDriveConsumer", "OneDriveCommercial"} {
+		if folder := strings.TrimSpace(os.Getenv(variable)); folder != "" && filepath.IsAbs(folder) {
+			folders = append(folders, filepath.Clean(folder))
+		}
+	}
+	return folders
+}
+
+// walker says which folders a walk from root enters.
+type walker struct {
+	skipped []string
+}
+
+// newWalker is the walk from root: it leaves out the unwalked folders
+// root is not inside.
+func newWalker(root string) walker {
+	var w walker
+	for _, folder := range unwalkedFolders() {
+		if !lexicallyWithin(folder, root) {
+			w.skipped = append(w.skipped, folder)
+		}
+	}
+	return w
+}
+
+// enters reports whether the walk goes into dir.
+func (w walker) enters(dir string) bool {
+	for _, folder := range w.skipped {
+		if dir == folder {
+			return false
+		}
+	}
+	return true
+}
+
 // ancestorIs reports whether path, or a folder above it, is the same folder
 // on disk as root.
 func ancestorIs(root, path string) bool {
