@@ -72,6 +72,31 @@ const (
 	PathLoopGrant   = "/loop/grant"
 	PathLoopSteps   = "/loop/steps"
 	PathLoopRelease = "/loop/release"
+	// PathApps takes the computer's installed apps (InstalledApps), sent
+	// when the bridge connects and again when they change, so a Run the
+	// person starts from it knows what it can open without looking.
+	PathApps = "/apps"
+)
+
+// InstalledApps are the apps installed on a computer, as its launch op
+// finds and opens them.
+type InstalledApps struct {
+	Apps []InstalledApp `json:"apps"`
+}
+
+// InstalledApp is one installed app: the name its menu shows (what launch
+// takes), and how the system names it (a desktop file id, a bundle path,
+// an AppUserModelID).
+type InstalledApp struct {
+	Name string `json:"name"`
+	ID   string `json:"id,omitempty"`
+}
+
+// Limits of InstalledApps: the most apps a computer reports, and the
+// longest name or id kept.
+const (
+	MaxInstalledApps    = 1000
+	MaxInstalledAppText = 200
 )
 
 // OpLoop offers a run's steps to the computer: Args is a LoopRequest. The
