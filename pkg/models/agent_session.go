@@ -365,6 +365,12 @@ type UserEntry struct {
 	ReplyToMessageID string          `json:"replyToMessageId,omitempty"`
 	MessageSequence  int64           `json:"messageSequence,omitempty"`
 	InterventionID   string          `json:"interventionId,omitempty"`
+	// SupersessionKey puts an observation's pictures in a tool result
+	// supersession group: a later result of that group and key (such as a
+	// new screenshot of the same display) replaces them in the model's
+	// view, as one screenshot replaces another. It is the group and key as
+	// modelstep.SupersessionKey builds them.
+	SupersessionKey string `json:"supersessionKey,omitempty"`
 }
 
 var userEntryGoalKinds = map[string]bool{

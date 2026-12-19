@@ -268,3 +268,56 @@ func TestOnlyTheNewestScreenKeepsItsPicture(t *testing.T) {
 		t.Fatalf("newer screen %+v; want its picture", newer)
 	}
 }
+
+// screenshotCalls answers every call with a screenshot of the screen.
+type screenshotCalls struct{ picture map[string]interface{} }
+
+func (c screenshotCalls) Run(context.Context, string, string, map[string]interface{}) (map[string]interface{}, error) {
+	return c.picture, nil
+}
+
+func TestANewScreenshotReplacesTheStartScreensPicture(t *testing.T) {
+	frame := screenFrame()
+	for i := range frame.Actions {
+		if frame.Actions[i].Tool == "computer_screenshot" {
+			frame.Actions[i].Action.Supersedes = &capability.ResultSupersession{KeyFields: []string{"display", "view"}, Group: "screen"}
+		}
+	}
+	screen := testScreen(t)
+	screen.Picture["display"] = 0
+	n := 0
+	host := &modelsteptest.RecordingStepHost{Reply: func(req models.ModelStepRequest) models.ModelStepResult {
+		n++
+		if n == 1 {
+			return modelsteptest.StepResult(req, "", models.ModelToolCall{ID: "s1", Name: "computer_screenshot", Arguments: []byte(`{}`)})
+		}
+		return modelsteptest.StepResult(req, "")
+	}}
+	driver := &Driver{Host: host, Calls: screenshotCalls{picture: screen.Picture}, Journal: &memoryJournal{}, Recorder: &memoryRecorder{}, Screen: screen}
+	if _, err := driver.Run(context.Background(), frame); err != nil {
+		t.Fatal(err)
+	}
+	second := host.Requests[1].Entries
+	start := screenView(second)
+	if start == nil || start.Content[len(start.Content)-1].Type != models.ContentPartText || !strings.Contains(start.Content[len(start.Content)-1].Text, "Superseded") {
+		t.Fatalf("start screen %+v; want its picture replaced by the screenshot's", start)
+	}
+	images := 0
+	for _, entry := range second {
+		if entry.Tool != nil {
+			for _, part := range entry.Tool.Result.Content {
+				if part.Type == models.ContentPartImage {
+					images++
+				}
+			}
+		}
+	}
+	if images != 1 {
+		t.Fatalf("the screenshot's result shows %d pictures, want 1", images)
+	}
+	// Before any screenshot, the start screen keeps its picture.
+	first := screenView(host.Requests[0].Entries)
+	if first == nil || first.Content[len(first.Content)-1].Type != models.ContentPartImage {
+		t.Fatalf("first request's start screen %+v; want its picture", first)
+	}
+}

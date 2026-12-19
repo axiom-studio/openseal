@@ -130,11 +130,19 @@ func observation(frame *Frame, step *Step, stepID, sessionID string, now time.Ti
 			return nil, nil, errors.New("the start screen's picture holds no image")
 		}
 	}
+	// A later screenshot of the same display replaces this picture in the
+	// model's view, as it replaces an earlier screenshot (render R5).
+	screenKey := ""
+	if call != nil {
+		action := frame.screenshotTool().Action
+		screenKey, _ = modelstep.SupersessionKey(runloop.ToolSupersession(&action), screen.Picture)
+	}
 	key := models.ObservationSourceKey(stepID)
 	entry := &models.SessionEntry{
 		ID: models.SessionEntryID(sessionID, key), Scope: frame.Scope, SessionID: sessionID, RunID: frame.RunID,
 		Step: sequence, Type: models.SessionEntryUser, SourceKey: key, Revision: 1, CreatedAt: now, UpdatedAt: now,
-		User: &models.UserEntry{Origin: models.UserEntryObservation, Author: models.SessionAuthor{Type: "service", ID: "computer"}, Content: content},
+		User: &models.UserEntry{Origin: models.UserEntryObservation, Author: models.SessionAuthor{Type: "service", ID: "computer"}, Content: content,
+			SupersessionKey: screenKey},
 	}
 	entry.Tokens = modelstep.EstimateEntryTokens(entry)
 	if err := entry.Validate(); err != nil {

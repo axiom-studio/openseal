@@ -37,9 +37,11 @@ import (
 //     "[image omitted: <mediaType>]"; an image whose bytes cannot be read or
 //     do not match becomes "[image unavailable: <mediaType>]".
 //   - R5: only the newest observation entry with a picture (such as the
-//     screen as a Run's steps began) keeps it; an earlier one's pictures
-//     render as supersededObservationText, so old screens neither mislead
-//     nor pile up in the prompt.
+//     screen as a Run's steps began) keeps it, and only until a later tool
+//     result of its supersession group and key (a new screenshot of that
+//     display) replaces it; an earlier or replaced one's pictures render
+//     as supersededObservationText, so old screens neither mislead nor
+//     pile up in the prompt.
 //   - Compactions render CompactionSummaryText.
 //
 // View sequences are render positions, not stored sequences: a forked path
@@ -174,7 +176,7 @@ func ProjectSessionPath(ctx context.Context, path *models.AgentSessionPath, opts
 		return nil, nil
 	}
 	r := &sessionRenderer{opts: opts, images: map[string]*renderedImage{}, superseded: supersededToolResults(path.Entries),
-		observation: newestObservation(path.Entries)}
+		observation: newestObservation(path.Entries), screens: supersededObservations(path.Entries)}
 	if path.Session != nil {
 		r.scope = path.Session.Scope
 	}
@@ -275,6 +277,9 @@ type sessionRenderer struct {
 	// observation is the newest observation entry with a picture: the
 	// only one whose pictures render (R5).
 	observation string
+	// screens are the observations whose pictures a later tool result
+	// replaced (supersededObservations).
+	screens map[string]bool
 }
 
 // entry renders one non-tool entry; an assistant entry brings its tool group.
@@ -286,7 +291,7 @@ func (r *sessionRenderer) entry(ctx context.Context, entry *models.SessionEntry,
 			return nil, fmt.Errorf("%w: user entry %s has no payload", models.ErrInvalidSessionEntry, entry.ID)
 		}
 		parts := entry.User.Content
-		if entry.User.Origin == models.UserEntryObservation && entry.ID != r.observation && imageParts(parts) > 0 {
+		if entry.User.Origin == models.UserEntryObservation && (entry.ID != r.observation || r.screens[entry.ID]) && imageParts(parts) > 0 {
 			parts = withoutImages(parts, supersededObservationText)
 		}
 		content, err := r.parts(ctx, parts)

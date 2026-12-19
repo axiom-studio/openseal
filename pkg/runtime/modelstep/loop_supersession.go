@@ -92,9 +92,33 @@ func supersessionKey(entry *models.SessionEntry) (string, bool) {
 	if supersession.ImagesOnly && imageParts(result.Content) == 0 {
 		return "", false
 	}
+	return rawSupersessionKey(supersession, value.Output)
+}
+
+// SupersessionKey is the group and key a result with output takes part in
+// supersession under (render R4), or false when output lacks a key field
+// or has a non-scalar or empty value there. An observation of the same
+// screen carries it (UserEntry.SupersessionKey), so a later result
+// replaces its pictures too.
+func SupersessionKey(supersession *models.ToolSupersession, output map[string]interface{}) (string, bool) {
+	if supersession == nil {
+		return "", false
+	}
+	raw := make(map[string]json.RawMessage, len(supersession.KeyFields))
+	for _, field := range supersession.KeyFields {
+		encoded, err := json.Marshal(output[field])
+		if err != nil {
+			return "", false
+		}
+		raw[field] = encoded
+	}
+	return rawSupersessionKey(supersession, raw)
+}
+
+func rawSupersessionKey(supersession *models.ToolSupersession, output map[string]json.RawMessage) (string, bool) {
 	values := make([]string, 0, len(supersession.KeyFields))
 	for _, field := range supersession.KeyFields {
-		raw := strings.TrimSpace(string(value.Output[field]))
+		raw := strings.TrimSpace(string(output[field]))
 		if raw == "" || raw == "null" || raw == `""` || raw[0] == '{' || raw[0] == '[' {
 			return "", false
 		}
@@ -166,6 +190,46 @@ func supersededSavings(entry *models.SessionEntry, by supersededResult) int64 {
 // supersededObservationText is the one line an earlier observation's
 // pictures render as (R5).
 const supersededObservationText = "[Superseded: this picture of the screen was replaced by a later one.]"
+
+// supersededObservations are the observation entries on the path whose
+// pictures a later tool result of their supersession group and key
+// replaced (UserEntry.SupersessionKey): the screen as a Run's steps began,
+// once a step took a new screenshot of that display. Like R4 this changes
+// the earlier prompt bytes once, at the first such result.
+func supersededObservations(entries []*models.SessionEntry) map[string]bool {
+	calls := map[string]bool{}
+	for _, entry := range entries {
+		if entry != nil && entry.Type == models.SessionEntryAssistant && entry.Assistant != nil {
+			for _, call := range entry.Assistant.ToolCalls {
+				calls[entry.StepID+"\x00"+call.ID] = true
+			}
+		}
+	}
+	var superseded map[string]bool
+	open := map[string][]string{}
+	for _, entry := range entries {
+		if entry == nil {
+			continue
+		}
+		if entry.Type == models.SessionEntryUser && entry.User != nil && entry.User.Origin == models.UserEntryObservation &&
+			entry.User.SupersessionKey != "" && imageParts(entry.User.Content) > 0 {
+			open[entry.User.SupersessionKey] = append(open[entry.User.SupersessionKey], entry.ID)
+			continue
+		}
+		key, ok := supersessionKey(entry)
+		if !ok || !calls[entry.StepID+"\x00"+entry.ToolCallID] || imageParts(entry.Tool.Result.Content) == 0 {
+			continue
+		}
+		for _, id := range open[key] {
+			if superseded == nil {
+				superseded = map[string]bool{}
+			}
+			superseded[id] = true
+		}
+		delete(open, key)
+	}
+	return superseded
+}
 
 // newestObservation is the ID of the last observation entry on the path
 // that has a picture, "" when none has.
