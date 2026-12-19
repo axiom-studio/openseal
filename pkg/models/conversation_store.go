@@ -71,6 +71,10 @@ type ChannelMessageFilter struct {
 	Limit           int
 	Descending      bool
 	Viewer          *ConversationViewer
+	// RevisedAfter, when positive, lists only the messages revised in place
+	// after that conversation revision (ChannelMessage.Revision), in
+	// revision order; the sequence bounds still apply.
+	RevisedAfter int64
 }
 
 type ParticipationRoundFilter struct {
@@ -110,6 +114,42 @@ type ChannelMessageCommitRecord struct {
 	// replay of an already stored IdempotencyKey returns that message
 	// without consulting the guard.
 	RunGuard *ReplyRunGuard
+}
+
+// ChannelMessageRevisionRecord changes a stored message in place. Message is
+// the message as it now reads; the store moves the conversation's revision
+// on and sets Message.Revision to it, so change readers receive the message
+// again. ExpectedRevision is the message's Revision when it was read.
+type ChannelMessageRevisionRecord struct {
+	Message          *ChannelMessage
+	ExpectedRevision int64
+	UpdatedAt        time.Time
+}
+
+// CheckChannelMessageRevision is the check every backend runs on the locked
+// stored message: it was not revised since it was read, and the revision
+// keeps what identifies it.
+func CheckChannelMessageRevision(stored *ChannelMessage, record ChannelMessageRevisionRecord) error {
+	if stored == nil {
+		return ErrChannelMessageNotFound
+	}
+	next := record.Message
+	if stored.Revision != record.ExpectedRevision {
+		return ErrRevisionConflict
+	}
+	if stored.ID != next.ID || stored.Sequence != next.Sequence || stored.Sender != next.Sender ||
+		stored.IdempotencyKey != next.IdempotencyKey || !stored.CreatedAt.Equal(next.CreatedAt) {
+		return ErrMessageConflict
+	}
+	return nil
+}
+
+// ValidateChannelMessageRevisionRecord checks a revision before any I/O.
+func ValidateChannelMessageRevisionRecord(record ChannelMessageRevisionRecord) error {
+	if record.Message == nil || record.ExpectedRevision < 0 || record.UpdatedAt.IsZero() {
+		return ErrInvalidConversation
+	}
+	return record.Message.Validate()
 }
 
 // validateReplyRunGuard checks a guard's shape before any I/O.
@@ -171,6 +211,10 @@ type ConversationStore interface {
 	// ListChannelMessages leaves out withdrawn call turns (CallTurnWithdrawn):
 	// they are not part of the conversation for any reader.
 	ListChannelMessages(ctx context.Context, filter ChannelMessageFilter) ([]*ChannelMessage, error)
+	// ReviseChannelMessage changes a stored message in place
+	// (ChannelMessageRevisionRecord). It returns the conversation at its new
+	// revision and the message as stored.
+	ReviseChannelMessage(ctx context.Context, record ChannelMessageRevisionRecord) (*ChannelMessageCommitResult, error)
 	CommitParticipationRound(ctx context.Context, record ParticipationRoundCommitRecord) (*ParticipationRoundResult, error)
 	GetParticipationRound(ctx context.Context, scope Scope, conversationID, roundID string) (*ParticipationRoundResult, error)
 	FindParticipationRoundByIdempotencyKey(ctx context.Context, scope Scope, conversationID, key string) (*ParticipationRoundResult, error)

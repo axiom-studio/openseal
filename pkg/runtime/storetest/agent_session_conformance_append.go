@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/axiom-studio/openseal/pkg/models"
 )
@@ -259,4 +260,32 @@ func conformModelChangeUpdatesSessionModel(f *SessionFixture) {
 	if stored := f.Session(session.ID); stored.ModelProvider != "openai-responses" || stored.Model != "gpt-y" {
 		f.T.Fatalf("stored session model = %s/%s", stored.ModelProvider, stored.Model)
 	}
+}
+
+// A user entry's content is rewritten in place under its revision; other
+// entries and stale revisions are refused.
+func conformReviseUserEntryRewritesContent(f *SessionFixture) {
+	run, session := f.ConversationRun("agent-a")
+	f.MustAppend(session.ID, run.ID, UserSessionEntry("u1", "[live turn]"), AssistantSessionEntry("a1", "s1"))
+	stored, err := f.Store.GetSessionEntry(f.Ctx, f.Scope, "u1")
+	if err != nil {
+		f.T.Fatal(err)
+	}
+	req := models.ReviseUserEntryRequest{
+		Scope: f.Scope, EntryID: "u1", ExpectedRevision: stored.Revision,
+		Content: []models.ContentPart{TextPart("[live turn]\nopen spotify")}, Tokens: 9, Now: f.Now.Add(time.Second),
+	}
+	revised, err := f.Store.ReviseUserEntry(f.Ctx, req)
+	if err != nil || revised.Revision != stored.Revision+1 || revised.Tokens != 9 {
+		f.T.Fatalf("revise = %+v, %v", revised, err)
+	}
+	read, err := f.Store.GetSessionEntry(f.Ctx, f.Scope, "u1")
+	if err != nil || read.User.Content[0].Text != "[live turn]\nopen spotify" || read.Sequence != stored.Sequence || read.Revision != revised.Revision {
+		f.T.Fatalf("revised entry = %+v, %v", read, err)
+	}
+	_, err = f.Store.ReviseUserEntry(f.Ctx, req)
+	ExpectErr(f.T, "revise at a stale revision", err, models.ErrSessionEntryConflict)
+	req.EntryID, req.ExpectedRevision = "a1", 1
+	_, err = f.Store.ReviseUserEntry(f.Ctx, req)
+	ExpectErr(f.T, "revise an assistant entry", err, models.ErrInvalidSessionEntry)
 }

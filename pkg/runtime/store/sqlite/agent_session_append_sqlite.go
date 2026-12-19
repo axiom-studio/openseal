@@ -3,7 +3,9 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/internal/sqlstore"
@@ -348,4 +350,41 @@ func transitionSQLiteToolEntryCore(ctx context.Context, conn *sql.Conn, req mode
 		return nil, err
 	}
 	return &models.ToolEntryTransitionResult{Entry: next, Events: events}, nil
+}
+
+func (s *Store) ReviseUserEntry(ctx context.Context, req models.ReviseUserEntryRequest) (*models.SessionEntry, error) {
+	if err := req.Scope.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %v", models.ErrInvalidSessionEntry, err)
+	}
+	req.Now = sessionNow(req.Now)
+	var next *models.SessionEntry
+	err := s.withImmediateTx(ctx, func(conn *sql.Conn) error {
+		current, err := getSQLiteSessionEntry(ctx, conn, req.Scope, req.EntryID)
+		if err != nil {
+			return err
+		}
+		if next, err = models.ApplyUserEntryRevision(current, req); err != nil {
+			return err
+		}
+		payload, err := json.Marshal(next)
+		if err != nil {
+			return err
+		}
+		result, err := conn.ExecContext(ctx, `UPDATE agent_session_entries SET tokens = ?, revision = ?, updated_at = ?, payload = ?
+			WHERE scope_kind = ? AND scope_id = ? AND id = ? AND revision = ?`,
+			next.Tokens, next.Revision, sqliteSessionTime(next.UpdatedAt), string(payload), req.Scope.Kind, req.Scope.ID, req.EntryID, current.Revision)
+		if err != nil {
+			return err
+		}
+		if affected, err := result.RowsAffected(); err != nil {
+			return err
+		} else if affected != 1 {
+			return models.ErrSessionEntryConflict
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return next, nil
 }

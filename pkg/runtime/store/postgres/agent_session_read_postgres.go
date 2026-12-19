@@ -199,6 +199,9 @@ func (s *Store) ListAgentSessionEntries(ctx context.Context, filter models.Sessi
 	if filter.AfterSequence > 0 {
 		where = append(where, "sequence > "+arg(filter.AfterSequence))
 	}
+	if filter.SourceKey != "" {
+		where = append(where, "source_key = "+arg(filter.SourceKey))
+	}
 	if filter.AfterCompaction {
 		where = append(where, `sequence > COALESCE((SELECT MAX(c.sequence) FROM `+entries+` c
 			WHERE c.scope_kind = $1 AND c.scope_id = $2 AND c.session_id = `+arg(filter.SessionID)+` AND c.type = 'compaction'), 0)`)

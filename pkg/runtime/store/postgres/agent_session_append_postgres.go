@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/lib/pq"
@@ -315,4 +316,43 @@ func (s *Store) transitionToolEntryCoreTx(ctx context.Context, tx *sql.Tx, req m
 		return nil, err
 	}
 	return &models.ToolEntryTransitionResult{Entry: next, Events: events}, nil
+}
+
+func (s *Store) ReviseUserEntry(ctx context.Context, req models.ReviseUserEntryRequest) (*models.SessionEntry, error) {
+	if err := req.Scope.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %v", models.ErrInvalidSessionEntry, err)
+	}
+	req.Now = postgresSessionNow(req.Now)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	current, err := s.getPostgresSessionEntryTx(ctx, tx, req.Scope, req.EntryID, true)
+	if err != nil {
+		return nil, err
+	}
+	next, err := models.ApplyUserEntryRevision(current, req)
+	if err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(next)
+	if err != nil {
+		return nil, err
+	}
+	updated, err := tx.ExecContext(ctx, `UPDATE `+s.table("agent_session_entries")+` SET tokens = $1, revision = $2, updated_at = $3, payload = $4::jsonb
+		WHERE scope_kind = $5 AND scope_id = $6 AND id = $7 AND revision = $8`,
+		next.Tokens, next.Revision, next.UpdatedAt, string(payload), req.Scope.Kind, req.Scope.ID, req.EntryID, current.Revision)
+	if err != nil {
+		return nil, err
+	}
+	if affected, err := updated.RowsAffected(); err != nil {
+		return nil, err
+	} else if affected != 1 {
+		return nil, models.ErrSessionEntryConflict
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return next, nil
 }

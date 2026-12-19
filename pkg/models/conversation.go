@@ -422,9 +422,14 @@ type ChannelMessage struct {
 	// Provisional marks a call turn posted before its speaker finished. Its
 	// CallTurn says whether it was confirmed or withdrawn; a withdrawn turn
 	// is hidden from transcripts and from every later context.
-	Provisional bool      `json:"provisional,omitempty"`
-	Historical  bool      `json:"historical,omitempty"`
-	CreatedAt   time.Time `json:"createdAt"`
+	Provisional bool `json:"provisional,omitempty"`
+	// Revision is the conversation revision at which the message last
+	// changed in place, 0 while it reads as posted. Change readers past
+	// that revision receive the message again, and a reader keeps the copy
+	// with the higher revision.
+	Revision   int64     `json:"revision,omitempty"`
+	Historical bool      `json:"historical,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
 	// Reactions are filled on read from the reaction store. They are never
 	// part of the stored message, its validation or its idempotency.
 	Reactions []MessageReaction `json:"reactions,omitempty"`
@@ -761,7 +766,7 @@ func (m *ChannelMessage) Validate() error {
 	if len(m.SenderDisplayName) > 160 || strings.ContainsAny(m.SenderDisplayName, "\r\n") {
 		return fmt.Errorf("%w: sender display name cannot exceed 160 characters or contain line breaks", ErrInvalidConversation)
 	}
-	if !validConversationMessageIntent(m.Intent) || len(m.Content) > 65536 {
+	if !validConversationMessageIntent(m.Intent) || len(m.Content) > 65536 || m.Revision < 0 {
 		return fmt.Errorf("%w: valid intent and content of at most 64 KiB are required", ErrInvalidConversation)
 	}
 	if m.SentFromComputerID != "" {

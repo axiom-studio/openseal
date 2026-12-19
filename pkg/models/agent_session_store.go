@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -18,6 +19,43 @@ type AgentSessionStore interface {
 	TransitionToolEntry(ctx context.Context, req ToolEntryTransitionRequest) (*ToolEntryTransitionResult, error)
 	LoadAgentSessionPath(ctx context.Context, scope Scope, sessionID string) (*AgentSessionPath, error)
 	ListAgentSessionEntries(ctx context.Context, filter SessionEntryFilter) ([]*SessionEntry, error)
+	// ReviseUserEntry rewrites a user entry's content in place
+	// (ApplyUserEntryRevision).
+	ReviseUserEntry(ctx context.Context, req ReviseUserEntryRequest) (*SessionEntry, error)
+}
+
+// ReviseUserEntryRequest rewrites the content of a user entry. The log is
+// otherwise append-only; a live turn is the exception, because its Run read
+// the person's message before the live session heard their words, and later
+// Runs must read the words.
+type ReviseUserEntryRequest struct {
+	Scope            Scope
+	EntryID          string
+	ExpectedRevision int64
+	Content          []ContentPart
+	Tokens           int64
+	Now              time.Time
+}
+
+// ApplyUserEntryRevision returns the entry after req, or the CAS error. Every
+// backend runs it on the locked entry.
+func ApplyUserEntryRevision(current *SessionEntry, req ReviseUserEntryRequest) (*SessionEntry, error) {
+	if current == nil {
+		return nil, ErrSessionEntryNotFound
+	}
+	if current.Type != SessionEntryUser || current.User == nil {
+		return nil, fmt.Errorf("%w: entry %s is not a user entry", ErrInvalidSessionEntry, current.ID)
+	}
+	if current.Revision != req.ExpectedRevision {
+		return nil, ErrSessionEntryConflict
+	}
+	next := CloneSessionEntry(current)
+	next.User.Content = CloneContentParts(req.Content)
+	next.Tokens, next.Revision, next.UpdatedAt = req.Tokens, current.Revision+1, req.Now
+	if err := next.Validate(); err != nil {
+		return nil, err
+	}
+	return next, nil
 }
 
 type OpenConversationAgentSessionRequest struct {
@@ -138,6 +176,7 @@ type SessionEntryFilter struct {
 	NoteKinds       []NoteKind       // implies type note
 	AfterSequence   int64            // only with SessionID
 	AfterCompaction bool             // only with SessionID: entries after the latest compaction of that session
+	SourceKey       string           // only with SessionID: the entry of that source (unique in a session)
 	Descending      bool
 	Limit           int // default 200, max 1000
 }

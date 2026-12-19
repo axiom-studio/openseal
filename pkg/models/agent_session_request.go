@@ -276,8 +276,8 @@ func NormalizeSessionEntryFilter(filter SessionEntryFilter) (SessionEntryFilter,
 	if filter.SessionID == "" && filter.RunID == "" && filter.ActionCallID == "" && filter.StepID == "" {
 		return filter, InvalidSessionEntryf("list needs sessionId, runId, actionCallId or stepId")
 	}
-	if filter.SessionID == "" && (filter.AfterSequence != 0 || filter.AfterCompaction) {
-		return filter, InvalidSessionEntryf("afterSequence and afterCompaction need sessionId")
+	if filter.SessionID == "" && (filter.AfterSequence != 0 || filter.AfterCompaction || filter.SourceKey != "") {
+		return filter, InvalidSessionEntryf("afterSequence, afterCompaction and sourceKey need sessionId")
 	}
 	if filter.AfterSequence < 0 || filter.Limit < 0 {
 		return filter, InvalidSessionEntryf("negative afterSequence or limit")

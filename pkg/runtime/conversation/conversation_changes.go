@@ -152,7 +152,13 @@ func (s *ChangeService) ListChanges(ctx context.Context, req ChangeRequest) (*Ch
 	if err != nil {
 		return nil, err
 	}
-	messages := rawMessages
+	revised, revisedThrough, revisedHasMore, err := s.listRevisedMessages(ctx, conversation, cursor, initial, limit)
+	if err != nil {
+		return nil, err
+	}
+	// Revised messages were delivered before; they come first, in sequence
+	// order with the new ones.
+	messages := append(revised, rawMessages...)
 	if req.Viewer != nil {
 		messages, err = s.conversations.filterVisibleChannelMessages(ctx, req.Scope, conversationID, rawMessages, *req.Viewer)
 		if err != nil {
@@ -323,7 +329,7 @@ func (s *ChangeService) ListChanges(ctx context.Context, req ChangeRequest) (*Ch
 
 	next := conversationChangeCursor{
 		Version: conversationChangeCursorVersion, ConversationID: conversationID,
-		ConversationRevision: conversation.Revision, MessageSequence: nextMessageSequence,
+		ConversationRevision: revisedThrough, MessageSequence: nextMessageSequence,
 		RoundRevision: nextRoundRevision, InteractionSequence: nextInteractionSequence, ReactionSequence: nextReactionSequence, RunDigest: runDigest, ActivityDigest: activityDigest, PresenceDigest: presenceDigest,
 		ApprovalDigest: approvalDigest, SkillSetupDigest: skillSetupDigest, RunbookDigest: runbookDigest, CallDigest: callDigest,
 	}
@@ -340,8 +346,36 @@ func (s *ChangeService) ListChanges(ctx context.Context, req ChangeRequest) (*Ch
 		SurfaceInteractions: interactions, SurfaceInteractionsChanged: interactionsChanged, ReactionEvents: reactionEvents,
 		RunsChanged: runsChanged, ActivityChanged: activityChanged, PresenceChanged: presenceChanged,
 		ApprovalsChanged: approvalsChanged, SkillSetupRequestsChanged: skillSetupsChanged, RunbooksChanged: runbooksChanged,
-		Cursor: encodedCursor, HasChanges: hasChanges, HasMore: messageHasMore || roundHasMore || interactionHasMore || reactionHasMore,
+		Cursor: encodedCursor, HasChanges: hasChanges, HasMore: messageHasMore || roundHasMore || interactionHasMore || reactionHasMore || revisedHasMore,
 	}, nil
+}
+
+// listRevisedMessages lists the messages the reader already received that
+// changed in place since its cursor's conversation revision (a live turn's
+// words), oldest change first. through is the conversation revision the
+// next cursor records: the conversation's own, or the last listed change
+// when a full page leaves more.
+func (s *ChangeService) listRevisedMessages(ctx context.Context, conversation *models.Conversation, cursor conversationChangeCursor, initial bool, limit int) (revised []*models.ChannelMessage, through int64, hasMore bool, err error) {
+	// A first page reads every message as it is now; a reader that has
+	// received none has nothing to revise.
+	if initial || cursor.MessageSequence == 0 || cursor.ConversationRevision == 0 {
+		return nil, conversation.Revision, false, nil
+	}
+	// The conversation was read before this listing, so a change committed
+	// after it is past the next cursor and listed again next time.
+	revised, err = s.conversations.store.ListChannelMessages(ctx, models.ChannelMessageFilter{
+		Scope: conversation.Scope, ConversationID: conversation.ID, RevisedAfter: cursor.ConversationRevision,
+		BeforeSequence: cursor.MessageSequence + 1, Limit: limit,
+	})
+	if err != nil {
+		return nil, 0, false, err
+	}
+	through = conversation.Revision
+	if len(revised) == limit {
+		through, hasMore = revised[len(revised)-1].Revision, true
+	}
+	sort.SliceStable(revised, func(i, j int) bool { return revised[i].Sequence < revised[j].Sequence })
+	return revised, through, hasMore, nil
 }
 
 // withoutOthersOutcomes drops the server outcome (a quiz grade with its

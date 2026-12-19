@@ -498,6 +498,9 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.migrateActionSwitches(ctx, tx); err != nil {
 		return fmt.Errorf("action switches migration: %w", err)
 	}
+	if err := s.migrateChannelMessageRevisions(ctx, tx); err != nil {
+		return fmt.Errorf("channel message revision migration: %w", err)
+	}
 	var schemaVersion int64
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM `+s.table("schema_migrations")).Scan(&schemaVersion); err != nil {
 		return err

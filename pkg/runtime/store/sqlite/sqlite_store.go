@@ -236,7 +236,10 @@ func migrate(db *sql.DB) error {
 	if err := migrateRemoveCredentialRequestsSQLite(db); err != nil {
 		return err
 	}
-	return migrateActionSwitchesSQLite(db)
+	if err := migrateActionSwitchesSQLite(db); err != nil {
+		return err
+	}
+	return migrateChannelMessageRevisionsSQLite(db)
 }
 
 // Close closes the underlying database. An in-memory database is freed.

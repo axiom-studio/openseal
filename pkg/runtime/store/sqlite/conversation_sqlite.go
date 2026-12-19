@@ -407,14 +407,21 @@ func (s *Store) ListChannelMessages(ctx context.Context, filter models.ChannelMe
 	if filter.ChannelTimeline {
 		query += ` AND (thread_root_id = '' OR json_extract(payload, '$.broadcastToChannel') = 1)`
 	}
+	if filter.RevisedAfter > 0 {
+		query += ` AND revision > ?`
+		args = append(args, filter.RevisedAfter)
+	}
 	intents := make([]string, 0, len(filter.Intents))
 	for _, intent := range filter.Intents {
 		intents = append(intents, string(intent))
 	}
 	query, args = appendSQLiteActivityStrings(query, args, "intent", intents)
-	if filter.Descending {
+	switch {
+	case filter.RevisedAfter > 0:
+		query += ` ORDER BY revision ASC`
+	case filter.Descending:
 		query += ` ORDER BY sequence DESC`
-	} else {
+	default:
 		query += ` ORDER BY sequence ASC`
 	}
 	limit := filter.Limit

@@ -158,6 +158,7 @@ func (s *Store) ListAgentSessionEntries(ctx context.Context, filter models.Sessi
 		{"run_id", filter.RunID},
 		{"action_call_id", filter.ActionCallID},
 		{"step_id", filter.StepID},
+		{"source_key", filter.SourceKey},
 	} {
 		if column.value != "" {
 			query += ` AND ` + column.name + ` = ?`
