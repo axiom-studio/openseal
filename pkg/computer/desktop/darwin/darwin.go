@@ -8,6 +8,7 @@ package darwin
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 // screen_access reports Screen Recording permission, asking for it when ask
 // is set (macOS shows its prompt once, then points to System Settings).
@@ -252,6 +253,13 @@ static int ax_read(int screen, int limit, ax_tree *tree, char **app_name, char *
 		ax_expose((AXUIElementRef)app);
 		pid_t pid = 0;
 		AXUIElementGetPid((AXUIElementRef)app, &pid);
+		// Our own window is never read: AppKit answers a process's own
+		// accessibility calls on the calling thread, and WebKit kills the
+		// app when that isn't the main thread.
+		if (pid == getpid()) {
+			CFRelease(app);
+			return 2;
+		}
 		snprintf(tree->root, sizeof tree->root, "w%d", (int)pid);
 		*app_name = ax_string((AXUIElementRef)app, kAXTitleAttribute);
 		CFTypeRef window = ax_copy((AXUIElementRef)app, kAXFocusedWindowAttribute);
@@ -278,7 +286,7 @@ static int ax_read(int screen, int limit, ax_tree *tree, char **app_name, char *
 		if (!number || !CFNumberGetValue(number, kCFNumberIntType, &pid)) continue;
 		int known = 0;
 		for (int j = 0; j < seen_count; j++) known |= seen[j] == pid;
-		if (known || seen_count == 64) continue;
+		if (known || seen_count == 64 || pid == getpid()) continue;
 		seen[seen_count++] = pid;
 		AXUIElementRef app = AXUIElementCreateApplication(pid);
 		ax_expose(app);

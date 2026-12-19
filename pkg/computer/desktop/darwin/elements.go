@@ -40,7 +40,8 @@ static AXUIElementRef el_resolve(const char *ref) {
 	if (kind != 'w' && kind != 'a') return NULL;
 	char *end = NULL;
 	long pid = strtol(ref + 1, &end, 10);
-	if (end == ref + 1 || pid <= 0) return NULL;
+	// Never our own process: see ax_read.
+	if (end == ref + 1 || pid <= 0 || pid == getpid()) return NULL;
 	AXUIElementRef system = AXUIElementCreateSystemWide();
 	AXUIElementSetMessagingTimeout(system, 1.0);
 	CFRelease(system);
