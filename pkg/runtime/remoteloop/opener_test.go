@@ -11,7 +11,10 @@ import (
 type fixedOpener struct {
 	opening *Opening
 	asked   []string
+	settled []bool
 }
+
+func (o *fixedOpener) Settled(_ *Opening, ranWell bool) { o.settled = append(o.settled, ranWell) }
 
 func (o *fixedOpener) Open(_ context.Context, _ *Frame, request string) *Opening {
 	o.asked = append(o.asked, request)
@@ -37,8 +40,8 @@ func TestDriverRunsTheOpenersStepThenFinishesWithoutTheModel(t *testing.T) {
 	if err != nil || end != EndFinished {
 		t.Fatalf("end %q, err %v", end, err)
 	}
-	if len(host.Requests) != 0 || len(calls.ran) != 1 {
-		t.Fatalf("model calls %d, computer calls %v; want the decided call only", len(host.Requests), calls.ran)
+	if len(calls.ran) != 1 || len(opener.settled) != 1 || !opener.settled[0] {
+		t.Fatalf("computer calls %v, settled %v; want the decided call only, settled well", calls.ran, opener.settled)
 	}
 	if len(opener.asked) != 1 || opener.asked[0] != "open the downloads folder" {
 		t.Fatalf("opener asked %q", opener.asked)
@@ -58,10 +61,10 @@ func TestDriverHandsTheRestToTheModelAfterTheOpenersStep(t *testing.T) {
 	}}
 	recorder := &memoryRecorder{}
 	end, err := (&Driver{Host: host, Calls: &countingCalls{}, Journal: &memoryJournal{}, Recorder: recorder, Opener: opener}).Run(context.Background(), testFrame())
-	if err != nil || end != EndFinished || len(host.Requests) != 1 {
-		t.Fatalf("end %q, err %v, model calls %d", end, err, len(host.Requests))
+	if err != nil || end != EndFinished || len(host.Requests) != 2 {
+		t.Fatalf("end %q, err %v, model calls %d; want the dropped first one and the next", end, err, len(host.Requests))
 	}
-	if got := len(host.Requests[0].Entries); got != 3 {
+	if got := len(host.Requests[1].Entries); got != 3 {
 		t.Fatalf("the model's step renders %d entries, want the message, the decided call and its result", got)
 	}
 }
@@ -74,7 +77,7 @@ func TestDriverAsksTheModelWhenANewMessageArrivesAfterTheOpenersStep(t *testing.
 		return modelsteptest.StepResult(req, "")
 	}}
 	driver := &Driver{Host: host, Calls: messagingCalls{calls, inbox}, Journal: &memoryJournal{}, Recorder: &memoryRecorder{}, Inbox: inbox, Opener: opener}
-	if end, err := driver.Run(context.Background(), testFrame()); err != nil || end != EndFinished || len(host.Requests) != 1 {
+	if end, err := driver.Run(context.Background(), testFrame()); err != nil || end != EndFinished || len(host.Requests) != 2 {
 		t.Fatalf("end %q, err %v, model calls %d; the new message is the model's", end, err, len(host.Requests))
 	}
 }
@@ -108,5 +111,22 @@ func TestKeeperKeepsDecidedStepsUnderTheDecisionModel(t *testing.T) {
 	first := store.wrote[0].Steps[0]
 	if first.Turn.Model != "ollama/clef-2" || first.Entries[0].Assistant.Decider == nil || first.Entries[0].Assistant.Decider.By != models.DecidedModel {
 		t.Fatalf("step %+v, assistant %+v; want the decision model and the decider's mark", first.Turn, first.Entries[0].Assistant)
+	}
+}
+
+func TestDriverKeepsTheModelsFirstStepWhenTheOpenerPasses(t *testing.T) {
+	opener := &fixedOpener{}
+	n := 0
+	host := &modelsteptest.RecordingStepHost{Reply: func(req models.ModelStepRequest) models.ModelStepResult {
+		n++
+		if n == 1 {
+			return modelsteptest.StepResult(req, "", keyCall("call-1"))
+		}
+		return modelsteptest.StepResult(req, "")
+	}}
+	calls, recorder := &countingCalls{}, &memoryRecorder{}
+	end, err := (&Driver{Host: host, Calls: calls, Journal: &memoryJournal{}, Recorder: recorder, Opener: opener}).Run(context.Background(), testFrame())
+	if err != nil || end != EndFinished || len(host.Requests) != 2 || len(calls.ran) != 1 || recorder.steps[0].Assistant.Decider != nil {
+		t.Fatalf("end %q, err %v, model calls %d, ran %v", end, err, len(host.Requests), calls.ran)
 	}
 }

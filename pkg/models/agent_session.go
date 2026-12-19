@@ -455,7 +455,8 @@ type AssistantEntry struct {
 // AssistantDecider is how a decider chose an assistant entry's call.
 type AssistantDecider struct {
 	// By is DecidedExact (the screen or the installed apps named it, no
-	// model asked) or DecidedModel (the decision model chose it).
+	// model asked), DecidedModel (the decision model chose it) or
+	// DecidedRemembered (an earlier request of the same words).
 	By string `json:"by"`
 	// Confidence is the decision model's, 0 for an exact match.
 	Confidence float64 `json:"confidence,omitempty"`
@@ -463,10 +464,13 @@ type AssistantDecider struct {
 	DurationMS int64 `json:"durationMs,omitempty"`
 }
 
-// How a decider chose (AssistantDecider.By and the act steps it ran).
+// How a decider chose (AssistantDecider.By and the act steps it ran):
+// named exactly, chosen by the decision model, or remembered from an
+// earlier request of the same words that worked.
 const (
-	DecidedExact = "exact"
-	DecidedModel = "model"
+	DecidedExact      = "exact"
+	DecidedModel      = "model"
+	DecidedRemembered = "remembered"
 )
 
 type ToolSideEffect string

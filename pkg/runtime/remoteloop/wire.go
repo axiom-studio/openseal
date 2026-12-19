@@ -379,7 +379,7 @@ func checkDecided(step *Step) error {
 		return nil
 	}
 	switch {
-	case decider.By != models.DecidedExact && decider.By != models.DecidedModel:
+	case decider.By != models.DecidedExact && decider.By != models.DecidedModel && decider.By != models.DecidedRemembered:
 		return fmt.Errorf("step %d says it was decided by %q", step.Index, decider.By)
 	case step.Assistant.Text != "" || step.Assistant.Native != nil:
 		return fmt.Errorf("step %d was decided but has the model's output", step.Index)

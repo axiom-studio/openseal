@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/axiom-studio/openseal/pkg/models"
@@ -45,11 +46,17 @@ type Inbox interface {
 
 // Opener may take a Run's first step without a model call: a decider that
 // sees at once what the request starts with, such as opening an installed
-// app. It is asked once, before the first step's model call, with the
-// words of the request (the trigger and any message read with it).
+// app. It is asked once, at the first step, with the words of the request
+// (the trigger and any message read with it), while the first step's
+// model call runs: when it opens the step, that model call is cancelled
+// and its output dropped, so nothing is done twice, and the model's next
+// step sees what the opener did.
 type Opener interface {
 	// Open is the first step's call, nil when the model makes the step.
 	Open(ctx context.Context, frame *Frame, request string) *Opening
+	// Settled tells the opener whether its step's call ran without a
+	// failure.
+	Settled(opening *Opening, ranWell bool)
 }
 
 // Opening is a first step a decider made.
@@ -60,6 +67,8 @@ type Opening struct {
 	// without a failure and no new message arrived, the Run ends after it
 	// with an empty final step, decided too, and no model step.
 	Finish bool
+	// Request is the words it was decided on.
+	Request string
 }
 
 // Driver runs a Run's steps on the remote machine.
@@ -76,7 +85,9 @@ type Driver struct {
 	Inbox Inbox
 	// Opener, when set, may take the first step (Opener).
 	Opener Opener
-	Now    func() time.Time
+	// Log, when set, takes a line per step with where its time went.
+	Log io.Writer
+	Now func() time.Time
 }
 
 // framePreparer gives every step the frame's prepared request; the producer
@@ -144,49 +155,96 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 			return EndFailed, err
 		}
 		var opening *Opening
+		started := d.now()
+		var out agentrun.StepOutput
+		var err error
 		switch {
 		case finishing != nil && len(step.Steering) == 0:
 			step.Assistant = *finishing
-		case index == 0:
-			opening = d.open(ctx, frame, local, &step)
+		case index == 0 && d.Opener != nil:
+			opening, out, err = d.first(ctx, frame, local, producer)
+		default:
+			out, err = producer.Produce(ctx, local.input(index))
 		}
 		finishing = nil
-		if opening != nil {
-			step.Assistant = opening.Assistant
-		} else if step.Assistant.Decider == nil {
-			out, err := producer.Produce(ctx, local.input(index))
-			if err != nil {
-				if ctx.Err() != nil {
-					return EndStopped, nil
-				}
-				return EndFailed, err
+		if err != nil {
+			if ctx.Err() != nil {
+				return EndStopped, nil
 			}
+			return EndFailed, err
+		}
+		switch {
+		case opening != nil:
+			step.Assistant = opening.Assistant
+		case step.Assistant.Decider == nil:
 			step.Assistant = *out.Assistant
 		}
+		decided := d.now()
 		step.Assistant.Limits = nil
 		if err := d.Journal.Save(ctx, frame.RunID, step); err != nil {
 			return EndFailed, err
 		}
-		if end, done := d.finish(ctx, frame, local, &step); done {
+		end, done := d.finish(ctx, frame, local, &step)
+		d.logStep(&step, started, decided)
+		if done {
 			return end, nil
 		}
-		if opening != nil && opening.Finish && ranWell(&step) {
-			finishing = finalAfter(opening.Assistant)
+		if opening != nil {
+			d.Opener.Settled(opening, ranWell(&step))
+			if opening.Finish && ranWell(&step) {
+				finishing = finalAfter(opening.Assistant)
+			}
 		}
 	}
 }
 
-// open asks the Opener for the first step. Its call must be one the
-// remote runs itself; anything else is the model's step.
-func (d *Driver) open(ctx context.Context, frame *Frame, local *session, step *Step) *Opening {
-	if d.Opener == nil {
-		return nil
+// first makes the first step: the model call and the Opener at the same
+// time. The Opener's step wins: the model call is cancelled and its output
+// dropped (it never saw the opener's call), and the next step is the
+// model's. Without one the model call's output is the step.
+func (d *Driver) first(ctx context.Context, frame *Frame, local *session, producer *modelstep.Producer) (*Opening, agentrun.StepOutput, error) {
+	type produced struct {
+		out agentrun.StepOutput
+		err error
 	}
+	modelCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	model := make(chan produced, 1)
+	input := local.input(0)
+	go func() {
+		out, err := producer.Produce(modelCtx, input)
+		model <- produced{out, err}
+	}()
+	started := d.now()
 	opening := d.Opener.Open(ctx, frame, local.request())
-	if opening == nil || opening.Assistant.Decider == nil || len(opening.Assistant.ToolCalls) != 1 || !frame.RunsHere(opening.Assistant.ToolCalls[0]) {
-		return nil
+	if opening != nil && (opening.Assistant.Decider == nil || len(opening.Assistant.ToolCalls) != 1 || !frame.RunsHere(opening.Assistant.ToolCalls[0])) {
+		opening = nil
 	}
-	return opening
+	if opening != nil {
+		cancel()
+		<-model
+		d.logf("step 0: the decider took it (%s) after %s; the model call was dropped", opening.Assistant.Decider.By, d.now().Sub(started).Round(time.Millisecond))
+		return opening, agentrun.StepOutput{}, nil
+	}
+	got := <-model
+	return nil, got.out, got.err
+}
+
+// logStep logs where a step's time went: making it (model call or
+// decision) and running its calls.
+func (d *Driver) logStep(step *Step, started, decided time.Time) {
+	by := "model"
+	if step.Assistant.Decider != nil {
+		by = "decider:" + step.Assistant.Decider.By
+	}
+	d.logf("step %d: %s %s, calls %s (%d), %s", step.Index, by, decided.Sub(started).Round(time.Millisecond),
+		d.now().Sub(decided).Round(time.Millisecond), len(step.Assistant.ToolCalls), step.Assistant.Model)
+}
+
+func (d *Driver) logf(format string, args ...interface{}) {
+	if d.Log != nil {
+		fmt.Fprintf(d.Log, "steps: "+format+"\n", args...)
+	}
 }
 
 // ranWell reports whether every call of step ran without a failure.
