@@ -400,15 +400,12 @@ func (f deploymentFreshness) BindingStale(ctx context.Context) (bool, error) {
 		return true, nil
 	}
 	for owner, revisions := range f.bindings {
-		current, err := f.catalog.ListSkillBindings(ctx, f.scope, owner)
+		current, err := f.catalog.ListSkillBindingRevisions(ctx, f.scope, owner)
 		if err != nil {
 			return false, fmt.Errorf("check Skill bindings of %s: %w", owner, err)
 		}
 		seen := 0
 		for _, binding := range current {
-			if binding == nil {
-				continue
-			}
 			if revision, tracked := revisions[binding.ID]; tracked {
 				if binding.Revision != revision {
 					return true, nil
@@ -444,14 +441,11 @@ func storedBindingRevisions(ctx context.Context, catalog conversationrun.AgentTu
 	}
 	tracked := map[string]map[string]int64{}
 	for owner, revisions := range wanted {
-		stored, err := catalog.ListSkillBindings(ctx, scope, owner)
+		stored, err := catalog.ListSkillBindingRevisions(ctx, scope, owner)
 		if err != nil {
 			return nil, fmt.Errorf("read Skill bindings of %s: %w", owner, err)
 		}
 		for _, binding := range stored {
-			if binding == nil {
-				continue
-			}
 			if revision, ok := revisions[binding.ID]; ok && binding.Revision == revision {
 				if tracked[owner] == nil {
 					tracked[owner] = map[string]int64{}

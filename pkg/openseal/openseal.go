@@ -586,6 +586,7 @@ type (
 	SkillAction                         = skill.Action
 	SkillBinding                        = skill.Binding
 	SkillBindingReference               = skill.BindingReference
+	SkillBindingRevision                = skill.BindingRevision
 	SkillRunActor                       = skill.RunActor
 	SkillUmbrella                       = skill.Umbrella
 	SkillUmbrellaKind                   = skill.UmbrellaKind
@@ -4566,6 +4567,12 @@ func (e *Engine) BindSkill(ctx context.Context, binding *skill.Binding) error {
 
 func (e *Engine) ListSkillBindings(ctx context.Context, scope skill.ScopeReference, deploymentID string) ([]*skill.Binding, error) {
 	return e.skills.ListBindings(ctx, scope, deploymentID)
+}
+
+// ListSkillBindingRevisions lists one deployment's stored binding revisions
+// without decoding their payloads.
+func (e *Engine) ListSkillBindingRevisions(ctx context.Context, scope skill.ScopeReference, deploymentID string) ([]skill.BindingRevision, error) {
+	return e.skills.BindingRevisions(ctx, scope, deploymentID)
 }
 
 func (e *Engine) GetSkillBinding(ctx context.Context, scope skill.ScopeReference, deploymentID, bindingID string) (*skill.Binding, error) {

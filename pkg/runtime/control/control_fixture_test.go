@@ -70,7 +70,7 @@ func (c *controlTeamCatalog) ActivateSkills(context.Context, skill.ScopeReferenc
 	return nil, nil
 }
 
-func (c *controlTeamCatalog) ListSkillBindings(context.Context, skill.ScopeReference, string) ([]*skill.Binding, error) {
+func (c *controlTeamCatalog) ListSkillBindingRevisions(context.Context, skill.ScopeReference, string) ([]skill.BindingRevision, error) {
 	return nil, nil
 }
 

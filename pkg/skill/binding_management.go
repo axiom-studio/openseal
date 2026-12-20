@@ -54,6 +54,26 @@ func (c *Catalog) ListBindings(ctx context.Context, scope ScopeReference, deploy
 	return bindings, nil
 }
 
+// BindingRevisions lists one deployment's stored binding revisions without
+// their payloads, for a caller that only needs to tell when a binding changed.
+func (c *Catalog) BindingRevisions(ctx context.Context, scope ScopeReference, deploymentID string) ([]BindingRevision, error) {
+	if c == nil {
+		return nil, errors.New("skill catalog is not configured")
+	}
+	if err := validateScopeAndDeployment(scope, deploymentID); err != nil {
+		return nil, err
+	}
+	deploymentID = strings.TrimSpace(deploymentID)
+	if store, ok := c.store.(CatalogBindingRevisionStore); ok {
+		return store.ListSkillBindingRevisions(ctx, scope, deploymentID)
+	}
+	bindings, err := c.listBindingsWithoutDefinitions(ctx, scope, deploymentID)
+	if err != nil {
+		return nil, err
+	}
+	return bindingRevisions(bindings), nil
+}
+
 func (c *Catalog) GetBinding(ctx context.Context, scope ScopeReference, deploymentID, bindingID string) (*Binding, error) {
 	if c == nil {
 		return nil, errors.New("skill catalog is not configured")
