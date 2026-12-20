@@ -1,6 +1,7 @@
 package wlrscreen
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"testing"
@@ -155,5 +156,60 @@ func TestComposeStartsAtTheLayoutsCorner(t *testing.T) {
 	})
 	if got := layout.place(image.Rect(-1280, 0, 0, 1024)); got.Min != (image.Point{}) {
 		t.Errorf("left monitor at %v, want the picture's corner", got)
+	}
+}
+
+func TestDrawShrinksAFrameByAveragingItsBlocks(t *testing.T) {
+	f := testFrame(8, 4)
+	dst := image.NewRGBA(image.Rect(0, 0, 4, 2))
+	if err := f.draw(dst, image.Rect(0, 0, 4, 2)); err != nil {
+		t.Fatal(err)
+	}
+	// Pixel 1,1 averages buffer pixels x 2–3, y 2–3: red 2.5, green 2.5.
+	if r, g, b := rgb(dst.At(1, 1)); r != 2 || g != 2 || b != 0 {
+		t.Errorf("pixel 1,1 = %d,%d,%d", r, g, b)
+	}
+	if dst.RGBAAt(3, 1).A != 0xff {
+		t.Error("pixels must be opaque")
+	}
+}
+
+func TestDrawShrinksATenBitFrame(t *testing.T) {
+	f := frame{width: 4, height: 2, stride: 16, format: formatXRGB2101010}
+	f.data = make([]byte, f.stride*f.height)
+	for i := 0; i < len(f.data); i += 4 {
+		word := uint32(1023) << 20 // full red
+		f.data[i], f.data[i+1], f.data[i+2], f.data[i+3] = byte(word), byte(word>>8), byte(word>>16), byte(word>>24)
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, 2, 1))
+	if err := f.draw(dst, image.Rect(0, 0, 2, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if r, g, b := rgb(dst.At(1, 0)); r != 255 || g != 0 || b != 0 {
+		t.Errorf("pixel 1,0 = %d,%d,%d", r, g, b)
+	}
+}
+
+func TestShrinkPlacesAMonitorInTheSmallerPicture(t *testing.T) {
+	area := image.Rect(0, 0, 3840, 2160)
+	got := shrink(image.Rect(1920, 0, 3840, 2160), area, image.Pt(1024, 576))
+	if want := image.Rect(512, 0, 1024, 576); got != want {
+		t.Errorf("shrink = %v, want %v", got, want)
+	}
+}
+
+// A 4K frame read whole, and read into a 1024-wide screenshot or a
+// 160-wide comparison frame.
+func BenchmarkDraw4K(b *testing.B) {
+	f := testFrame(3840, 2160)
+	for _, size := range []image.Point{{3840, 2160}, {1024, 576}, {160, 90}} {
+		b.Run(fmt.Sprintf("%dx%d", size.X, size.Y), func(b *testing.B) {
+			for b.Loop() {
+				dst := image.NewRGBA(image.Rectangle{Max: size})
+				if err := f.draw(dst, dst.Rect); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

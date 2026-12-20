@@ -115,6 +115,13 @@ func (f frame) draw(dst *image.RGBA, at image.Rectangle) error {
 		f.copyRows(dst, at, clip)
 		return nil
 	}
+	// Shrunk while it is read (a screenshot smaller than the screen):
+	// converting all of a 4K frame first and scaling it after costs more
+	// than the copy itself.
+	if f.transform == 0 && !f.yInvert && at.Dx() < shown.X && at.Dy() < shown.Y {
+		f.shrinkRows(dst, at, clip)
+		return nil
+	}
 	for y := clip.Min.Y; y < clip.Max.Y; y++ {
 		sy := min(shown.Y-1, (y-at.Min.Y)*shown.Y/at.Dy())
 		row := dst.Pix[dst.PixOffset(clip.Min.X, y):]
@@ -160,6 +167,70 @@ func (f frame) copyRows(dst *image.RGBA, at, clip image.Rectangle) {
 				r, g, b := f.pixel(x0+i/4, by)
 				out[i], out[i+1], out[i+2], out[i+3] = r, g, b, 0xff
 			}
+		}
+	}
+}
+
+// shrinkSamples bounds the buffer pixels averaged across (and down) one
+// pixel of a shrunk picture: a 4K screen at 1024 wide reads every pixel,
+// a small comparison frame only a few of each block.
+const shrinkSamples = 4
+
+// shrinkRows puts the upright frame into dst shrunk to at: each pixel is
+// the mean of up to shrinkSamples × shrinkSamples buffer pixels spread
+// over the block it covers, so text and thin lines stay as a box filter
+// keeps them.
+func (f frame) shrinkRows(dst *image.RGBA, at, clip image.Rectangle) {
+	span := func(i, n, of int) (int, int) {
+		start := i * of / n
+		return start, max(start+1, (i+1)*of/n)
+	}
+	// Each column's samples, as byte offsets into a buffer row: column i's
+	// are offsets[starts[i]:starts[i+1]].
+	starts := make([]int, clip.Dx()+1)
+	offsets := make([]int, 0, clip.Dx()*shrinkSamples)
+	for x := clip.Min.X; x < clip.Max.X; x++ {
+		x0, x1 := span(x-at.Min.X, at.Dx(), f.width)
+		n := min(x1-x0, shrinkSamples)
+		for i := range n {
+			offsets = append(offsets, (x0+i*(x1-x0)/n)*4)
+		}
+		starts[x-clip.Min.X+1] = len(offsets)
+	}
+	red, blue := 2, 0
+	if f.format == formatABGR8888 || f.format == formatXBGR8888 {
+		red, blue = 0, 2
+	}
+	wide := f.format == formatARGB8888 || f.format == formatXRGB8888 || f.format == formatABGR8888 || f.format == formatXBGR8888
+	rows := make([]int, 0, shrinkSamples)
+	for y := clip.Min.Y; y < clip.Max.Y; y++ {
+		y0, y1 := span(y-at.Min.Y, at.Dy(), f.height)
+		n := min(y1-y0, shrinkSamples)
+		rows = rows[:0]
+		for i := range n {
+			rows = append(rows, (y0+i*(y1-y0)/n)*f.stride)
+		}
+		out := dst.Pix[dst.PixOffset(clip.Min.X, y):]
+		for i := range clip.Dx() {
+			columns := offsets[starts[i]:starts[i+1]]
+			var r, g, b uint32
+			for _, row := range rows {
+				line := f.data[row:]
+				for _, offset := range columns {
+					if wide {
+						p := line[offset : offset+4 : offset+4]
+						r += uint32(p[red])
+						g += uint32(p[1])
+						b += uint32(p[blue])
+						continue
+					}
+					pr, pg, pb := f.pixel(offset/4, row/f.stride)
+					r, g, b = r+uint32(pr), g+uint32(pg), b+uint32(pb)
+				}
+			}
+			count := uint32(len(rows) * len(columns))
+			o := out[i*4 : i*4+4 : i*4+4]
+			o[0], o[1], o[2], o[3] = byte(r/count), byte(g/count), byte(b/count), 0xff
 		}
 	}
 }

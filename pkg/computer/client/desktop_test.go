@@ -349,7 +349,7 @@ func TestScaleToKeepsAPictureOfTheRightSize(t *testing.T) {
 	}
 }
 
-func TestBoxShrinkAveragesBlocks(t *testing.T) {
+func TestShrinkAveragesBlocks(t *testing.T) {
 	// A 4×2 picture of white and black columns halves to mid grey.
 	picture := image.NewRGBA(image.Rect(0, 0, 4, 2))
 	for y := range 2 {
@@ -362,7 +362,7 @@ func TestBoxShrinkAveragesBlocks(t *testing.T) {
 			copy(picture.Pix[i:i+4], []uint8{v, v, v, 255})
 		}
 	}
-	small := boxShrink(picture, 2)
+	small := shrink(picture, 2, 1)
 	if small.Bounds().Size() != image.Pt(2, 1) {
 		t.Fatalf("size = %v", small.Bounds().Size())
 	}
@@ -542,5 +542,21 @@ func TestScreenshotReusesTheLastPictureOfAnUnchangedScreen(t *testing.T) {
 	changed := fullShot(t, s, "", map[string]any{})
 	if !changed.OK || strings.Contains(log.String(), "reused") {
 		t.Fatalf("changed screen reused the old picture:\n%s", log.String())
+	}
+}
+
+// A 4K capture scaled to a 1024-wide screenshot and a 160-wide comparison
+// frame, as backends that capture at full size need.
+func BenchmarkScaleTo4K(b *testing.B) {
+	full := image.NewRGBA(image.Rect(0, 0, 3840, 2160))
+	for i := range full.Pix {
+		full.Pix[i] = byte(i * 7)
+	}
+	for _, size := range []image.Point{{1024, 576}, {160, 90}} {
+		b.Run(fmt.Sprintf("%dx%d", size.X, size.Y), func(b *testing.B) {
+			for b.Loop() {
+				scaleTo(full, size.X, size.Y)
+			}
+		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"math"
 	"sync"
 	"time"
 
@@ -350,14 +351,20 @@ type pending struct {
 
 // Capture takes a picture of area, in the coordinates Displays gives: it
 // copies a frame of each monitor area touches, all at once, and puts the
-// monitors' pixels where the layout has them.
-func (s *Screen) Capture(ctx context.Context, area image.Rectangle, _ image.Point) (image.Image, error) {
+// monitors' pixels where the layout has them. A size smaller than area
+// is what the picture is shrunk to while the frames are read.
+func (s *Screen) Capture(ctx context.Context, area image.Rectangle, size image.Point) (image.Image, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var picture *image.RGBA
 	err := s.live(ctx, func() error {
 		outputs, layout := s.described()
+		place := layout.place
 		picture = image.NewRGBA(area)
+		if size.X > 0 && size.Y > 0 && size.X < area.Dx() && size.Y < area.Dy() {
+			picture = image.NewRGBA(image.Rectangle{Max: size})
+			place = func(r image.Rectangle) image.Rectangle { return shrink(layout.place(r), area, size) }
+		}
 		frames := map[uint32]*pending{}
 		for _, out := range outputs {
 			if !layout.place(image.Rectangle{Min: out.position, Max: out.position.Add(out.size)}).Overlaps(area) {
@@ -377,7 +384,7 @@ func (s *Screen) Capture(ctx context.Context, area image.Rectangle, _ image.Poin
 		for _, p := range frames {
 			b := p.out.buffer
 			f := frame{data: b.data, width: b.width, height: b.height, stride: b.stride, format: b.format, transform: p.out.transform, yInvert: p.yInvert}
-			if err := f.draw(picture, layout.place(image.Rectangle{Min: p.out.position, Max: p.out.position.Add(p.out.size)})); err != nil {
+			if err := f.draw(picture, place(image.Rectangle{Min: p.out.position, Max: p.out.position.Add(p.out.size)})); err != nil {
 				return err
 			}
 		}
@@ -387,6 +394,16 @@ func (s *Screen) Capture(ctx context.Context, area image.Rectangle, _ image.Poin
 		return nil, err
 	}
 	return picture, nil
+}
+
+// shrink is r, a rectangle of the composite inside area, in a picture of
+// area shrunk to size.
+func shrink(r, area image.Rectangle, size image.Point) image.Rectangle {
+	at := func(p image.Point) image.Point {
+		return image.Pt(int(math.Round(float64(p.X-area.Min.X)*float64(size.X)/float64(area.Dx()))),
+			int(math.Round(float64(p.Y-area.Min.Y)*float64(size.Y)/float64(area.Dy()))))
+	}
+	return image.Rectangle{Min: at(r.Min), Max: at(r.Max)}
 }
 
 // await handles events until every frame is copied, then lets the frames

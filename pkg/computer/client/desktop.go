@@ -761,51 +761,71 @@ func zoomNote(region workspace.Region, full, shown view) string {
 }
 
 // scaleTo is picture at width × height. A picture already that size is
-// used as it is. A large one is first averaged down by a whole factor,
-// which is cheap and keeps small text legible, and the rest is
-// interpolated: a high-quality filter over a full-resolution capture
-// costs more than the capture itself.
+// used as it is. A larger one is shrunk by averaging the block of pixels
+// each new pixel covers (shrink), which keeps small text legible and
+// costs about one read of the capture; anything else is interpolated.
+// Backends that capture scaled (Screen.Capture) skip this.
 func scaleTo(picture image.Image, width, height int) image.Image {
 	size := picture.Bounds().Size()
 	if size.X == width && size.Y == height {
 		return picture
 	}
-	if rgba, ok := picture.(*image.RGBA); ok {
-		if factor := min(size.X/width, size.Y/height); factor >= 2 {
-			picture = boxShrink(rgba, factor)
-		}
+	if rgba, ok := picture.(*image.RGBA); ok && width < size.X && height < size.Y {
+		return shrink(rgba, width, height)
 	}
 	scaled := image.NewRGBA(image.Rect(0, 0, width, height))
 	xdraw.ApproxBiLinear.Scale(scaled, scaled.Bounds(), picture, picture.Bounds(), xdraw.Src, nil)
 	return scaled
 }
 
-// boxShrink averages each factor × factor block of picture into one
-// pixel; a part block at the right or bottom edge is dropped.
-func boxShrink(picture *image.RGBA, factor int) *image.RGBA {
+// shrinkSamples bounds the pixels averaged across (and down) one pixel of
+// a shrunk picture: a 4K capture at 1024 wide reads every pixel, a small
+// comparison frame only a few of each block.
+const shrinkSamples = 4
+
+// shrink is picture at width × height, each pixel the mean of up to
+// shrinkSamples × shrinkSamples pixels spread over the block it covers.
+func shrink(picture *image.RGBA, width, height int) *image.RGBA {
 	bounds := picture.Bounds()
-	out := image.NewRGBA(image.Rect(0, 0, bounds.Dx()/factor, bounds.Dy()/factor))
-	width := out.Rect.Dx()
-	area := uint32(factor * factor)
-	sums := make([]uint32, width*4)
-	for y := 0; y < out.Rect.Dy(); y++ {
-		clear(sums)
-		for dy := 0; dy < factor; dy++ {
-			row := picture.Pix[picture.PixOffset(bounds.Min.X, bounds.Min.Y+y*factor+dy):]
-			for x := 0; x < width; x++ {
-				block := row[x*factor*4 : (x+1)*factor*4]
-				sum := sums[x*4 : x*4+4 : x*4+4]
-				for i := 0; i < len(block); i += 4 {
-					sum[0] += uint32(block[i])
-					sum[1] += uint32(block[i+1])
-					sum[2] += uint32(block[i+2])
-					sum[3] += uint32(block[i+3])
+	out := image.NewRGBA(image.Rect(0, 0, width, height))
+	span := func(i, n, of int) (int, int) {
+		start := i * of / n
+		return start, max(start+1, (i+1)*of/n)
+	}
+	// Column x's samples are offsets[starts[x]:starts[x+1]], in bytes
+	// from a row's start.
+	starts := make([]int, width+1)
+	offsets := make([]int, 0, width*shrinkSamples)
+	for x := range width {
+		x0, x1 := span(x, width, bounds.Dx())
+		n := min(x1-x0, shrinkSamples)
+		for i := range n {
+			offsets = append(offsets, (x0+i*(x1-x0)/n)*4)
+		}
+		starts[x+1] = len(offsets)
+	}
+	rows := make([]int, 0, shrinkSamples)
+	for y := range height {
+		y0, y1 := span(y, height, bounds.Dy())
+		n := min(y1-y0, shrinkSamples)
+		rows = rows[:0]
+		for i := range n {
+			rows = append(rows, picture.PixOffset(bounds.Min.X, bounds.Min.Y+y0+i*(y1-y0)/n))
+		}
+		pix := out.Pix[y*out.Stride:]
+		for x := range width {
+			columns := offsets[starts[x]:starts[x+1]]
+			var r, g, b, a uint32
+			for _, row := range rows {
+				line := picture.Pix[row:]
+				for _, offset := range columns {
+					p := line[offset : offset+4 : offset+4]
+					r, g, b, a = r+uint32(p[0]), g+uint32(p[1]), b+uint32(p[2]), a+uint32(p[3])
 				}
 			}
-		}
-		pix := out.Pix[y*out.Stride : y*out.Stride+width*4]
-		for i, sum := range sums {
-			pix[i] = uint8(sum / area)
+			count := uint32(len(rows) * len(columns))
+			o := pix[x*4 : x*4+4 : x*4+4]
+			o[0], o[1], o[2], o[3] = uint8(r/count), uint8(g/count), uint8(b/count), uint8(a/count)
 		}
 	}
 	return out
