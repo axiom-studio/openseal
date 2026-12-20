@@ -11,7 +11,7 @@ import (
 
 func TestActRunsItsStepsInOrderAndShowsTheScreenOnce(t *testing.T) {
 	s, fake := newFakeScreen()
-	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	fullShot(t, s, "", map[string]any{})
 	captured := len(fake.captured)
 	result := desktopCall(t, s, workspace.OpAct, map[string]any{"steps": []map[string]any{
 		{"op": "click", "x": 100, "y": 50},
@@ -34,7 +34,7 @@ func TestActRunsItsStepsInOrderAndShowsTheScreenOnce(t *testing.T) {
 
 func TestActChecksEveryStepBeforeDoingAny(t *testing.T) {
 	s, fake := newFakeScreen()
-	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	fullShot(t, s, "", map[string]any{})
 	for _, steps := range [][]map[string]any{
 		{{"op": "click", "x": 10, "y": 10}, {"op": "key", "keys": "hyper+x"}},
 		{{"op": "click", "x": 10, "y": 10}, {"op": "click", "x": 5000, "y": 10}},
@@ -59,7 +59,7 @@ func TestActChecksEveryStepBeforeDoingAny(t *testing.T) {
 // act has no step limit: a long sequence runs to the end in one call.
 func TestActRunsManySteps(t *testing.T) {
 	s, _ := newFakeScreen()
-	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	fullShot(t, s, "", map[string]any{})
 	steps := make([]map[string]any, 12)
 	for i := range steps {
 		steps[i] = map[string]any{"op": "key", "keys": "tab"}
@@ -79,7 +79,7 @@ func TestActRunsManySteps(t *testing.T) {
 
 func TestActStopsAtACancelledStep(t *testing.T) {
 	s, fake, confirm := newConfirmedScreen(ErrCancelled)
-	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	fullShot(t, s, "", map[string]any{})
 	result := desktopCall(t, s, workspace.OpAct, map[string]any{"steps": []map[string]any{
 		{"op": "type", "text": "see you soon"},
 		{"op": "key", "keys": "enter", "consequential": true},

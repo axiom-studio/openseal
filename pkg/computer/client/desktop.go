@@ -362,6 +362,24 @@ func (s *screenControl) openLocked() error {
 	return nil
 }
 
+// capture is a full screenshot of a display for the computer's own host
+// (Executor.Capture), as run's screen: never a model's call, which only
+// zooms.
+func (s *screenControl) capture(ctx context.Context, run string, in workspace.ScreenshotInput) (workspace.ScreenshotResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.openLocked(); err != nil {
+		return workspace.ScreenshotResult{}, screenError(err)
+	}
+	s.caller = run
+	in.Region = nil
+	shot, err := s.screenshot(ctx, in)
+	if err != nil {
+		return workspace.ScreenshotResult{}, screenError(err)
+	}
+	return shot, nil
+}
+
 // windows lists the windows on the screen (Desktop.Windows). It reads the
 // desktop's own list without the screen's lock, so it never waits for an
 // action.
@@ -435,6 +453,9 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 		var in workspace.ScreenshotInput
 		if err := decodeArgs(call, &in); err != nil {
 			return nil, err
+		}
+		if in.Region == nil {
+			return nil, callError(bridge.ErrorFailed, workspace.ScreenshotNeedsRegion)
 		}
 		return s.screenshot(ctx, in)
 	case workspace.OpType:

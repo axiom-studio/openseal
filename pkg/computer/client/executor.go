@@ -52,6 +52,14 @@ func (e *Executor) Execute(ctx context.Context, call bridge.Call) bridge.Result 
 	return Execute(ctx, call)
 }
 
+// Capture takes a full screenshot of the main display for the host
+// itself, such as the screen a run starts on or a warm-up of the capture;
+// run is the run it is shown to ("" for none). The screenshot op only
+// zooms, so a host takes the whole screen here.
+func (e *Executor) Capture(ctx context.Context, run string) (workspace.ScreenshotResult, error) {
+	return e.screen.capture(ctx, run, workspace.ScreenshotInput{})
+}
+
 // Windows lists the windows on the screen, the focused one marked; an
 // error wrapping desktop.ErrUnsupported where this computer can't.
 func (e *Executor) Windows(ctx context.Context) ([]desktop.Window, error) {

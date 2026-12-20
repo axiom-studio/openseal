@@ -81,7 +81,7 @@ func TestActExpectComparesARegionWithBeforeTheSteps(t *testing.T) {
 
 func TestActChecksExpectBeforeAnyStep(t *testing.T) {
 	s, fake := newFakeScreen()
-	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	fullShot(t, s, "", map[string]any{})
 	for _, expect := range [][]map[string]any{
 		{{"window": "x", "changed": map[string]any{"x": 0, "y": 0, "width": 1, "height": 1}}},
 		{{"focused": true}},

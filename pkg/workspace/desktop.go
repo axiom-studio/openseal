@@ -182,7 +182,8 @@ type Region struct {
 	Height int `json:"height"`
 }
 
-// ScreenshotInput is screenshot's input.
+// ScreenshotInput is screenshot's input: a zoom, so Region is required
+// there. Display is only for the computer's own full captures.
 type ScreenshotInput struct {
 	Display   *int    `json:"display,omitempty"`
 	Region    *Region `json:"region,omitempty"`
@@ -396,6 +397,9 @@ type DesktopActionResult struct {
 // as before: for a click, it had no visible effect.
 const ScreenUnchanged = "The screen did not change."
 
+// ScreenshotNeedsRegion refuses a screenshot without a region.
+const ScreenshotNeedsRegion = "screenshot only zooms: give a region of the last full screenshot. The full screen comes with every action and at the start."
+
 // DesktopOperations are the desktop operations a computer offers, in
 // DesktopOps order; target's Arguments (the computer argument) are added to
 // every input.
@@ -457,10 +461,7 @@ func description(add bool, text string) string {
 func desktopDescription(op string) string {
 	switch op {
 	case OpScreenshot:
-		return "See the person's screen: a picture of a display, scaled to fit maxWidth × maxHeight. Every other action already returns the screen after it, so call this only for another display or to zoom. " +
-			"A full screenshot (view full) sets the pixels every later x and y is in, until the next one. " +
-			"region returns a zoom (view zoom), a sharper picture of part of it: x and y stay in the full screenshot's pixels. " +
-			"For a small target, zoom with a region around it, then click it with that region and x, y read off the zoom."
+		return "Zoom into part of the last full screenshot (view zoom) for a sharper look at a small detail; to click what it shows, give that region and x, y read off the zoom."
 	case OpClick:
 		return "Click a point. " + pointSentence +
 			"clicks 2 is a double click, 3 selects a line; modifiers are held while clicking."
@@ -525,14 +526,14 @@ func desktopInput(op string) map[string]interface{} {
 	}
 	switch op {
 	case OpScreenshot:
-		properties["display"] = integer(0, MaximumDisplays-1, "Which display to capture, by index from displays; 0, the main display, when left out. Not with region.")
+		required = []interface{}{"region"}
 		properties["region"] = regionSchema("Part of the last full screenshot, in its pixels (never a zoom's), to see sharper.")
 		properties["maxWidth"] = map[string]interface{}{"type": "integer", "minimum": MinimumScreenshotEdge, "maximum": MaximumScreenshotEdge,
 			"description": fmt.Sprintf("%d when left out.", DefaultScreenshotWidth)}
 		properties["maxHeight"] = map[string]interface{}{"type": "integer", "minimum": MinimumScreenshotEdge, "maximum": MaximumScreenshotEdge}
 		format := enum(FormatJPEG, FormatPNG)
 		format["default"] = FormatJPEG
-		format["description"] = "png only to read tiny text exactly, for a region."
+		format["description"] = "png only to read tiny text exactly."
 		properties["format"] = format
 	case OpClick:
 		required = []interface{}{"x", "y"}

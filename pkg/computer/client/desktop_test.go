@@ -77,6 +77,25 @@ func desktopCall(t *testing.T, s *screenControl, op string, args any) bridge.Res
 	return s.execute(t.Context(), bridge.Call{ID: "c1", Op: op, Args: encoded})
 }
 
+// fullShot takes a full screenshot as the host does (capture), with args
+// as a screenshot's input, and answers as a call would.
+func fullShot(t *testing.T, s *screenControl, run string, args map[string]any) bridge.Result {
+	t.Helper()
+	var in workspace.ScreenshotInput
+	encoded, _ := json.Marshal(args)
+	if err := json.Unmarshal(encoded, &in); err != nil {
+		t.Fatal(err)
+	}
+	shot, err := s.capture(t.Context(), run, in)
+	if err != nil {
+		var callErr *bridge.CallError
+		errors.As(err, &callErr)
+		return bridge.Result{ID: "c1", Error: callErr}
+	}
+	out, _ := json.Marshal(shot)
+	return bridge.Result{ID: "c1", OK: true, Result: out}
+}
+
 func (f *fakeDesktop) took(t *testing.T, want ...string) {
 	t.Helper()
 	if strings.Join(f.events, "\n") != strings.Join(want, "\n") {
@@ -87,7 +106,7 @@ func (f *fakeDesktop) took(t *testing.T, want ...string) {
 
 func TestScreenshotStatesItsScaleAndClicksUseItsPixels(t *testing.T) {
 	s, fake := newFakeScreen()
-	result := desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	result := fullShot(t, s, "", map[string]any{})
 	if !result.OK {
 		t.Fatalf("screenshot = %+v", result.Error)
 	}
@@ -124,7 +143,7 @@ func TestScreenshotStatesItsScaleAndClicksUseItsPixels(t *testing.T) {
 // act steps stay in the full screenshot's pixels, even after two zooms.
 func TestRegionScreenshotZoomsButCoordinatesStayFull(t *testing.T) {
 	s, fake := newFakeScreen()
-	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	fullShot(t, s, "", map[string]any{})
 	result := desktopCall(t, s, workspace.OpScreenshot, map[string]any{"region": map[string]any{"x": 100, "y": 100, "width": 200, "height": 100}, "format": "png"})
 	if !result.OK {
 		t.Fatalf("region = %+v", result.Error)
@@ -167,7 +186,11 @@ func TestRegionScreenshotZoomsButCoordinatesStayFull(t *testing.T) {
 	if result.OK {
 		t.Fatal("display and region together must be refused")
 	}
-	desktopCall(t, s, workspace.OpScreenshot, map[string]any{"display": 1})
+	result = desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	if result.OK || result.Error.Message != workspace.ScreenshotNeedsRegion {
+		t.Fatalf("a screenshot without a region must be refused: %+v", result)
+	}
+	fullShot(t, s, "", map[string]any{"display": 1})
 	if got := fake.captured[len(fake.captured)-1]; got != image.Rect(2048, 0, 3968, 1080) {
 		t.Fatalf("display 1 captured %v", got)
 	}
@@ -209,7 +232,7 @@ func TestKeyCombinationsPressInOrderAndReleaseInReverse(t *testing.T) {
 
 func TestDesktopFailuresReadAsSentences(t *testing.T) {
 	none := newScreenControl(nil, nil)
-	result := none.execute(t.Context(), bridge.Call{ID: "c", Op: workspace.OpScreenshot})
+	result := none.execute(t.Context(), bridge.Call{ID: "c", Op: workspace.OpScreenshot, Args: json.RawMessage(`{"region":{"x":0,"y":0,"width":1,"height":1}}`)})
 	if result.OK || result.Error.Message != "Seeing and using the screen is not supported on this computer." {
 		t.Fatalf("no desktop = %+v", result.Error)
 	}
@@ -350,7 +373,7 @@ func TestBoxShrinkAveragesBlocks(t *testing.T) {
 
 func TestInputActionsReturnTheScreenAfterThem(t *testing.T) {
 	s, fake := newFakeScreen()
-	desktopCall(t, s, workspace.OpScreenshot, map[string]any{"maxWidth": 640, "maxHeight": 400})
+	fullShot(t, s, "", map[string]any{"maxWidth": 640, "maxHeight": 400})
 	for op, args := range map[string]map[string]any{
 		workspace.OpClick:  {"x": 10, "y": 10},
 		workspace.OpMove:   {"x": 10, "y": 10},
@@ -382,7 +405,7 @@ func TestInputActionsReturnTheScreenAfterThem(t *testing.T) {
 
 func TestScreenshotAfterARegionShowsTheWholeDisplay(t *testing.T) {
 	s, fake := newFakeScreen()
-	desktopCall(t, s, workspace.OpScreenshot, map[string]any{"display": 1})
+	fullShot(t, s, "", map[string]any{"display": 1})
 	desktopCall(t, s, workspace.OpScreenshot, map[string]any{"region": map[string]any{"x": 0, "y": 0, "width": 100, "height": 100}})
 	result := desktopCall(t, s, workspace.OpClick, map[string]any{"x": 50, "y": 50})
 	var out workspace.DesktopActionResult
@@ -390,6 +413,17 @@ func TestScreenshotAfterARegionShowsTheWholeDisplay(t *testing.T) {
 	if out.ScreenshotResult == nil || out.Display != 1 || fake.captured[len(fake.captured)-1] != image.Rect(2048, 0, 3968, 1080) {
 		t.Fatalf("after a region click: %s, captured %v", result.Result, fake.captured)
 	}
+}
+
+func shotOutput(t *testing.T, s *screenControl) map[string]any {
+	t.Helper()
+	result := fullShot(t, s, "run-1", map[string]any{})
+	if !result.OK {
+		t.Fatalf("capture = %+v", result.Error)
+	}
+	var out map[string]any
+	_ = json.Unmarshal(result.Result, &out)
+	return out
 }
 
 func runOutput(t *testing.T, s *screenControl, op string, args any) map[string]any {
@@ -408,10 +442,10 @@ func runOutput(t *testing.T, s *screenControl, op string, args any) map[string]a
 // can tell a run that keeps looking without getting anywhere.
 func TestDesktopResultsSayWhenTheyMadeNoProgress(t *testing.T) {
 	s, _ := newFakeScreen()
-	if out := runOutput(t, s, workspace.OpScreenshot, map[string]any{}); out["progress"] != nil {
+	if out := shotOutput(t, s); out["progress"] != nil {
 		t.Fatalf("first screenshot progress = %v", out["progress"])
 	}
-	if out := runOutput(t, s, workspace.OpScreenshot, map[string]any{}); out["progress"] != capability.ResultProgressNone {
+	if out := shotOutput(t, s); out["progress"] != capability.ResultProgressNone {
 		t.Fatalf("same screen again progress = %v", out["progress"])
 	}
 	region := map[string]any{"region": map[string]any{"x": 0, "y": 0, "width": 100, "height": 100}}
@@ -449,7 +483,7 @@ func TestInputProgressOfAChangedScreen(t *testing.T) {
 // pixels, and maps them back onto the screen: zoom-to-click.
 func TestPointingInAZoomMapsBackToTheScreen(t *testing.T) {
 	s, fake := newFakeScreen()
-	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	fullShot(t, s, "", map[string]any{})
 	region := map[string]any{"x": 100, "y": 100, "width": 20, "height": 10}
 	result := desktopCall(t, s, workspace.OpScreenshot, map[string]any{"region": region})
 	var shot workspace.ScreenshotResult
@@ -483,7 +517,7 @@ func TestPointingInAZoomMapsBackToTheScreen(t *testing.T) {
 
 	// A full screenshot of another size makes a new space: the zoom's
 	// region meant a part of the old one.
-	desktopCall(t, s, workspace.OpScreenshot, map[string]any{"maxWidth": 512})
+	fullShot(t, s, "", map[string]any{"maxWidth": 512})
 	if result := desktopCall(t, s, workspace.OpClick, map[string]any{"region": region, "x": 1, "y": 1}); result.OK {
 		t.Fatal("a zoom of an earlier full screenshot must be refused")
 	}
@@ -495,8 +529,8 @@ func TestScreenshotReusesTheLastPictureOfAnUnchangedScreen(t *testing.T) {
 	s, fake := newFakeScreen()
 	var log strings.Builder
 	s.log = &log
-	first := desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
-	again := desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	first := fullShot(t, s, "", map[string]any{})
+	again := fullShot(t, s, "", map[string]any{})
 	if !first.OK || !again.OK {
 		t.Fatalf("screenshots = %+v, %+v", first.Error, again.Error)
 	}
@@ -505,7 +539,7 @@ func TestScreenshotReusesTheLastPictureOfAnUnchangedScreen(t *testing.T) {
 	}
 	log.Reset()
 	fake.shade = 200
-	changed := desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	changed := fullShot(t, s, "", map[string]any{})
 	if !changed.OK || strings.Contains(log.String(), "reused") {
 		t.Fatalf("changed screen reused the old picture:\n%s", log.String())
 	}

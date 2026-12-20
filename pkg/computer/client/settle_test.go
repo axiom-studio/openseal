@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -26,7 +27,7 @@ func runCall(t *testing.T, s *screenControl, run, op string, args any) workspace
 
 func TestUnchangedScreenIsNotSentAgain(t *testing.T) {
 	s, _ := newFakeScreen()
-	if shot := runCall(t, s, "run-1", workspace.OpScreenshot, map[string]any{}); shot.ScreenshotResult == nil || shot.ModelMedia.ContentBase64 == "" {
+	if shot := fullShot(t, s, "run-1", map[string]any{}); !shot.OK || !bytes.Contains(shot.Result, []byte("contentBase64")) {
 		t.Fatal("a screenshot always has a picture")
 	}
 	out := runCall(t, s, "run-1", workspace.OpKey, map[string]any{"keys": "tab"})
@@ -38,11 +39,11 @@ func TestUnchangedScreenIsNotSentAgain(t *testing.T) {
 		t.Fatalf("other run = %+v, want a picture", out)
 	}
 	// An explicit screenshot is always sent.
-	if shot := runCall(t, s, "run-1", workspace.OpScreenshot, map[string]any{}); shot.ScreenshotResult == nil {
+	if shot := fullShot(t, s, "run-1", map[string]any{}); !shot.OK {
 		t.Fatal("an explicit screenshot of an unchanged screen must still have a picture")
 	}
 	// Without a run the bridge can't know what was shown: always a picture.
-	runCall(t, s, "", workspace.OpScreenshot, map[string]any{})
+	fullShot(t, s, "", map[string]any{})
 	if out := runCall(t, s, "", workspace.OpKey, map[string]any{"keys": "tab"}); out.ScreenshotResult == nil {
 		t.Fatal("a call without a run must get a picture")
 	}
@@ -51,7 +52,7 @@ func TestUnchangedScreenIsNotSentAgain(t *testing.T) {
 func TestChangedScreenIsSent(t *testing.T) {
 	screen := &changingScreen{frames: []uint8{10, 200}}
 	s := newWaitScreen(screen, nil)
-	runCall(t, s, "run-1", workspace.OpScreenshot, map[string]any{})
+	fullShot(t, s, "run-1", map[string]any{})
 	if out := runCall(t, s, "run-1", workspace.OpKey, map[string]any{"keys": "tab"}); out.ScreenshotResult == nil || out.ScreenNote != "" {
 		t.Fatalf("changed screen = %+v, want a picture", out)
 	}
@@ -60,7 +61,7 @@ func TestChangedScreenIsSent(t *testing.T) {
 func TestSettledFrameWaitsForTheScreenToHoldStill(t *testing.T) {
 	screen := &changingScreen{frames: []uint8{10, 90, 200, 200}}
 	s := newWaitScreen(screen, nil)
-	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	fullShot(t, s, "", map[string]any{})
 	screen.shots = 1
 	_, fp, frames, err := s.settledFrame(t.Context(), image.Rect(0, 0, 1600, 1000), 1024, 640, settleMost)
 	if err != nil {
@@ -72,7 +73,7 @@ func TestSettledFrameWaitsForTheScreenToHoldStill(t *testing.T) {
 	// A screen that keeps moving is taken at settleMost.
 	moving := &changingScreen{frames: []uint8{0, 40, 80, 120, 160, 200, 240}}
 	m := newWaitScreen(moving, nil)
-	desktopCall(t, m, workspace.OpScreenshot, map[string]any{})
+	fullShot(t, m, "", map[string]any{})
 	if _, _, frames, err := m.settledFrame(t.Context(), image.Rect(0, 0, 1600, 1000), 1024, 640, settleMost); err != nil || frames > 5 {
 		t.Fatalf("moving screen: %d frames, %v", frames, err)
 	}
