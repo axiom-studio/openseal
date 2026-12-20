@@ -450,7 +450,7 @@ func consequentialProperty() map[string]interface{} {
 
 // doneProperty is every input action's done (DoneArgument).
 func doneProperty() map[string]interface{} {
-	return map[string]interface{}{"type": "boolean", "description": "true when this call completes the person's request"}
+	return map[string]interface{}{"type": "boolean", "description": "true when this call completes the person's request; when the person's computer runs the steps, the run ends once it succeeds, with no further look."}
 }
 
 const pointSentence = "x and y are pixels of the last full screenshot, or of a zoom when you also pass that zoom's region. "
@@ -495,12 +495,13 @@ func desktopDescription(op string) string {
 			"An app with a window open already gets that window brought forward and focused instead, so launch also switches to an open app. When the name matches no app or several, it fails and lists the ones it could mean. " +
 			"It waits briefly for the screen to change, then returns the screen; wait_for its window only when it was still opening."
 	case OpAct:
-		return fmt.Sprintf("Do several steps in order in one call, much faster than a call per step: use it for steps you are sure of, such as click a field, type, press enter. "+
+		return fmt.Sprintf("Do a whole request in one call: its steps in order, much faster than a call per step. "+
 			"Calls in one response run at the same time, so steps that must happen in order go in one act. "+
 			"Each step has an op (click, move, drag, scroll, type, key, launch, wait or wait_for) and that action's arguments: x and y (as click takes them), text, keys, app and so on. "+
 			"wait_for waits as the wait_for action does; wait pauses ms (at most %d, %d when the person's computer runs the steps): use it only when nothing visible marks a step done. "+
-			"Such as: launch an app, wait_for its window, a shortcut, type, enter, wait_for the screen to change. "+
-			"Mark a step that sends, submits, deletes or pays consequential. The steps stop at the first that fails: success false, error says which, and the screenshot shows where they stopped. "+
+			"Mark a step that sends, submits, deletes or pays consequential. "+
+			`Such as: {"app": "Google Chrome", "steps": [{"op": "key", "keys": "ctrl+t"}, {"op": "type", "text": "example.com"}, {"op": "key", "keys": "enter"}], "expect": [{"window": "Example Domain"}], "done": true}. `+
+			"The steps stop at the first that fails: success false, error says which, and the screenshot shows where they stopped. "+
 			"expect is what the screen shows once the steps worked, checked on the computer after the last step for up to expectTimeoutMs (default %d): "+
 			"a condition names a window (the focused one; open true: any open one; gone true: none), a region of the last full screenshot that changed inside the focused window since before the first step, or one that stayed unchanged, or several of these. "+
 			"All must hold; one that doesn't makes success false and error says which, with the screenshot. "+
