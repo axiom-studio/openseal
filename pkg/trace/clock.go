@@ -100,7 +100,8 @@ func Offset(sent, received, answered, got time.Time) (offset, rtt time.Duration)
 // Transport sends each request with its context's trace id in Header. On
 // a new connection to a server that stamps its clock (Stamp), it records a
 // "clock" span with the offset of the server's clock to this one, once per
-// connection. It records when the request's body was written ("http.send",
+// connection; its path tells which server behind one host answered (the
+// gateway or HelloSeal's bridge). It records when the request's body was written ("http.send",
 // with its size), so an upload shows apart from the server's time.
 type Transport struct {
 	Base http.RoundTripper
@@ -155,6 +156,6 @@ func (t Transport) RoundTrip(request *http.Request) (*http.Response, error) {
 	}
 	offset, rtt := Offset(sent, received, answered, got)
 	Emit(context.WithoutCancel(ctx), Span{Name: "clock", Start: sent, Duration: got.Sub(sent), Attrs: map[string]any{
-		"host": request.URL.Host, "offset_ms": float64(offset.Microseconds()) / 1000, "rtt_ms": float64(rtt.Microseconds()) / 1000}})
+		"host": request.URL.Host, "path": request.URL.Path, "offset_ms": float64(offset.Microseconds()) / 1000, "rtt_ms": float64(rtt.Microseconds()) / 1000}})
 	return response, err
 }
