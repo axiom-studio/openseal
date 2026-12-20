@@ -84,7 +84,14 @@ type StartRequest struct {
 	SentFromComputerID string
 	ExpectedRevision   int64
 	Line               Line
+	// EndLine words the end row of a session this start supersedes: the
+	// starter's other live session of the same kind in the conversation.
+	EndLine func(*models.CallSession) Line
 }
+
+// ReasonSuperseded ends a session its starter replaced with a new one in
+// the same conversation.
+const ReasonSuperseded = "superseded"
 
 type SessionResult struct {
 	Session *models.CallSession                `json:"session"`
@@ -93,7 +100,10 @@ type SessionResult struct {
 
 // Start opens a session with its call line. Starting the same session again
 // with the same facts replays it; the call line's idempotency key keeps the
-// line single, so a reconnecting host never greets twice.
+// line single, so a reconnecting host never greets twice. A new session
+// ends the starter's other live sessions of its kind in the conversation
+// first: one person has one live call per conversation, so an abandoned
+// or duplicate session can never post their words twice.
 func (s *Service) Start(ctx context.Context, req StartRequest) (*SessionResult, error) {
 	existing, err := s.store.GetCallSession(ctx, req.Scope, req.CallSessionID)
 	switch {
@@ -117,7 +127,13 @@ func (s *Service) Start(ctx context.Context, req StartRequest) (*SessionResult, 
 	if err := session.Validate(); err != nil {
 		return nil, err
 	}
-	posted, err := s.conversations.PostChannelMessage(ctx, s.lineRequest(req.Scope, req.ConversationID, session, req.ExpectedRevision, req.Line))
+	revision := req.ExpectedRevision
+	if existing == nil {
+		if revision, err = s.supersede(ctx, req); err != nil {
+			return nil, err
+		}
+	}
+	posted, err := s.conversations.PostChannelMessage(ctx, s.lineRequest(req.Scope, req.ConversationID, session, revision, req.Line))
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +150,52 @@ func (s *Service) Start(ctx context.Context, req StartRequest) (*SessionResult, 
 		return nil, err
 	}
 	return &SessionResult{Session: session, Message: posted}, nil
+}
+
+// supersede ends the starter's live sessions of req's kind in the
+// conversation, each at the revision the last end left, and returns the
+// revision the new call line is posted at.
+func (s *Service) supersede(ctx context.Context, req StartRequest) (int64, error) {
+	starter := req.StartedBy
+	sessions, err := s.store.ListCallSessions(ctx, models.CallSessionFilter{
+		Scope: req.Scope, ConversationID: req.ConversationID, StartedBy: &starter, Limit: models.MaximumCallSessionPage,
+	})
+	if err != nil {
+		return 0, err
+	}
+	revision := req.ExpectedRevision
+	for _, live := range sessions {
+		if live.Status != models.CallSessionActive || live.Kind != req.Kind || live.ID == req.CallSessionID {
+			continue
+		}
+		if req.EndLine == nil {
+			return 0, fmt.Errorf("%w: session %s is still live and the start has no end line to end it", models.ErrInvalidCallSession, live.ID)
+		}
+		ended, err := s.End(ctx, EndRequest{
+			Scope: req.Scope, ConversationID: req.ConversationID, CallSessionID: live.ID, Reason: ReasonSuperseded,
+			ExpectedRevision: revision, Line: req.EndLine(live),
+		})
+		if err != nil {
+			return 0, fmt.Errorf("end superseded call session %s: %w", live.ID, err)
+		}
+		if revision, err = s.revisionAfter(ctx, req, ended.Message); err != nil {
+			return 0, err
+		}
+	}
+	return revision, nil
+}
+
+// revisionAfter is the conversation's revision after an end row's commit
+// (a replayed commit carries none: read it).
+func (s *Service) revisionAfter(ctx context.Context, req StartRequest, committed *models.ChannelMessageCommitResult) (int64, error) {
+	if committed.Conversation != nil {
+		return committed.Conversation.Revision, nil
+	}
+	chat, err := s.conversations.GetConversation(ctx, req.Scope, req.ConversationID)
+	if err != nil {
+		return 0, err
+	}
+	return chat.Revision, nil
 }
 
 func (s *Service) startedConcurrently(ctx context.Context, req StartRequest, posted *models.ChannelMessageCommitResult) (*SessionResult, error) {

@@ -411,3 +411,56 @@ func TestCutMarksHowMuchOfAReplyWasHeard(t *testing.T) {
 		}
 	}
 }
+
+func (f *callFixture) endLine(session *models.CallSession) Line {
+	return Line{Sender: coordinator, SenderDisplayName: "Voice call", Initiator: &ana, Content: "Voice call ended.", ResponseMode: "spoken",
+		IdempotencyKey: session.ID + ":end"}
+}
+
+// A new call by the same person in the conversation ends their live one
+// first, so only one session posts what they say; a meeting of theirs and
+// another person's call stay live.
+func TestStartEndsTheStartersOtherLiveCall(t *testing.T) {
+	f := newCallFixture(t)
+	f.start("call-1", models.CallSessionCall)
+	meeting := f.startRequest("meeting-1", models.CallSessionMeeting)
+	meeting.BrowserSessionID, meeting.Title, meeting.Platform = "browser-1", "Courses", "Google Meet"
+	if _, err := f.calls.Start(f.ctx, meeting); err != nil {
+		t.Fatal(err)
+	}
+	other := f.startRequest("call-ben", models.CallSessionCall)
+	other.StartedBy = models.ConversationParticipant{Type: models.ConversationParticipantUser, ID: "8"}
+	if _, err := f.calls.Start(f.ctx, other); err != nil {
+		t.Fatal(err)
+	}
+
+	request := f.startRequest("call-2", models.CallSessionCall)
+	if _, err := f.calls.Start(f.ctx, request); !errors.Is(err, models.ErrInvalidCallSession) {
+		t.Fatalf("start without an end line over a live call: %v", err)
+	}
+	request.EndLine = f.endLine
+	started, err := f.calls.Start(f.ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started.Session.Status != models.CallSessionActive {
+		t.Fatalf("new session = %+v", started.Session)
+	}
+	old, err := f.store.GetCallSession(f.ctx, f.scope, "call-1")
+	if err != nil || old.Status != models.CallSessionEnded || old.EndReason != ReasonSuperseded {
+		t.Fatalf("superseded session = %+v, %v", old, err)
+	}
+	for _, id := range []string{"meeting-1", "call-ben"} {
+		kept, err := f.store.GetCallSession(f.ctx, f.scope, id)
+		if err != nil || kept.Status != models.CallSessionActive {
+			t.Fatalf("%s = %+v, %v", id, kept, err)
+		}
+	}
+	if _, err := f.calls.PostTurn(f.ctx, f.turnRequest("call-1", "hello", "late", false)); !errors.Is(err, models.ErrCallSessionEnded) {
+		t.Fatalf("turn into the superseded call: %v", err)
+	}
+	// Starting the new session again replays it and ends nothing more.
+	if again, err := f.calls.Start(f.ctx, f.startRequest("call-2", models.CallSessionCall)); err != nil || again.Session.ID != "call-2" {
+		t.Fatalf("restart = %+v, %v", again, err)
+	}
+}
