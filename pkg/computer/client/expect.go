@@ -12,6 +12,11 @@ import (
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
+// ranAlready ends a divergence after every step ran: redoing steps that
+// took (typing a text again, deleting another object) is worse than the
+// divergence, and a too strict expect is often all that failed.
+const ranAlready = " The steps ran: check the screenshot before doing any again."
+
 // expectPoll is how often act looks again at conditions of its expect that
 // do not hold yet.
 const expectPoll = 100 * time.Millisecond
@@ -148,7 +153,7 @@ func (s *screenControl) expect(ctx context.Context, in workspace.ActInput, looks
 			return nil, err
 		}
 		if !time.Now().Add(expectPoll).Before(deadline) {
-			return callError(bridge.ErrorFailed, fmt.Sprintf("All %d steps were done, but after %g s: %s", len(in.Steps), timeout.Seconds(), why)), nil
+			return callError(bridge.ErrorFailed, fmt.Sprintf("All %d steps were done, but after %g s: %s%s", len(in.Steps), timeout.Seconds(), why, ranAlready)), nil
 		}
 		if err := settle(ctx, expectPoll); err != nil {
 			return nil, err

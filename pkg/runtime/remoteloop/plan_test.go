@@ -3,6 +3,7 @@ package remoteloop
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -36,7 +37,7 @@ func planCall(id string) models.ModelToolCall {
 
 // divergence is what the computer's act answers when expect did not hold
 // (pkg/computer/client expect).
-const divergence = "All 3 steps were done, but after 2 s: expected 'Blender' focused; 'kitty — ~' is."
+const divergence = "All 3 steps were done, but after 2 s: expected 'Blender' focused; 'kitty — ~' is. The steps ran: check the screenshot before doing any again."
 
 // planCalls answers act as the computer does: expect held, or, for the
 // plans listed in diverges, the one-line divergence with the screen.
@@ -54,7 +55,7 @@ func (c *planCalls) Run(_ context.Context, _ string, action string, input map[st
 	if c.diverges[len(c.ran)] {
 		return map[string]interface{}{"success": false, "steps": len(steps), "error": divergence}, nil
 	}
-	return map[string]interface{}{"success": true, "steps": len(steps), "expected": true}, nil
+	return map[string]interface{}{"success": true, "steps": len(steps), "expected": true, "outcome": fmt.Sprintf("All %d steps done; expect held.", len(steps))}, nil
 }
 
 // A plan whose expect holds, with finish beside it, is the whole command:

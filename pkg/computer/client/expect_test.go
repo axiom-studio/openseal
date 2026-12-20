@@ -34,7 +34,7 @@ func TestActExpectHoldsOnceTheWindowIsFocused(t *testing.T) {
 		"steps":  []map[string]any{{"op": "key", "keys": "ctrl+n"}, {"op": "key", "keys": "enter"}, {"op": "key", "keys": "delete"}},
 		"expect": []map[string]any{{"window": "blender"}},
 	})
-	if !out.Success || !out.Expected || out.Steps != 3 || windows.calls != 2 {
+	if !out.Success || !out.Expected || out.Steps != 3 || windows.calls != 2 || out.Outcome != "All 3 steps done; expect held." {
 		t.Fatalf("act = %+v after %d lists", out, windows.calls)
 	}
 }
@@ -48,7 +48,7 @@ func TestActExpectThatDoesNotHoldSaysWhatDiverged(t *testing.T) {
 		"expect":          []map[string]any{{"window": "Blender"}},
 		"expectTimeoutMs": 250,
 	})
-	want := "All 1 steps were done, but after 0.25 s: expected 'Blender' focused; 'kitty — ~' is."
+	want := "All 1 steps were done, but after 0.25 s: expected 'Blender' focused; 'kitty — ~' is. The steps ran: check the screenshot before doing any again."
 	if out.Success || out.Expected || out.Error != want || out.Steps != 1 || out.ScreenshotResult == nil {
 		t.Fatalf("act = %+v, want error %q", out, want)
 	}
@@ -71,7 +71,7 @@ func TestActExpectComparesARegionWithBeforeTheSteps(t *testing.T) {
 		"expect":          []map[string]any{{"changed": map[string]any{"x": 400, "y": 200, "width": 100, "height": 80}}},
 		"expectTimeoutMs": 250,
 	})
-	if still.Success || !strings.HasSuffix(still.Error, "expected region x 400, y 200, 100×80 to change; inside the focused window 'Blender' it looks as before the steps.") {
+	if still.Success || !strings.Contains(still.Error, "expected region x 400, y 200, 100×80 to change; inside the focused window 'Blender' it looks as before the steps.") {
 		t.Fatalf("unchanged region = %+v", still)
 	}
 	covered := actWith(t, newWaitScreen(&changingScreen{frames: []uint8{0, 200}}, nil), map[string]any{
@@ -79,7 +79,7 @@ func TestActExpectComparesARegionWithBeforeTheSteps(t *testing.T) {
 		"expect":          []map[string]any{{"unchanged": map[string]any{"x": 0, "y": 0, "width": 50, "height": 50}}},
 		"expectTimeoutMs": 250,
 	})
-	if covered.Success || !strings.HasSuffix(covered.Error, "to stay as it was; it changed.") {
+	if covered.Success || !strings.Contains(covered.Error, "to stay as it was; it changed.") {
 		t.Fatalf("covered region = %+v", covered)
 	}
 }
@@ -154,7 +154,7 @@ func TestActExpectFailsWhileAnotherAppIsFocused(t *testing.T) {
 		"expect":          []map[string]any{{"changed": map[string]any{"x": 300, "y": 250, "width": 150, "height": 100}}, {"window": "Blender"}},
 		"expectTimeoutMs": 250,
 	})
-	if out.Success || out.Expected || !strings.HasSuffix(out.Error, "expected 'Blender' focused; 'YouTube - Google Chrome' is.") {
+	if out.Success || out.Expected || !strings.Contains(out.Error, "expected 'Blender' focused; 'YouTube - Google Chrome' is.") {
 		t.Fatalf("act = %+v; want the Blender expectation to fail", out)
 	}
 	// Blender open behind the browser is still a window that is open.
@@ -175,7 +175,7 @@ func TestActChangedRegionCountsOnlyTheFocusedWindow(t *testing.T) {
 		"expect":          []map[string]any{{"changed": map[string]any{"x": 100, "y": 100, "width": 100, "height": 100}}},
 		"expectTimeoutMs": 250,
 	})
-	if out.Success || !strings.HasSuffix(out.Error, "it is outside the focused window 'YouTube - Google Chrome'.") {
+	if out.Success || !strings.Contains(out.Error, "it is outside the focused window 'YouTube - Google Chrome'.") {
 		t.Fatalf("act = %+v; want the change outside the focused window refused", out)
 	}
 }
@@ -250,14 +250,14 @@ func TestActConditionMayNameAWindowAndARegion(t *testing.T) {
 	fullShot(t, s, "", map[string]any{})
 	combined := []map[string]any{{"window": "Blender", "changed": map[string]any{"x": 300, "y": 250, "width": 150, "height": 100}}}
 	out := actWith(t, s, map[string]any{"app": "Blender", "steps": cubeSteps, "done": true, "expect": combined})
-	if !out.Success || !out.Expected || out.Steps != 4 {
+	if !out.Success || !out.Expected || out.Steps != 4 || out.Outcome != "All 4 steps done; expect held. The request is done." {
 		t.Fatalf("act = %+v, want both parts held", out)
 	}
 	// The window part still fails while another app is in front.
 	s, _, _, _ = cubeRunScreen()
 	fullShot(t, s, "", map[string]any{})
 	out = actWith(t, s, map[string]any{"steps": cubeSteps, "expect": combined, "expectTimeoutMs": 250})
-	if out.Success || !strings.HasSuffix(out.Error, "expected 'Blender' focused; 'YouTube - Google Chrome' is.") {
+	if out.Success || !strings.Contains(out.Error, "expected 'Blender' focused; 'YouTube - Google Chrome' is.") {
 		t.Fatalf("act = %+v, want the window part to fail", out)
 	}
 }

@@ -491,6 +491,8 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 		result.Expected = stopped == nil && len(in.Expect) > 0
 		if stopped != nil {
 			result.Success, result.Error = false, stopped.Message
+		} else if result.Success {
+			result.Outcome = actOutcome(steps, in)
 		}
 		return result, nil
 	case workspace.OpClick:

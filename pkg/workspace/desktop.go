@@ -381,6 +381,9 @@ type DesktopActionResult struct {
 	// Expected is true when act had an expect and every condition held.
 	// One that did not hold makes Success false, and Error names it.
 	Expected bool `json:"expected,omitempty"`
+	// Outcome is act's one line on success: every step done, expect held,
+	// and the request done when the call set done.
+	Outcome string `json:"outcome,omitempty"`
 	// Error is why act stopped early: the step that failed and how many
 	// were done. Success is then false, and the screenshot shows where it
 	// stopped.
@@ -701,6 +704,7 @@ func desktopOutputSchema(op string) map[string]interface{} {
 	if op == OpAct {
 		properties["steps"] = integer
 		properties["expected"] = boolean
+		properties["outcome"] = str
 		properties["error"] = str
 	}
 	if op == OpLaunch {

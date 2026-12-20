@@ -103,7 +103,7 @@ func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done in
 			return total, nil, screenError(err)
 		}
 		if why != "" {
-			return total, callError(bridge.ErrorFailed, fmt.Sprintf("All %d steps were done, but %s", total, why)), nil
+			return total, callError(bridge.ErrorFailed, fmt.Sprintf("All %d steps were done, but %s%s", total, why, ranAlready)), nil
 		}
 	}
 	diverged, err := s.expect(ctx, in, looks)
@@ -111,6 +111,19 @@ func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done in
 		return total, nil, screenError(err)
 	}
 	return total, diverged, nil
+}
+
+// actOutcome is a successful act's one line, so its result reads as done
+// at a glance: the model has no reason to look again.
+func actOutcome(steps int, in workspace.ActInput) string {
+	outcome := fmt.Sprintf("All %d steps done.", steps)
+	if len(in.Expect) > 0 {
+		outcome = fmt.Sprintf("All %d steps done; expect held.", steps)
+	}
+	if in.Done {
+		outcome += " The request is done."
+	}
+	return outcome
 }
 
 // focusApp focuses the app name means (findApp) before act's first step,
