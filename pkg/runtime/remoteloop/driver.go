@@ -78,6 +78,12 @@ type Driver struct {
 	// input before the whole response is in, such as anything that can be
 	// taken back. nil starts none early.
 	Starts func(action string, input map[string]interface{}) bool
+	// Admit, when set, holds the steps of a predicted frame (Speculation)
+	// after the first step's model call until the host offers the Run, and
+	// returns the host's frame, which the steps go on with. Nothing is
+	// journaled, recorded or run before it returns; its error stops the
+	// steps.
+	Admit func(ctx context.Context) (*Frame, error)
 	// Log, when set, takes a line per step with where its time went.
 	Log io.Writer
 	Now func() time.Time
@@ -106,12 +112,10 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		return EndFailed, errors.New("remote loop driver is not configured")
 	}
 	local := newSession(frame)
-	producer, err := modelstep.NewProducer(d.Host, framePreparer{request: frame.Request}, local)
+	producer, err := d.producer(frame, local)
 	if err != nil {
 		return EndFailed, err
 	}
-	producer.Media = modelstep.Media{ImageInput: func(context.Context, agentrun.StepInput, models.ModelStepRequest) bool { return frame.ImageInput }}
-	producer.Now = d.now
 
 	saved, err := d.Journal.Steps(ctx, frame.LeaseID)
 	if err != nil {
@@ -167,7 +171,12 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		// and the driver's own.
 		timings := steptiming.New()
 		stepCtx := steptiming.With(ctx, timings)
-		stream := d.stream(stepCtx, frame, &step)
+		var stream *Stream
+		if d.Admit == nil || index > 0 {
+			// A predicted frame's first step runs nothing before the host
+			// admits it, so none of its calls start while it streams.
+			stream = d.stream(stepCtx, frame, &step)
+		}
 		out, err := producer.Produce(stream.with(stepCtx), local.input(index))
 		ran, results, first, journalErr := stream.stop()
 		if journalErr != nil {
@@ -211,6 +220,22 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 				continue
 			}
 		}
+		if d.Admit != nil && index == 0 {
+			// A predicted frame's first step goes on only under the
+			// host's frame, which the step's entries are made again on.
+			admitted, err := d.Admit(ctx)
+			if err != nil {
+				if ctx.Err() != nil {
+					return EndStopped, nil
+				}
+				return EndFailed, err
+			}
+			frame = admitted
+			if local, producer, err = d.rebase(frame, &step); err != nil {
+				return EndFailed, err
+			}
+			d.logf("step 0: admitted on lease %s, %s after its model call", frame.LeaseID, d.now().Sub(made).Round(time.Millisecond))
+		}
 		step.Assistant.Limits = nil
 		saved := d.now()
 		if err := d.Journal.Save(ctx, frame.LeaseID, step); err != nil {
@@ -223,6 +248,37 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 			return end, nil
 		}
 	}
+}
+
+// producer renders frame's steps from local, the remote's copy of its
+// session.
+func (d *Driver) producer(frame *Frame, local *session) (*modelstep.Producer, error) {
+	producer, err := modelstep.NewProducer(d.Host, framePreparer{request: frame.Request}, local)
+	if err != nil {
+		return nil, err
+	}
+	producer.Media = modelstep.Media{ImageInput: func(context.Context, agentrun.StepInput, models.ModelStepRequest) bool { return frame.ImageInput }}
+	producer.Now = d.now
+	return producer, nil
+}
+
+// rebase starts the remote's session again from the host's frame, once it
+// admitted a predicted one, with first's screen and messages, as the steps
+// began: the frames have the same digests, so the next step renders what
+// it would have, under the host's ids.
+func (d *Driver) rebase(frame *Frame, first *Step) (*session, *modelstep.Producer, error) {
+	if err := frame.Validate(); err != nil {
+		return nil, nil, err
+	}
+	local := newSession(frame)
+	if err := local.observe(first, d.now()); err != nil {
+		return nil, nil, err
+	}
+	if err := local.steer(first); err != nil {
+		return nil, nil, err
+	}
+	producer, err := d.producer(frame, local)
+	return local, producer, err
 }
 
 // listen reports whether the person said more since a step with no tool

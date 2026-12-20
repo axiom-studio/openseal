@@ -159,6 +159,7 @@ func (p *Producer) offer(ctx context.Context, in agentrun.StepInput) (*Offered, 
 	if frame.AgentID == "" {
 		frame.AgentID = in.Run.AssignedAgentID
 	}
+	frame.ConversationID, _ = in.Run.Context[models.ConversationRunConversationIDContextKey].(string)
 	if in.Binding != nil {
 		if frame.DefinitionID == "" {
 			frame.DefinitionID, frame.DefinitionVersion = in.Binding.DefinitionID, in.Binding.DefinitionVersion

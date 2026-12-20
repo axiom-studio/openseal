@@ -24,6 +24,9 @@ type Frame struct {
 	LeaseID string       `json:"leaseId"`
 	Scope   models.Scope `json:"scope"`
 	AgentID string       `json:"agentId"`
+	// ConversationID is the chat the Run answers in: a remote keeps the
+	// frame as the chat's Template.
+	ConversationID string `json:"conversationId,omitempty"`
 	// DefinitionID and DefinitionVersion are the binding's, as the host's
 	// request carries them.
 	DefinitionID      string `json:"definitionId"`
@@ -76,6 +79,9 @@ type Offer struct {
 	LeaseID string          `json:"leaseId"`
 	Frame   Frame           `json:"frame"`
 	Grant   json.RawMessage `json:"grant"`
+	// Next is the remote's next command in the frame's chat, held for it
+	// (Reservation); nil when the host holds none.
+	Next *Reservation `json:"next,omitempty"`
 }
 
 // Validate checks an offer before a remote takes it.
