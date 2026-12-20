@@ -105,7 +105,7 @@ func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done in
 		}
 	}
 	// The end is checked on the screen the steps left, once it holds still.
-	if app != nil || len(in.Expect) > 0 {
+	if (app != nil || len(in.Expect) > 0) && !s.held {
 		if err := s.settleStep(ctx); err != nil {
 			return total, nil, screenError(err)
 		}
@@ -193,6 +193,9 @@ func (s *screenControl) outOfApp(ctx context.Context, app apps.App) (string, err
 // before a small frame from before prev, for a wait_for on a change.
 func (s *screenControl) step(ctx context.Context, prev *workspace.ActStep, step workspace.ActStep, before *image.RGBA) error {
 	defer trace.Since(ctx, "input", time.Now(), "op", step.Op)
+	if step.Op != workspace.OpWait && step.Op != workspace.OpWaitFor {
+		s.held = false
+	}
 	switch step.Op {
 	case workspace.OpWait:
 		return s.waitStill(ctx, prev, time.Duration(step.Ms)*time.Millisecond)
@@ -370,10 +373,11 @@ func (s *screenControl) settleStep(ctx context.Context) error {
 
 // waitStill is act's wait step: ms is at most how long it waits, for the
 // screen to hold still after prev. Nothing is pending before the first
-// step or after another wait, so it ends at once there. A fixed wait
+// step, after another wait or once the screen was seen holding still
+// since the last input (held), so it ends at once there. A fixed wait
 // mostly waited for a screen that had long finished.
 func (s *screenControl) waitStill(ctx context.Context, prev *workspace.ActStep, most time.Duration) error {
-	if prev == nil || prev.Op == workspace.OpWait || prev.Op == workspace.OpWaitFor {
+	if prev == nil || prev.Op == workspace.OpWait || prev.Op == workspace.OpWaitFor || s.held {
 		return nil
 	}
 	if s.desktop.Screen == nil {

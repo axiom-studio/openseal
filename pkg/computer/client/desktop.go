@@ -157,6 +157,11 @@ type screenControl struct {
 	// run was sent (settle.go).
 	caller string
 	sent   map[string]map[int]fingerprint
+	// held is set while the screen was last seen holding still and
+	// nothing was sent to it since, within the current call: a wait, a
+	// wait_for until settle, act's end or its picture then need not watch
+	// it settle again (one look costs a screen copy, ~30 ms).
+	held bool
 	// lent is the person's pointer while a run has it (pointer.go).
 	lent *lent
 	// launchWait bounds the wait for a launched app's window (launchWait).
@@ -332,6 +337,8 @@ func (s *screenControl) execute(ctx context.Context, call bridge.Call) bridge.Re
 		return failed(call.ID, screenError(err))
 	}
 	s.caller = call.Run
+	// Time passed since the last call: the screen may have moved.
+	s.held = false
 	output, err := s.run(ctx, call)
 	if err != nil {
 		return failed(call.ID, screenError(err))
@@ -492,8 +499,8 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 			return workspace.DesktopActionResult{Success: true, Steps: steps, Expected: len(in.Expect) > 0, Outcome: actOutcome(steps, in)}, nil
 		}
 		// act waited for the screen to hold still after its last step
-		// when it checked the end there.
-		settled := steps == len(in.Steps) && (strings.TrimSpace(in.App) != "" || len(in.Expect) > 0)
+		// when it checked the end there, or saw it hold still (held).
+		settled := s.held || steps == len(in.Steps) && (strings.TrimSpace(in.App) != "" || len(in.Expect) > 0)
 		result := s.look(ctx, !settled)
 		result.Steps = steps
 		result.Expected = stopped == nil && len(in.Expect) > 0
@@ -564,9 +571,10 @@ func (s *screenControl) pointer(ctx context.Context, op string, in workspace.Poi
 // last shown this very screen, the picture is left out and ScreenNote
 // says so: the model keeps that picture, and learns its step changed
 // nothing it can see. The action is done either way, so a
-// failed screenshot is reported, not failed.
+// failed screenshot is reported, not failed. A screen seen holding still
+// since the action (held) is not watched settling again.
 func (s *screenControl) after(ctx context.Context) workspace.DesktopActionResult {
-	return s.look(ctx, true)
+	return s.look(ctx, !s.held)
 }
 
 // look is after, waiting for the screen to hold still first only when

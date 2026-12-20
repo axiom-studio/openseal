@@ -172,6 +172,7 @@ func (s *screenControl) frame(ctx context.Context, area image.Rectangle, width, 
 // action (see settleFirst), or at most after most, and how many frames
 // that took.
 func (s *screenControl) settledFrame(ctx context.Context, area image.Rectangle, width, height int, most time.Duration) (*image.RGBA, fingerprint, int, error) {
+	s.held = false
 	started := time.Now()
 	if err := settle(ctx, settleFirst); err != nil {
 		return nil, fingerprint{}, 0, err
@@ -201,6 +202,7 @@ func (s *screenControl) settledFrame(ctx context.Context, area image.Rectangle, 
 		}
 		frames++
 		if nextFP.still(fp) {
+			s.held = true
 			return next, nextFP, frames, nil
 		}
 		picture, fp = next, nextFP

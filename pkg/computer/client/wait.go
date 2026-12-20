@@ -58,8 +58,14 @@ func (s *screenControl) waitFor(ctx context.Context, step workspace.ActStep, bef
 	deadline := time.Now().Add(timeout)
 	switch {
 	case step.Window != "":
+		s.held = false
 		return s.waitForWindow(ctx, step.Window, step.Gone, deadline, timeout)
 	case step.Until == workspace.UntilSettle:
+		if s.held {
+			// Seen holding still since the last input (act's settle
+			// before this step): nothing is left to wait for.
+			return nil
+		}
 		return s.waitForSettle(ctx, deadline, timeout)
 	}
 	return s.waitForChange(ctx, before, deadline, timeout)
@@ -169,6 +175,7 @@ func (s *screenControl) waitForSettle(ctx context.Context, deadline time.Time, t
 			return err
 		}
 		if difference(previous, next) < settledBy {
+			s.held = true
 			return nil
 		}
 		previous = next
@@ -181,6 +188,7 @@ func (s *screenControl) waitForSettle(ctx context.Context, deadline time.Time, t
 // the baseline. A screen that changed but is still moving at the deadline
 // (a video, a spinner) counts as changed.
 func (s *screenControl) waitForChange(ctx context.Context, before *image.RGBA, deadline time.Time, timeout time.Duration) error {
+	s.held = false
 	frame, err := s.changeFrames(ctx)
 	if err != nil {
 		return err
@@ -216,6 +224,7 @@ func (s *screenControl) waitForChange(ctx context.Context, before *image.RGBA, d
 		case !changed:
 			changed = difference(before, next) > changedBy
 		case difference(previous, next) < settledBy:
+			s.held = true
 			return nil
 		}
 		previous, wait = next, waitPoll

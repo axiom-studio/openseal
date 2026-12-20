@@ -148,3 +148,31 @@ func TestStepsSettleBeforeTheScreenMatters(t *testing.T) {
 		}
 	}
 }
+
+// Replay of the prod act shape click, then wait_for until settle: the
+// settle before the wait_for already saw the screen hold still, so the
+// wait_for and the answer's screenshot look no further. Two small frames
+// and the picture, where each settle used to take two frames of its own.
+func TestActDoesNotWatchAStillScreenSettleTwice(t *testing.T) {
+	s, fake := newFakeScreen()
+	fullShot(t, s, "", map[string]any{})
+	before := len(fake.captured)
+	result := desktopCall(t, s, workspace.OpAct, map[string]any{"steps": []map[string]any{
+		{"op": "click", "x": 10, "y": 10},
+		{"op": "wait_for", "until": "settle"},
+	}})
+	if !result.OK {
+		t.Fatalf("act: %+v", result.Error)
+	}
+	if got := len(fake.captured) - before; got != 3 {
+		t.Fatalf("click and wait_for took %d captures, want 3", got)
+	}
+	// A later call watches the screen settle again: time passed since.
+	before = len(fake.captured)
+	if result := desktopCall(t, s, workspace.OpAct, map[string]any{"steps": []map[string]any{{"op": "wait_for", "until": "settle"}}}); !result.OK {
+		t.Fatalf("act: %+v", result.Error)
+	}
+	if got := len(fake.captured) - before; got < 3 {
+		t.Fatalf("a new call's wait_for took %d captures, want it to look again", got)
+	}
+}
