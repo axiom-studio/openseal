@@ -23,13 +23,19 @@ type fakeDesktop struct {
 	displays []desktop.Display
 	captured []image.Rectangle
 	events   []string
+	// shade is the brightness every captured pixel has.
+	shade uint8
 }
 
 func (f *fakeDesktop) Displays(context.Context) ([]desktop.Display, error) { return f.displays, nil }
 
 func (f *fakeDesktop) Capture(_ context.Context, area image.Rectangle, _ image.Point) (image.Image, error) {
 	f.captured = append(f.captured, area)
-	return image.NewRGBA(image.Rectangle{Max: area.Size()}), nil
+	picture := image.NewRGBA(image.Rectangle{Max: area.Size()})
+	for i := range picture.Pix {
+		picture.Pix[i] = f.shade
+	}
+	return picture, nil
 }
 
 func (f *fakeDesktop) MoveTo(_ context.Context, at image.Point) error {
@@ -480,5 +486,27 @@ func TestPointingInAZoomMapsBackToTheScreen(t *testing.T) {
 	desktopCall(t, s, workspace.OpScreenshot, map[string]any{"maxWidth": 512})
 	if result := desktopCall(t, s, workspace.OpClick, map[string]any{"region": region, "x": 1, "y": 1}); result.OK {
 		t.Fatal("a zoom of an earlier full screenshot must be refused")
+	}
+}
+
+// The run's screen at start reuses the warm-up's encoded picture when the
+// screen still looks the same, and encodes again once it changed.
+func TestScreenshotReusesTheLastPictureOfAnUnchangedScreen(t *testing.T) {
+	s, fake := newFakeScreen()
+	var log strings.Builder
+	s.log = &log
+	first := desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	again := desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	if !first.OK || !again.OK {
+		t.Fatalf("screenshots = %+v, %+v", first.Error, again.Error)
+	}
+	if !strings.Contains(log.String(), "reused") || string(first.Result) != string(again.Result) {
+		t.Fatalf("unchanged screen was encoded again:\n%s", log.String())
+	}
+	log.Reset()
+	fake.shade = 200
+	changed := desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
+	if !changed.OK || strings.Contains(log.String(), "reused") {
+		t.Fatalf("changed screen reused the old picture:\n%s", log.String())
 	}
 }

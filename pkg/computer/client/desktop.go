@@ -160,6 +160,41 @@ type screenControl struct {
 	lent *lent
 	// launchWait bounds the wait for a launched app's window (launchWait).
 	launchWait time.Duration
+	// encoded is the last full screenshot's encoded picture, reused by the
+	// next one that shows the same screen soon after (reuseEncoded).
+	encoded *encodedShot
+}
+
+// encodedShot is a full screenshot's encoded picture and what it showed.
+type encodedShot struct {
+	display, width, height int
+	format                 string
+	fp                     fingerprint
+	data                   []byte
+	mediaType              string
+	at                     time.Time
+}
+
+// reuseShotWithin is how old an encoded screenshot may be and still stand
+// for the screen when a new frame of it looks the same. The talk's
+// warm-up takes one as the person starts speaking; the run's screen at
+// start, taken a few seconds later, reuses it when nothing changed.
+const reuseShotWithin = 10 * time.Second
+
+// reuseEncoded is the encoded picture of the last full screenshot when it
+// was of the same display, size and format, recent, and fp says the screen
+// still looks the same; ok is false otherwise. Encoding is most of a
+// screenshot's time once the frame is captured.
+func (s *screenControl) reuseEncoded(display, width, height int, format string, fp fingerprint, now time.Time) (data []byte, mediaType string, age time.Duration, ok bool) {
+	last := s.encoded
+	if last == nil || last.display != display || last.width != width || last.height != height || last.format != format {
+		return nil, "", 0, false
+	}
+	age = now.Sub(last.at)
+	if age < 0 || age > reuseShotWithin || !last.fp.same(fp) {
+		return nil, "", 0, false
+	}
+	return last.data, last.mediaType, age, true
 }
 
 func newScreenControl(open func() (Desktop, error), confirm Confirmer) *screenControl {
@@ -637,19 +672,31 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 	// The capture includes waiting for the screen to hold still after an
 	// input action (settledFrame).
 	steptiming.From(ctx).Add("capture", captured.Sub(started))
-	qualities := screenshotQualities
-	if in.Region != nil {
-		qualities = zoomQualities
+	data, mediaType, age, reused := []byte(nil), "", time.Duration(0), false
+	if in.Region == nil {
+		data, mediaType, age, reused = s.reuseEncoded(index, width, height, in.Format, fp, captured)
 	}
-	data, mediaType, err := encodeScreenshot(scaled, in.Format, qualities)
-	if err != nil {
-		return workspace.ScreenshotResult{}, fingerprint{}, err
+	if !reused {
+		qualities := screenshotQualities
+		if in.Region != nil {
+			qualities = zoomQualities
+		}
+		if data, mediaType, err = encodeScreenshot(scaled, in.Format, qualities); err != nil {
+			return workspace.ScreenshotResult{}, fingerprint{}, err
+		}
+		if in.Region == nil {
+			s.encoded = &encodedShot{display: index, width: width, height: height, format: in.Format, fp: fp, data: data, mediaType: mediaType, at: captured}
+		}
 	}
 	steptiming.Since(ctx, "encode", captured)
 	if s.log != nil {
 		// Sending the result is timed by Serve's line for the call.
-		fmt.Fprintf(s.log, "screenshot: %d frame(s) captured and scaled in %s, encoded in %s, %d×%d %s %d KB\n",
-			frames, captured.Sub(started).Round(time.Millisecond), time.Since(captured).Round(time.Millisecond), width, height, mediaType, len(data)>>10)
+		encoded := "encoded in " + time.Since(captured).Round(time.Millisecond).String()
+		if reused {
+			encoded = "unchanged, picture of " + age.Round(time.Millisecond).String() + " ago reused"
+		}
+		fmt.Fprintf(s.log, "screenshot: %d frame(s) captured and scaled in %s, %s, %d×%d %s %d KB\n",
+			frames, captured.Sub(started).Round(time.Millisecond), encoded, width, height, mediaType, len(data)>>10)
 	}
 	shown := view{area: area, width: width, height: height, display: index}
 	result := workspace.ScreenshotResult{
