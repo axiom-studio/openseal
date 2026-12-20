@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
-	"strings"
 	"time"
 
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
@@ -71,7 +70,6 @@ func (s *screenControl) waitForWindow(ctx context.Context, name string, gone boo
 	if s.desktop.Windows == nil {
 		return unsupported("no list of windows")
 	}
-	want := strings.ToLower(strings.TrimSpace(name))
 	for {
 		windows, err := s.desktop.Windows.Windows(ctx)
 		if err != nil {
@@ -79,7 +77,7 @@ func (s *screenControl) waitForWindow(ctx context.Context, name string, gone boo
 		}
 		found := false
 		for _, window := range windows {
-			if strings.Contains(strings.ToLower(window.Title), want) || strings.Contains(strings.ToLower(window.App), want) {
+			if windowNamed(window, name) {
 				found = true
 				break
 			}

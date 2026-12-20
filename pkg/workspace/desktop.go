@@ -279,10 +279,38 @@ func (in WaitForInput) Step() ActStep {
 // MaximumWindowText bounds wait_for's window.
 const MaximumWindowText = 200
 
-// ActInput is act's input.
+// ActInput is act's input: the steps, and what the screen shows once they
+// worked (Expect), which the computer checks itself so that a plan and
+// finish in one response need no second look by the model.
 type ActInput struct {
-	Steps []ActStep `json:"steps"`
+	Steps  []ActStep     `json:"steps"`
+	Expect []Expectation `json:"expect,omitempty"`
+	// ExpectTimeoutMs is how long the conditions may take to hold after
+	// the last step.
+	ExpectTimeoutMs int `json:"expectTimeoutMs,omitempty"`
 }
+
+// Expectation is one condition act checks after its steps, from what the
+// computer sees without the model: its list of windows, or a region of the
+// last full screenshot compared with how it looked before the first step.
+// Exactly one of Window, Changed and Unchanged is set.
+type Expectation struct {
+	// Window is part of a window's title or app that is open; with Gone,
+	// that none is; with Focused, that the focused window is one.
+	Window  string `json:"window,omitempty"`
+	Gone    bool   `json:"gone,omitempty"`
+	Focused bool   `json:"focused,omitempty"`
+	// Changed is a region that looks different from before the steps,
+	// Unchanged one that looks the same.
+	Changed   *Region `json:"changed,omitempty"`
+	Unchanged *Region `json:"unchanged,omitempty"`
+}
+
+// DefaultExpectMs and MaximumExpectations bound act's expect.
+const (
+	DefaultExpectMs     = 2000
+	MaximumExpectations = 8
+)
 
 // Display is one of the computer's screens.
 type Display struct {
@@ -332,6 +360,9 @@ type DesktopActionResult struct {
 	// Steps is how many steps act did: all of them, since it fails at the
 	// first that fails.
 	Steps int `json:"steps,omitempty"`
+	// Expected is true when act had an expect and every condition held.
+	// One that did not hold makes Success false, and Error names it.
+	Expected bool `json:"expected,omitempty"`
 	// Error is why act stopped early: the step that failed and how many
 	// were done. Success is then false, and the screenshot shows where it
 	// stopped.
@@ -443,8 +474,11 @@ func desktopDescription(op string) string {
 			"Each step has an op (click, move, drag, scroll, type, key, launch, wait or wait_for) and that action's arguments: x and y (as click takes them), text, keys, app and so on. "+
 			"wait_for waits as the wait_for action does; wait pauses ms (at most %d, %d when the person's computer runs the steps): use it only when nothing visible marks a step done. "+
 			"Such as: launch an app, wait_for its window, a shortcut, type, enter, wait_for the screen to change. "+
-			"Mark a step that sends, submits, deletes or pays consequential. The steps stop at the first that fails: success false, error says which, and the screenshot shows where they stopped.",
-			MaximumWaitMs, LoopWaitMs)
+			"Mark a step that sends, submits, deletes or pays consequential. The steps stop at the first that fails: success false, error says which, and the screenshot shows where they stopped. "+
+			"expect is what the screen shows once the steps worked, checked on the computer after the last step for up to expectTimeoutMs (default %d): "+
+			"each condition is a window (open; gone true: closed; focused true: the focused one), or a region of the last full screenshot that changed or stayed unchanged since before the first step. "+
+			"All must hold; one that doesn't makes success false and error says which, with the screenshot.",
+			MaximumWaitMs, LoopWaitMs, DefaultExpectMs)
 	case OpWaitFor:
 		return fmt.Sprintf("Wait on the computer, instead of taking screenshot after screenshot, until: "+
 			"a window whose title or app contains window appears (gone true: until it goes); or, without window, the screen changes and then holds still (until change, the default) or just holds still (until settle). "+
@@ -523,6 +557,8 @@ func desktopInput(op string) map[string]interface{} {
 	case OpAct:
 		required = []interface{}{"steps"}
 		properties["steps"] = map[string]interface{}{"type": "array", "minItems": 1, "items": actStepSchema(integer, enum, coordinate)}
+		properties["expect"] = map[string]interface{}{"type": "array", "maxItems": MaximumExpectations, "items": expectationSchema()}
+		properties["expectTimeoutMs"] = integer(1, MaximumWaitForMs, "")
 	case OpWaitFor:
 		for name, property := range waitForProperties(integer, enum) {
 			properties[name] = property
@@ -564,6 +600,18 @@ func actStepSchema(integer func(int, int, string) map[string]interface{}, enum f
 		properties[name] = property
 	}
 	return map[string]interface{}{"type": "object", "additionalProperties": false, "required": []interface{}{"op"}, "properties": properties}
+}
+
+// expectationSchema is one condition of act's expect.
+func expectationSchema() map[string]interface{} {
+	boolean := map[string]interface{}{"type": "boolean", "default": false}
+	return map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{
+		"window":    map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumWindowText, "description": "Part of a window's title or app."},
+		"gone":      boolean,
+		"focused":   boolean,
+		"changed":   regionSchema("Looks different from before the first step."),
+		"unchanged": regionSchema("Looks the same as before the first step."),
+	}}
 }
 
 // waitForProperties are wait_for's arguments, as the action and act's
@@ -624,6 +672,7 @@ func desktopOutputSchema(op string) map[string]interface{} {
 	}
 	if op == OpAct {
 		properties["steps"] = integer
+		properties["expected"] = boolean
 		properties["error"] = str
 	}
 	if op == OpLaunch {

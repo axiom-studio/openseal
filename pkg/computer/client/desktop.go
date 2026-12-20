@@ -431,6 +431,7 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 		}
 		result := s.after(ctx)
 		result.Steps = steps
+		result.Expected = stopped == nil && len(in.Expect) > 0
 		if stopped != nil {
 			result.Success, result.Error = false, stopped.Message
 		}

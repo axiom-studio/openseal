@@ -16,13 +16,15 @@ import (
 // that a screen that never holds still (a video) costs little.
 const stepSettleMost = 400 * time.Millisecond
 
-// act runs act's steps in order and returns how many it did. Every step is
-// checked against the last full screenshot first, so a mistyped step fails
-// the call before anything happens. Between steps it waits for the screen
-// to hold still (settleStep). A step that fails while running stops the
-// rest: stopped says which and why, and the call still answers, with the
-// screen where it stopped. A cancelled step, or the call running out of
-// time, fails the call instead.
+// act runs act's steps in order and returns how many it did. Every step and
+// every condition of expect is checked against the last full screenshot
+// first, so a mistyped step fails the call before anything happens.
+// Between steps it waits for the screen to hold still (settleStep). A step
+// that fails while running stops the rest: stopped says which and why, and
+// the call still answers, with the screen where it stopped. After the last
+// step it waits for expect to hold (expect); one that doesn't is stopped
+// too, naming it. A cancelled step, or the call running out of time, fails
+// the call instead.
 // Consequential steps ask the Confirmer as click and key do.
 func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done int, stopped *bridge.CallError, err error) {
 	total := len(in.Steps)
@@ -33,6 +35,13 @@ func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done in
 		if err := s.checkStep(ctx, step); err != nil {
 			return 0, nil, stepError(i, total, step.Op, err, 0)
 		}
+	}
+	if err := s.checkExpectations(ctx, in); err != nil {
+		return 0, nil, err
+	}
+	looks, err := s.regionLooks(ctx, in.Expect)
+	if err != nil {
+		return 0, nil, err
 	}
 	for i, step := range in.Steps {
 		if i > 0 {
@@ -48,7 +57,11 @@ func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done in
 			return i, failure, nil
 		}
 	}
-	return total, nil, nil
+	diverged, err := s.expect(ctx, in, looks)
+	if err != nil {
+		return total, nil, screenError(err)
+	}
+	return total, diverged, nil
 }
 
 // step runs one step.

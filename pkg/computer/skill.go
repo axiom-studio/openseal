@@ -20,7 +20,7 @@ import (
 // text and schemas come from pkg/workspace, so a change there is one too.
 const (
 	SkillID      = "openseal.computer"
-	SkillVersion = "2.0.0"
+	SkillVersion = "2.1.0"
 
 	// ListComputers is the only computer-only action; the host answers it.
 	ListComputers = "list_computers"
@@ -199,7 +199,7 @@ func CallTimeout(op string, arguments map[string]interface{}) time.Duration {
 // actTimeout is act's budget: DesktopOpTimeout, since the first step may
 // wait for the person to allow screen sharing or remote control, plus for
 // each step ActStepTimeout and its own wait (wait's ms, wait_for's
-// timeoutMs as the bridge bounds them).
+// timeoutMs as the bridge bounds them), and expect's wait when it has one.
 func actTimeout(arguments map[string]interface{}) time.Duration {
 	timeout := DesktopOpTimeout
 	steps, _ := arguments["steps"].([]interface{})
@@ -213,6 +213,9 @@ func actTimeout(arguments map[string]interface{}) time.Duration {
 		case workspace.OpWaitFor:
 			timeout += milliseconds(step["timeoutMs"], workspace.DefaultWaitForMs, workspace.MaximumWaitForMs)
 		}
+	}
+	if expect, _ := arguments["expect"].([]interface{}); len(expect) > 0 {
+		timeout += milliseconds(arguments["expectTimeoutMs"], workspace.DefaultExpectMs, workspace.MaximumWaitForMs)
 	}
 	return timeout
 }
