@@ -18,11 +18,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
 	"github.com/axiom-studio/openseal/pkg/computer/wake"
+	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 )
 
 // Concurrency is how many calls run at once.
@@ -204,7 +206,8 @@ func Serve(ctx context.Context, host Transport, options ServeOptions) error {
 			defer running.Done()
 			defer func() { <-slots }()
 			started := time.Now()
-			result := execute(ctx, call)
+			timings := steptiming.New()
+			result := execute(steptiming.With(ctx, timings), call)
 			ran := time.Since(started)
 			posting := time.Now()
 			postCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), resultTimeout)
@@ -223,8 +226,8 @@ func Serve(ctx context.Context, host Transport, options ServeOptions) error {
 			}
 			// Running and sending are timed apart: a screenshot's time is
 			// mostly sending its picture to a far-away host.
-			fmt.Fprintf(log, "%s: %s in %s, result %d KB sent in %s\n", call.Op, outcome, ran.Round(time.Millisecond),
-				len(result.Result)>>10, time.Since(posting).Round(time.Millisecond))
+			fmt.Fprintf(log, "%s: %s in %s, result %d KB sent in %s%s\n", call.Op, outcome, ran.Round(time.Millisecond),
+				len(result.Result)>>10, time.Since(posting).Round(time.Millisecond), phases(timings))
 		}(*call)
 	}
 }
@@ -348,4 +351,19 @@ func serveEnd(ctx context.Context) error {
 		return cause
 	}
 	return nil
+}
+
+// phases is where a call's time went (settle, focus, capture …), as
+// "; name_ms=… name_n=…" for its log line, or "" when nothing was timed.
+func phases(timings *steptiming.Timings) string {
+	fields := timings.Fields()
+	if len(fields) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(";")
+	for i := 0; i+1 < len(fields); i += 2 {
+		fmt.Fprintf(&b, " %v=%v", fields[i], fields[i+1])
+	}
+	return b.String()
 }
