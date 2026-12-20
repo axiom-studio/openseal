@@ -82,6 +82,8 @@ type Producer struct {
 	Runs func(action string) bool
 	// MaxSteps bounds the remote's steps; 0 = none.
 	MaxSteps int
+	// GiveUpAfter is the frame's Frame.GiveUpAfter; 0 = none.
+	GiveUpAfter int
 	// Trigger is the message the Run answers; the frame carries it.
 	Trigger Trigger
 	// ImageInput reports whether the step's model takes pictures.
@@ -153,7 +155,7 @@ func (p *Producer) offer(ctx context.Context, in agentrun.StepInput) (*Offered, 
 	frame := Frame{
 		RunID: in.Run.ID, Scope: in.Run.Scope, AgentID: req.AgentID, StepID: in.Step.ID, FirstStep: in.Step.Sequence,
 		DefinitionID: req.DefinitionID, DefinitionVersion: req.DefinitionVersion,
-		Request: req, Path: PathOf(path), MaxSteps: p.MaxSteps, Trigger: p.Trigger,
+		Request: req, Path: PathOf(path), MaxSteps: p.MaxSteps, GiveUpAfter: p.GiveUpAfter, Trigger: p.Trigger,
 	}
 	if frame.AgentID == "" {
 		frame.AgentID = in.Run.AssignedAgentID

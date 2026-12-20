@@ -45,6 +45,7 @@ const (
 		"When its words don't say yet what to do, reply with nothing and don't ask: the rest of their words follow. " +
 		"When it is done, write nothing at all: no confirmation, \"Done\", \"Opened\" or recap. " +
 		"Only when the person asked for information, give it in one short line. " +
+		"If what the person named isn't on the screen and one try to reveal it doesn't show it, say so in one short sentence and stop; never search on and on. " +
 		"If you can't do it or something blocks you, reply with one short line saying what stopped it, such as \"Chrome isn't installed.\" or \"No 'Followers' link on the page.\", and nothing else."
 )
 

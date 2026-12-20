@@ -113,6 +113,9 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 	}
 	index := 0
 	read := map[string]bool{}
+	// last is the newest step's model reply, which a give-up step names
+	// its model after.
+	var last models.AssistantEntry
 	for i := range saved {
 		step := saved[i]
 		if step.Index != index {
@@ -130,6 +133,7 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		if end, done := d.resume(ctx, frame, local, &step); done {
 			return end, nil
 		}
+		last = step.Assistant
 		index++
 	}
 	// heard are the messages a dropped step read: already in the local
@@ -143,6 +147,9 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		}
 		if frame.MaxSteps > 0 && index >= frame.MaxSteps {
 			return EndHandback, nil
+		}
+		if frame.GiveUpAfter > 0 && index >= frame.GiveUpAfter {
+			return d.giveUp(ctx, frame, index, last)
 		}
 		step := Step{Index: index, Steering: d.messages(frame.RunID, read)}
 		if index == 0 {
@@ -199,7 +206,24 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		if done {
 			return end, nil
 		}
+		last = step.Assistant
 	}
+}
+
+// giveUp ends the Run with a final step answering GiveUpText, made by the
+// driver instead of the model once frame.GiveUpAfter steps went by
+// without one that ended it.
+func (d *Driver) giveUp(ctx context.Context, frame *Frame, index int, last models.AssistantEntry) (EndReason, error) {
+	d.logf("step %d: %d steps without ending the run; giving up", index, frame.GiveUpAfter)
+	step := Step{Index: index, Assistant: models.AssistantEntry{
+		Provider: last.Provider, Model: last.Model, Gateway: last.Gateway, SystemDigest: last.SystemDigest, ToolsDigest: last.ToolsDigest,
+		Text: GiveUpText, StopReason: models.ModelStopEnd,
+	}}
+	if err := d.Journal.Save(ctx, frame.RunID, step); err != nil {
+		return EndFailed, err
+	}
+	d.Recorder.Record(step)
+	return EndFinished, nil
 }
 
 // listen reports whether the person said more since a step with no tool
