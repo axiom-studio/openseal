@@ -78,9 +78,12 @@ var ErrNoAction = errors.New("that can't be done without the pointer")
 // Window is a window on the screen as the desktop lists it: its app, its
 // title and whether it has the focus. ID is the desktop's own handle on
 // it, for focusing it (a WindowFocuser); "" where the desktop gives none.
+// Bounds are where it is, in the coordinates Display.Bounds use; empty
+// where the desktop doesn't say.
 type Window struct {
 	App     string
 	Title   string
 	Focused bool
 	ID      string
+	Bounds  image.Rectangle
 }

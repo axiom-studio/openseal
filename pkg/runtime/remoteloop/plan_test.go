@@ -31,7 +31,7 @@ func planFrame() *Frame {
 func planCall(id string) models.ModelToolCall {
 	return models.ModelToolCall{ID: id, Name: "computer_act", Arguments: json.RawMessage(`{"steps":[` +
 		`{"op":"launch","app":"blender"},{"op":"key","keys":"escape"},{"op":"key","keys":"delete"}],` +
-		`"expect":[{"window":"Blender","focused":true}]}`)}
+		`"expect":[{"window":"Blender"}]}`)}
 }
 
 // divergence is what the computer's act answers when expect did not hold

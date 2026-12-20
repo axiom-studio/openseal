@@ -1,10 +1,13 @@
 package client
 
 import (
+	"context"
 	"encoding/json"
+	"image"
 	"strings"
 	"testing"
 
+	"github.com/axiom-studio/openseal/pkg/computer/apps"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
@@ -29,7 +32,7 @@ func TestActExpectHoldsOnceTheWindowIsFocused(t *testing.T) {
 	}}
 	out := actWith(t, newWaitScreen(&changingScreen{}, windows), map[string]any{
 		"steps":  []map[string]any{{"op": "key", "keys": "ctrl+n"}, {"op": "key", "keys": "enter"}, {"op": "key", "keys": "delete"}},
-		"expect": []map[string]any{{"window": "blender", "focused": true}},
+		"expect": []map[string]any{{"window": "blender"}},
 	})
 	if !out.Success || !out.Expected || out.Steps != 3 || windows.calls != 2 {
 		t.Fatalf("act = %+v after %d lists", out, windows.calls)
@@ -42,7 +45,7 @@ func TestActExpectThatDoesNotHoldSaysWhatDiverged(t *testing.T) {
 	windows := &changingWindows{windows: [][]desktop.Window{{{App: "kitty", Title: "kitty — ~", Focused: true}, {App: "blender", Title: "Blender"}}}}
 	out := actWith(t, newWaitScreen(&changingScreen{}, windows), map[string]any{
 		"steps":           []map[string]any{{"op": "key", "keys": "delete"}},
-		"expect":          []map[string]any{{"window": "Blender", "focused": true}},
+		"expect":          []map[string]any{{"window": "Blender"}},
 		"expectTimeoutMs": 250,
 	})
 	want := "All 1 steps were done, but after 0.25 s: expected 'Blender' focused; 'kitty — ~' is."
@@ -54,19 +57,21 @@ func TestActExpectThatDoesNotHoldSaysWhatDiverged(t *testing.T) {
 func TestActExpectComparesARegionWithBeforeTheSteps(t *testing.T) {
 	// The first capture is the region before the steps; the next ones are
 	// after.
-	changed := actWith(t, newWaitScreen(&changingScreen{frames: []uint8{0, 200}}, nil), map[string]any{
+	// One focused window covers the screen: a change anywhere counts.
+	whole := &changingWindows{windows: [][]desktop.Window{{{App: "blender", Title: "Blender", Focused: true, Bounds: image.Rect(0, 0, 1600, 1000)}}}}
+	changed := actWith(t, newWaitScreen(&changingScreen{frames: []uint8{0, 200}}, whole), map[string]any{
 		"steps":  []map[string]any{{"op": "key", "keys": "delete"}},
 		"expect": []map[string]any{{"changed": map[string]any{"x": 400, "y": 200, "width": 100, "height": 80}}},
 	})
 	if !changed.Success || !changed.Expected {
 		t.Fatalf("changed region = %+v", changed)
 	}
-	still := actWith(t, newWaitScreen(&changingScreen{frames: []uint8{40}}, nil), map[string]any{
+	still := actWith(t, newWaitScreen(&changingScreen{frames: []uint8{40}}, whole), map[string]any{
 		"steps":           []map[string]any{{"op": "key", "keys": "delete"}},
 		"expect":          []map[string]any{{"changed": map[string]any{"x": 400, "y": 200, "width": 100, "height": 80}}},
 		"expectTimeoutMs": 250,
 	})
-	if still.Success || !strings.HasSuffix(still.Error, "expected region x 400, y 200, 100×80 to change; it looks as before the steps.") {
+	if still.Success || !strings.HasSuffix(still.Error, "expected region x 400, y 200, 100×80 to change; inside the focused window 'Blender' it looks as before the steps.") {
 		t.Fatalf("unchanged region = %+v", still)
 	}
 	covered := actWith(t, newWaitScreen(&changingScreen{frames: []uint8{0, 200}}, nil), map[string]any{
@@ -84,8 +89,8 @@ func TestActChecksExpectBeforeAnyStep(t *testing.T) {
 	fullShot(t, s, "", map[string]any{})
 	for _, expect := range [][]map[string]any{
 		{{"window": "x", "changed": map[string]any{"x": 0, "y": 0, "width": 1, "height": 1}}},
-		{{"focused": true}},
-		{{"window": "x", "gone": true, "focused": true}},
+		{{"open": true}},
+		{{"window": "x", "gone": true, "open": true}},
 		{{"changed": map[string]any{"x": 0, "y": 0, "width": 5000, "height": 1}}},
 		// This computer lists no windows.
 		{{"window": "Blender"}},
@@ -97,5 +102,142 @@ func TestActChecksExpectBeforeAnyStep(t *testing.T) {
 	}
 	if len(fake.events) != 0 {
 		t.Fatalf("a refused act touched the computer: %v", fake.events)
+	}
+}
+
+// focusWindows lists windows and moves the focus to the one focused.
+type focusWindows struct {
+	windows []desktop.Window
+	focused []string
+}
+
+func (f *focusWindows) Windows(context.Context) ([]desktop.Window, error) {
+	return append([]desktop.Window{}, f.windows...), nil
+}
+
+func (f *focusWindows) Focus(_ context.Context, window desktop.Window) error {
+	f.focused = append(f.focused, window.ID)
+	for i := range f.windows {
+		f.windows[i].Focused = f.windows[i].ID == window.ID
+	}
+	return nil
+}
+
+// The screen of a run asked to delete a cube: a browser in front playing
+// a video over the region, Blender open behind it.
+func cubeRunScreen() (*screenControl, *changingScreen, *focusWindows, *fakeApps) {
+	windows := &focusWindows{windows: []desktop.Window{
+		{App: "google-chrome", Title: "YouTube - Google Chrome", Focused: true, ID: "0x1", Bounds: image.Rect(0, 0, 1600, 1000)},
+		{App: "blender", Title: "Blender", ID: "0x2", Bounds: image.Rect(0, 0, 1600, 1000)},
+	}}
+	installed := &fakeApps{installed: []apps.App{{Name: "Blender", ID: "blender"}, {Name: "Google Chrome", ID: "google-chrome"}}}
+	screen := &changingScreen{frames: []uint8{0, 60, 120, 180, 240}}
+	s := newWaitScreen(screen, windows)
+	s.open = func() (Desktop, error) {
+		return Desktop{Screen: screen, Input: screen.fakeDesktop, Windows: windows, Apps: installed}, nil
+	}
+	s.launchWait = 0
+	return s, screen, windows, installed
+}
+
+// cubeSteps are the run's steps: click the cube, x, wait, enter.
+var cubeSteps = []map[string]any{{"op": "click", "x": 378, "y": 300}, {"op": "key", "keys": "x"}, {"op": "wait", "ms": 100}, {"op": "key", "keys": "enter"}}
+
+// The run's expect passed while every key went to the browser: the region
+// changed (a video) and a Blender window was open. A window now means the
+// focused one, so it fails while the browser is in front.
+func TestActExpectFailsWhileAnotherAppIsFocused(t *testing.T) {
+	s, _, _, _ := cubeRunScreen()
+	fullShot(t, s, "", map[string]any{})
+	out := actWith(t, s, map[string]any{
+		"steps":           cubeSteps,
+		"expect":          []map[string]any{{"changed": map[string]any{"x": 300, "y": 250, "width": 150, "height": 100}}, {"window": "Blender"}},
+		"expectTimeoutMs": 250,
+	})
+	if out.Success || out.Expected || !strings.HasSuffix(out.Error, "expected 'Blender' focused; 'YouTube - Google Chrome' is.") {
+		t.Fatalf("act = %+v; want the Blender expectation to fail", out)
+	}
+	// Blender open behind the browser is still a window that is open.
+	open := actWith(t, s, map[string]any{"steps": []map[string]any{{"op": "key", "keys": "tab"}}, "expect": []map[string]any{{"window": "Blender", "open": true}}})
+	if !open.Success || !open.Expected {
+		t.Fatalf("open window = %+v", open)
+	}
+}
+
+// A change outside the focused window, such as a video in an app behind
+// it, is no change.
+func TestActChangedRegionCountsOnlyTheFocusedWindow(t *testing.T) {
+	s, _, windows, _ := cubeRunScreen()
+	windows.windows[0].Bounds = image.Rect(800, 0, 1600, 1000)
+	fullShot(t, s, "", map[string]any{})
+	out := actWith(t, s, map[string]any{
+		"steps":           []map[string]any{{"op": "key", "keys": "x"}},
+		"expect":          []map[string]any{{"changed": map[string]any{"x": 100, "y": 100, "width": 100, "height": 100}}},
+		"expectTimeoutMs": 250,
+	})
+	if out.Success || !strings.HasSuffix(out.Error, "it is outside the focused window 'YouTube - Google Chrome'.") {
+		t.Fatalf("act = %+v; want the change outside the focused window refused", out)
+	}
+}
+
+// With app, act focuses Blender before the first step: the click and keys
+// go to it, not to the browser in front.
+func TestActFocusesItsAppBeforeTheFirstStep(t *testing.T) {
+	s, screen, windows, installed := cubeRunScreen()
+	fullShot(t, s, "", map[string]any{})
+	out := actWith(t, s, map[string]any{"app": "Blender", "steps": cubeSteps, "done": true,
+		"expect": []map[string]any{{"changed": map[string]any{"x": 300, "y": 250, "width": 150, "height": 100}}, {"window": "Blender"}}})
+	if !out.Success || !out.Expected || out.Steps != 4 {
+		t.Fatalf("act = %+v", out)
+	}
+	if strings.Join(windows.focused, ",") != "0x2" || len(installed.launched) != 0 {
+		t.Fatalf("focused %v, launched %v; want Blender's window focused, nothing launched", windows.focused, installed.launched)
+	}
+	if len(screen.events) == 0 || !strings.HasPrefix(screen.events[0], "move ") {
+		t.Fatalf("events %v; want the click first", screen.events)
+	}
+}
+
+// An app with no window is opened as launch opens it; one that still
+// isn't focused fails act before any step.
+func TestActOpensItsAppOrFailsBeforeAnyStep(t *testing.T) {
+	s, screen, windows, installed := cubeRunScreen()
+	windows.windows = windows.windows[:1]
+	result := desktopCall(t, s, workspace.OpAct, map[string]any{"app": "Blender", "steps": cubeSteps})
+	if result.OK || strings.Join(installed.launched, ",") != "blender" ||
+		result.Error.Message != "app: Blender did not get the focus: 'YouTube - Google Chrome' has the focus, not Blender. No step was done." {
+		t.Fatalf("act = %+v, launched %v", result.Error, installed.launched)
+	}
+	if len(screen.events) != 0 {
+		t.Fatalf("a step ran: %v", screen.events)
+	}
+}
+
+// Focus leaving the app mid-plan stops the steps there.
+func TestActStopsWhenTheFocusLeavesItsApp(t *testing.T) {
+	blender := desktop.Window{App: "blender", Title: "Blender", Focused: true, ID: "0x2"}
+	chrome := desktop.Window{App: "google-chrome", Title: "YouTube - Google Chrome", Focused: true, ID: "0x1"}
+	unfocused := blender
+	unfocused.Focused = false
+	windows := &changingWindows{windows: [][]desktop.Window{{blender}, {blender}, {chrome, unfocused}}}
+	screen := &changingScreen{}
+	s := newWaitScreen(screen, windows)
+	installed := &fakeApps{installed: []apps.App{{Name: "Blender", ID: "blender"}}}
+	s.open = func() (Desktop, error) {
+		return Desktop{Screen: screen, Input: screen.fakeDesktop, Windows: windows, Apps: installed}, nil
+	}
+	out := actWith(t, s, map[string]any{"app": "Blender", "steps": []map[string]any{{"op": "key", "keys": "x"}, {"op": "key", "keys": "enter"}}})
+	want := "Step 2 of 2 (key): 'YouTube - Google Chrome' has the focus, not Blender. Step 1 was done."
+	if out.Success || out.Error != want || out.Steps != 1 {
+		t.Fatalf("act = %+v, want %q", out, want)
+	}
+}
+
+// done needs app, so the end of the steps is checked in it.
+func TestActDoneNeedsItsApp(t *testing.T) {
+	s, screen, _, _ := cubeRunScreen()
+	result := desktopCall(t, s, workspace.OpAct, map[string]any{"steps": cubeSteps, "done": true})
+	if result.OK || !strings.HasPrefix(result.Error.Message, "done needs app") || len(screen.events) != 0 {
+		t.Fatalf("act = %+v, events %v", result.Error, screen.events)
 	}
 }

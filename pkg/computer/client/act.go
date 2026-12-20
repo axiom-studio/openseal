@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/axiom-studio/openseal/pkg/computer/apps"
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
@@ -26,6 +27,9 @@ const stepSettleMost = 400 * time.Millisecond
 // too, naming it. A cancelled step, or the call running out of time, fails
 // the call instead.
 // Consequential steps ask the Confirmer as click and key do.
+// With an app, act focuses it before the first step (focusApp), and each
+// step and the end need it still focused: keys sent to whatever else is
+// in front never pass for the steps.
 func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done int, stopped *bridge.CallError, err error) {
 	total := len(in.Steps)
 	if total == 0 {
@@ -39,6 +43,17 @@ func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done in
 	if err := s.checkExpectations(ctx, in); err != nil {
 		return 0, nil, err
 	}
+	if in.Done && strings.TrimSpace(in.App) == "" {
+		return 0, nil, callError(bridge.ErrorFailed, "done needs app: name the app the steps are in, so the end is checked in it. No step was done.")
+	}
+	var app *apps.App
+	if strings.TrimSpace(in.App) != "" {
+		found, err := s.focusApp(ctx, in.App)
+		if err != nil {
+			return 0, nil, err
+		}
+		app = &found
+	}
 	looks, err := s.regionLooks(ctx, in.Expect)
 	if err != nil {
 		return 0, nil, err
@@ -49,6 +64,15 @@ func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done in
 				return i, nil, stepError(i, total, step.Op, err, i)
 			}
 		}
+		if app != nil {
+			why, err := s.outOfApp(ctx, *app)
+			if err != nil {
+				return i, nil, stepError(i, total, step.Op, err, i)
+			}
+			if why != "" {
+				return i, stepError(i, total, step.Op, callError(bridge.ErrorFailed, why), i), nil
+			}
+		}
 		if err := s.step(ctx, step); err != nil {
 			failure := stepError(i, total, step.Op, err, i)
 			if ctx.Err() != nil || failure.Code == bridge.ErrorCancelled {
@@ -57,11 +81,73 @@ func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done in
 			return i, failure, nil
 		}
 	}
+	if app != nil {
+		if err := s.settleStep(ctx); err != nil {
+			return total, nil, screenError(err)
+		}
+		why, err := s.outOfApp(ctx, *app)
+		if err != nil {
+			return total, nil, screenError(err)
+		}
+		if why != "" {
+			return total, callError(bridge.ErrorFailed, fmt.Sprintf("All %d steps were done, but %s", total, why)), nil
+		}
+	}
 	diverged, err := s.expect(ctx, in, looks)
 	if err != nil {
 		return total, nil, screenError(err)
 	}
 	return total, diverged, nil
+}
+
+// focusApp focuses the app name means (findApp) before act's first step,
+// as launch switches to it or opens it, and waits for it to have the
+// focus, at most s.launchWait. An app that doesn't get it fails the call
+// before any step.
+func (s *screenControl) focusApp(ctx context.Context, name string) (apps.App, error) {
+	if s.desktop.Windows == nil {
+		return apps.App{}, unsupported("no list of windows")
+	}
+	app, err := s.findApp(ctx, name)
+	if err != nil {
+		return app, err
+	}
+	why, err := s.outOfApp(ctx, app)
+	if err != nil || why == "" {
+		return app, err
+	}
+	if err := s.openApp(ctx, app); err != nil {
+		return app, err
+	}
+	deadline := time.Now().Add(s.launchWait)
+	for {
+		if why, err = s.outOfApp(ctx, app); err != nil || why == "" {
+			return app, err
+		}
+		if !time.Now().Before(deadline) {
+			return app, callError(bridge.ErrorFailed, fmt.Sprintf("app: %s did not get the focus: %s No step was done.", app.Label(), why))
+		}
+		if err := settle(ctx, expectPoll); err != nil {
+			return app, err
+		}
+	}
+}
+
+// outOfApp says why app doesn't have the focus now; "" when it does. The
+// call holds the screen's lock: it reads the desktop's list directly.
+func (s *screenControl) outOfApp(ctx context.Context, app apps.App) (string, error) {
+	windows, err := s.desktop.Windows.Windows(ctx)
+	if err != nil {
+		return "", err
+	}
+	focused, ok := focusedWindow(windows)
+	switch {
+	case !ok:
+		return fmt.Sprintf("no window has the focus, not %s.", app.Label()), nil
+	case !app.Owns(focused.App):
+		return fmt.Sprintf("'%s' has the focus, not %s.", windowName(focused), app.Label()), nil
+	}
+	return "", nil
 }
 
 // step runs one step.

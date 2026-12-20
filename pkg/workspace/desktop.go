@@ -291,11 +291,19 @@ const MaximumWindowText = 200
 // worked (Expect), which the computer checks itself so that a plan and
 // finish in one response need no second look by the model.
 type ActInput struct {
+	// App names the app the steps are in, as launch names one: act focuses
+	// it (opening it when it has no window) before the first step, and
+	// every step and the end need it still focused, so keys typed into
+	// whatever was in front never pass for the steps.
+	App    string        `json:"app,omitempty"`
 	Steps  []ActStep     `json:"steps"`
 	Expect []Expectation `json:"expect,omitempty"`
 	// ExpectTimeoutMs is how long the conditions may take to hold after
 	// the last step.
 	ExpectTimeoutMs int `json:"expectTimeoutMs,omitempty"`
+	// Done is DoneArgument: an act that completes the request needs App,
+	// so its end is checked in that app.
+	Done bool `json:"done,omitempty"`
 }
 
 // Expectation is one condition act checks after its steps, from what the
@@ -303,13 +311,14 @@ type ActInput struct {
 // last full screenshot compared with how it looked before the first step.
 // Exactly one of Window, Changed and Unchanged is set.
 type Expectation struct {
-	// Window is part of a window's title or app that is open; with Gone,
-	// that none is; with Focused, that the focused window is one.
-	Window  string `json:"window,omitempty"`
-	Gone    bool   `json:"gone,omitempty"`
-	Focused bool   `json:"focused,omitempty"`
-	// Changed is a region that looks different from before the steps,
-	// Unchanged one that looks the same.
+	// Window is part of the focused window's title or app; with Open,
+	// of any open window's; with Gone, of none.
+	Window string `json:"window,omitempty"`
+	Open   bool   `json:"open,omitempty"`
+	Gone   bool   `json:"gone,omitempty"`
+	// Changed is a region that looks different from before the steps
+	// inside the focused window (a video playing in another app is no
+	// change), Unchanged one that looks the same.
 	Changed   *Region `json:"changed,omitempty"`
 	Unchanged *Region `json:"unchanged,omitempty"`
 }
@@ -489,7 +498,8 @@ func desktopDescription(op string) string {
 			"Such as: launch an app, wait_for its window, a shortcut, type, enter, wait_for the screen to change. "+
 			"Mark a step that sends, submits, deletes or pays consequential. The steps stop at the first that fails: success false, error says which, and the screenshot shows where they stopped. "+
 			"expect is what the screen shows once the steps worked, checked on the computer after the last step for up to expectTimeoutMs (default %d): "+
-			"each condition is a window (open; gone true: closed; focused true: the focused one), or a region of the last full screenshot that changed or stayed unchanged since before the first step. "+
+			"each condition is a window (the focused one; open true: any open one; gone true: none), or a region of the last full screenshot that changed inside the focused window, or stayed unchanged, since before the first step. "+
+			"app names the app the steps are in: act focuses it first (opening it if needed) and stops when the focus leaves it; done needs app. "+
 			"All must hold; one that doesn't makes success false and error says which, with the screenshot.",
 			MaximumWaitMs, LoopWaitMs, DefaultExpectMs)
 	case OpWaitFor:
@@ -569,6 +579,7 @@ func desktopInput(op string) map[string]interface{} {
 		properties["app"] = map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumAppName}
 	case OpAct:
 		required = []interface{}{"steps"}
+		properties["app"] = map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumAppName, "description": "The app the steps are in, as launch names it."}
 		properties["steps"] = map[string]interface{}{"type": "array", "minItems": 1, "items": actStepSchema(integer, enum, coordinate)}
 		properties["expect"] = map[string]interface{}{"type": "array", "maxItems": MaximumExpectations, "items": expectationSchema()}
 		properties["expectTimeoutMs"] = integer(1, MaximumWaitForMs, "")
@@ -622,9 +633,9 @@ func actStepSchema(integer func(int, int, string) map[string]interface{}, enum f
 func expectationSchema() map[string]interface{} {
 	boolean := map[string]interface{}{"type": "boolean", "default": false}
 	return map[string]interface{}{"type": "object", "additionalProperties": false, "properties": map[string]interface{}{
-		"window":    map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumWindowText, "description": "Part of a window's title or app."},
+		"window":    map[string]interface{}{"type": "string", "minLength": 1, "maxLength": MaximumWindowText, "description": "Part of the focused window's title or app."},
+		"open":      boolean,
 		"gone":      boolean,
-		"focused":   boolean,
 		"changed":   regionSchema("Looks different from before the first step."),
 		"unchanged": regionSchema("Looks the same as before the first step."),
 	}}

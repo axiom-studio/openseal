@@ -25,6 +25,9 @@ type regionLook struct {
 	area          image.Rectangle
 	width, height int
 	before        fingerprint
+	// picture is the region before the steps, for comparing only the part
+	// of it inside the focused window.
+	picture *image.RGBA
 }
 
 // checkExpectations finds what would make act's expect fail before any
@@ -54,16 +57,20 @@ func (s *screenControl) checkExpectation(ctx context.Context, condition workspac
 	switch {
 	case set != 1:
 		return callError(bridge.ErrorFailed, "give exactly one of window, changed and unchanged.")
-	case (condition.Gone || condition.Focused) && condition.Window == "":
-		return callError(bridge.ErrorFailed, "gone and focused go with window.")
-	case condition.Gone && condition.Focused:
-		return callError(bridge.ErrorFailed, "a window can't be gone and focused.")
+	case (condition.Gone || condition.Open) && condition.Window == "":
+		return callError(bridge.ErrorFailed, "gone and open go with window.")
+	case condition.Gone && condition.Open:
+		return callError(bridge.ErrorFailed, "a window can't be gone and open.")
 	case len(condition.Window) > workspace.MaximumWindowText:
 		return callError(bridge.ErrorFailed, fmt.Sprintf("window may be at most %d bytes.", workspace.MaximumWindowText))
 	case condition.Window != "" && s.desktop.Windows == nil:
 		return unsupported("no list of windows")
 	case condition.Window != "":
 		return nil
+	case condition.Changed != nil && s.desktop.Windows == nil:
+		// Only a change inside the focused window counts, and this
+		// computer can't say where that is.
+		return unsupported("no list of windows")
 	}
 	shown, err := s.current(ctx)
 	if err != nil {
@@ -99,11 +106,11 @@ func (s *screenControl) regionLooks(ctx context.Context, expect []workspace.Expe
 			return nil, err
 		}
 		width, height := fit(area.Size(), regionFrame, regionFrame)
-		_, before, err := s.frame(ctx, area, width, height)
+		picture, before, err := s.frame(ctx, area, width, height)
 		if err != nil {
 			return nil, err
 		}
-		looks[i] = regionLook{area: area, width: width, height: height, before: before}
+		looks[i] = regionLook{area: area, width: width, height: height, before: before, picture: picture}
 	}
 	return looks, nil
 }
@@ -136,26 +143,32 @@ func (s *screenControl) expect(ctx context.Context, in workspace.ActInput, looks
 func (s *screenControl) unmet(ctx context.Context, expect []workspace.Expectation, looks map[int]regionLook) (string, error) {
 	var windows []desktop.Window
 	listed := false
+	list := func() error {
+		if listed {
+			return nil
+		}
+		var err error
+		// The call holds the screen's lock: read the desktop's list
+		// directly (screenControl.windows takes the lock).
+		windows, err = s.desktop.Windows.Windows(ctx)
+		listed = err == nil
+		return err
+	}
 	for i, condition := range expect {
-		if condition.Window == "" {
-			look := looks[i]
-			_, now, err := s.frame(ctx, look.area, look.width, look.height)
-			if err != nil {
+		if condition.Changed != nil {
+			if err := list(); err != nil {
 				return "", err
 			}
-			if why := regionUnmet(condition, now.same(look.before)); why != "" {
-				return why, nil
+		}
+		if condition.Window == "" {
+			why, err := s.regionUnmet(ctx, condition, looks[i], windows)
+			if err != nil || why != "" {
+				return why, err
 			}
 			continue
 		}
-		if !listed {
-			var err error
-			// The call holds the screen's lock: read the desktop's list
-			// directly (screenControl.windows takes the lock).
-			if windows, err = s.desktop.Windows.Windows(ctx); err != nil {
-				return "", err
-			}
-			listed = true
+		if err := list(); err != nil {
+			return "", err
 		}
 		if why := windowUnmet(condition, windows); why != "" {
 			return why, nil
@@ -164,44 +177,84 @@ func (s *screenControl) unmet(ctx context.Context, expect []workspace.Expectatio
 	return "", nil
 }
 
-// regionUnmet says why a region condition does not hold, given whether its
-// region looks as before; "" when it holds.
-func regionUnmet(condition workspace.Expectation, same bool) string {
+// regionUnmet says why a region condition does not hold now; "" when it
+// holds. A changed region counts only its part inside the focused window
+// (windows lists them): a video playing in an app behind it is no change.
+func (s *screenControl) regionUnmet(ctx context.Context, condition workspace.Expectation, look regionLook, windows []desktop.Window) (string, error) {
 	region := expectedRegion(condition)
 	where := fmt.Sprintf("region x %d, y %d, %d×%d", region.X, region.Y, region.Width, region.Height)
-	switch {
-	case condition.Changed != nil && same:
-		return fmt.Sprintf("expected %s to change; it looks as before the steps.", where)
-	case condition.Unchanged != nil && !same:
-		return fmt.Sprintf("expected %s to stay as it was; it changed.", where)
+	picture, now, err := s.frame(ctx, look.area, look.width, look.height)
+	if err != nil {
+		return "", err
 	}
-	return ""
+	if condition.Unchanged != nil {
+		if !now.same(look.before) {
+			return fmt.Sprintf("expected %s to stay as it was; it changed.", where), nil
+		}
+		return "", nil
+	}
+	focused, ok := focusedWindow(windows)
+	if !ok || focused.Bounds.Empty() {
+		return fmt.Sprintf("expected %s to change in the focused window; no window has the focus where it can be seen.", where), nil
+	}
+	inside := pixelsOf(look, look.area.Intersect(focused.Bounds))
+	if inside.Empty() {
+		return fmt.Sprintf("expected %s to change; it is outside the focused window '%s'.", where, windowName(focused)), nil
+	}
+	overlays := s.overlaysIn(look.area, look.width, look.height)
+	before := fingerprintOf(look.picture.SubImage(inside).(*image.RGBA), overlays)
+	if fingerprintOf(picture.SubImage(inside).(*image.RGBA), overlays).same(before) {
+		return fmt.Sprintf("expected %s to change; inside the focused window '%s' it looks as before the steps.", where, windowName(focused)), nil
+	}
+	return "", nil
+}
+
+// pixelsOf is part (screen points, inside look.area) in the pixels of
+// look's pictures.
+func pixelsOf(look regionLook, part image.Rectangle) image.Rectangle {
+	if part.Empty() {
+		return image.Rectangle{}
+	}
+	scale := func(v, origin, span, pixels int) int { return (v - origin) * pixels / span }
+	return image.Rect(
+		scale(part.Min.X, look.area.Min.X, look.area.Dx(), look.width), scale(part.Min.Y, look.area.Min.Y, look.area.Dy(), look.height),
+		scale(part.Max.X, look.area.Min.X, look.area.Dx(), look.width), scale(part.Max.Y, look.area.Min.Y, look.area.Dy(), look.height),
+	).Intersect(image.Rect(0, 0, look.width, look.height))
+}
+
+// focusedWindow is the window that has the focus, if one does.
+func focusedWindow(windows []desktop.Window) (desktop.Window, bool) {
+	for _, window := range windows {
+		if window.Focused {
+			return window, true
+		}
+	}
+	return desktop.Window{}, false
 }
 
 // windowUnmet says why a window condition does not hold among windows; ""
 // when it holds.
 func windowUnmet(condition workspace.Expectation, windows []desktop.Window) string {
 	var matching []desktop.Window
-	var focused *desktop.Window
-	for i, window := range windows {
+	for _, window := range windows {
 		if windowNamed(window, condition.Window) {
 			matching = append(matching, window)
 		}
-		if window.Focused {
-			focused = &windows[i]
-		}
 	}
+	focused, hasFocus := focusedWindow(windows)
 	switch {
 	case condition.Gone && len(matching) > 0:
 		return fmt.Sprintf("expected no window '%s'; '%s' is still open.", condition.Window, windowName(matching[0]))
 	case condition.Gone:
 		return ""
-	case condition.Focused && focused == nil:
+	case condition.Open && len(matching) == 0:
+		return fmt.Sprintf("expected a window '%s' open; none is (open: %s).", condition.Window, windowNames(windows))
+	case condition.Open:
+		return ""
+	case !hasFocus:
 		return fmt.Sprintf("expected '%s' focused; no window has the focus.", condition.Window)
-	case condition.Focused && !windowNamed(*focused, condition.Window):
-		return fmt.Sprintf("expected '%s' focused; '%s' is.", condition.Window, windowName(*focused))
-	case len(matching) == 0:
-		return fmt.Sprintf("expected a window '%s'; none is open (open: %s).", condition.Window, windowNames(windows))
+	case !windowNamed(focused, condition.Window):
+		return fmt.Sprintf("expected '%s' focused; '%s' is.", condition.Window, windowName(focused))
 	}
 	return ""
 }

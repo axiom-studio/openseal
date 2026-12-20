@@ -149,7 +149,8 @@ func (Windows) Windows(ctx context.Context) ([]desktop.Window, error) {
 	sort.SliceStable(clients, func(i, j int) bool { return clients[i].FocusHistoryID < clients[j].FocusHistoryID })
 	windows := make([]desktop.Window, 0, len(clients))
 	for _, c := range clients {
-		windows = append(windows, desktop.Window{App: c.Class, Title: c.Title, Focused: c.FocusHistoryID == 0, ID: c.Address})
+		windows = append(windows, desktop.Window{App: c.Class, Title: c.Title, Focused: c.FocusHistoryID == 0, ID: c.Address,
+			Bounds: image.Rect(c.At[0], c.At[1], c.At[0]+c.Size[0], c.At[1]+c.Size[1])})
 	}
 	return windows, nil
 }

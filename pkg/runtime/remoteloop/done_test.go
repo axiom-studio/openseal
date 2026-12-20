@@ -12,8 +12,8 @@ import (
 // donePlanCall is planCall with done set: the plan completes the request.
 func donePlanCall(id string) models.ModelToolCall {
 	return models.ModelToolCall{ID: id, Name: "computer_act", Arguments: json.RawMessage(`{"steps":[` +
-		`{"op":"launch","app":"blender"},{"op":"key","keys":"escape"}],` +
-		`"expect":[{"window":"Blender","focused":true}],"done":true}`)}
+		`{"op":"launch","app":"blender"},{"op":"key","keys":"escape"}],"app":"blender",` +
+		`"expect":[{"window":"Blender"}],"done":true}`)}
 }
 
 // doneFrame is planFrame whose act takes done.

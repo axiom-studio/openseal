@@ -51,6 +51,7 @@ func TestReflexRulesAskForSilentSuccess(t *testing.T) {
 		"wait_for",
 		"one act call",
 		"Give that act an expect",
+		"Name the app in act's app when the steps are in an app",
 		"Earlier requests in the chat are done",
 		"never one action per response",
 		"take no screenshot just to look",
