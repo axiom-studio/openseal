@@ -90,5 +90,5 @@ func (s *screenControl) awaitLaunch(ctx context.Context) {
 	if s.desktop.Screen == nil {
 		return
 	}
-	_ = s.waitForChange(ctx, time.Now().Add(s.launchWait), s.launchWait)
+	_ = s.waitForChange(ctx, nil, time.Now().Add(s.launchWait), s.launchWait)
 }

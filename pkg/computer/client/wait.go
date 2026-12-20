@@ -47,7 +47,10 @@ func checkWaitFor(step workspace.ActStep) error {
 // app (or gone, with step.Gone); or, without one, the screen changing and
 // settling (or only settling, Until settle). No screenshot is taken for
 // the model; the caller takes one at the end.
-func (s *screenControl) waitFor(ctx context.Context, step workspace.ActStep) error {
+// before is a small frame (changeFrame) taken before the step this one
+// follows, or nil: a change that step already made counts at once, rather
+// than wait_for waiting for a second change that never comes.
+func (s *screenControl) waitFor(ctx context.Context, step workspace.ActStep, before *image.RGBA) error {
 	if err := checkWaitFor(step); err != nil {
 		return err
 	}
@@ -59,7 +62,23 @@ func (s *screenControl) waitFor(ctx context.Context, step workspace.ActStep) err
 	case step.Until == workspace.UntilSettle:
 		return s.waitForSettle(ctx, deadline, timeout)
 	}
-	return s.waitForChange(ctx, deadline, timeout)
+	return s.waitForChange(ctx, before, deadline, timeout)
+}
+
+// waitsForChange reports whether step is a wait_for on the screen
+// changing, which compares against a frame from before the step it follows.
+func waitsForChange(step workspace.ActStep) bool {
+	return step.Op == workspace.OpWaitFor && step.Window == "" && step.Until != workspace.UntilSettle
+}
+
+// changeFrame is one small frame of the display the agent works on, as
+// waitForChange compares them.
+func (s *screenControl) changeFrame(ctx context.Context) (*image.RGBA, error) {
+	frame, err := s.changeFrames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return frame()
 }
 
 // waitForWindow waits until a window whose title or app contains name is
@@ -156,29 +175,38 @@ func (s *screenControl) waitForSettle(ctx context.Context, deadline time.Time, t
 	}
 }
 
-// waitForChange waits until the display the agent works on changes and
-// then holds still, comparing small frames every waitPoll. A screen that
-// changed but is still moving at the deadline (a video, a spinner) counts
-// as changed.
-func (s *screenControl) waitForChange(ctx context.Context, deadline time.Time, timeout time.Duration) error {
+// waitForChange waits until the display the agent works on changes from
+// before and then holds still, comparing small frames every waitPoll, and
+// settleEvery apart once it changed. Without before, the first frame is
+// the baseline. A screen that changed but is still moving at the deadline
+// (a video, a spinner) counts as changed.
+func (s *screenControl) waitForChange(ctx context.Context, before *image.RGBA, deadline time.Time, timeout time.Duration) error {
 	frame, err := s.changeFrames(ctx)
 	if err != nil {
 		return err
 	}
-	first, err := frame()
-	if err != nil {
-		return err
-	}
-	previous, changed := first, false
-	for {
-		if !time.Now().Add(waitPoll).Before(deadline) {
-			if changed {
-				return nil
-			}
-			return callError(bridge.ErrorTimeout, fmt.Sprintf("Waited %g s for the screen to change and it didn't.", timeout.Seconds()))
-		}
-		if err := settle(ctx, waitPoll); err != nil {
+	// A baseline from before the last step is compared at once: that step
+	// may have changed the screen already.
+	wait := time.Duration(0)
+	if before == nil {
+		if before, err = frame(); err != nil {
 			return err
+		}
+		wait = waitPoll
+	}
+	var previous *image.RGBA
+	changed := false
+	for {
+		if wait > 0 {
+			if !time.Now().Add(wait).Before(deadline) {
+				if changed {
+					return nil
+				}
+				return callError(bridge.ErrorTimeout, fmt.Sprintf("Waited %g s for the screen to change and it didn't.", timeout.Seconds()))
+			}
+			if err := settle(ctx, wait); err != nil {
+				return err
+			}
 		}
 		next, err := frame()
 		if err != nil {
@@ -186,11 +214,14 @@ func (s *screenControl) waitForChange(ctx context.Context, deadline time.Time, t
 		}
 		switch {
 		case !changed:
-			changed = difference(first, next) > changedBy
+			changed = difference(before, next) > changedBy
 		case difference(previous, next) < settledBy:
 			return nil
 		}
-		previous = next
+		previous, wait = next, waitPoll
+		if changed {
+			wait = settleEvery
+		}
 	}
 }
 

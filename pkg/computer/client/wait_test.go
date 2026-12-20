@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/axiom-studio/openseal/pkg/computer/bridge"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
+	"github.com/axiom-studio/openseal/pkg/trace"
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
@@ -187,5 +189,38 @@ func TestActWaitEndsOnceTheScreenHoldsStill(t *testing.T) {
 	out = actResult(t, newWaitScreen(&changingScreen{}, nil), map[string]any{"op": "wait", "ms": 3000})
 	if !out.Success || time.Since(started) > time.Second {
 		t.Fatalf("act = %+v after %s; want a first wait to end at once", out, time.Since(started))
+	}
+}
+
+// menuScreen opens a menu, changing the whole screen, on the first key:
+// the change has happened by the time the key's step ends.
+type menuScreen struct{ *fakeDesktop }
+
+func (m menuScreen) Key(ctx context.Context, key desktop.Key, down bool) error {
+	m.shade = 200
+	return m.fakeDesktop.Key(ctx, key, down)
+}
+
+// Replay of a prod act: a key opens a menu at once, and the wait_for on a
+// change after it ends at once too, instead of waiting out its timeout
+// for a second change.
+func TestWaitForCountsAChangeThePreviousStepMade(t *testing.T) {
+	fake := &fakeDesktop{displays: []desktop.Display{{Bounds: image.Rect(0, 0, 1600, 1000), Primary: true}}}
+	screen := menuScreen{fake}
+	s := newScreenControl(func() (Desktop, error) { return Desktop{Screen: fake, Input: screen}, nil }, nil)
+	var waited time.Duration
+	ctx := trace.WithSink(t.Context(), func(span trace.Span) {
+		if span.Name == "input" && span.Attrs["op"] == workspace.OpWaitFor {
+			waited = span.Duration
+		}
+	})
+	encoded, _ := json.Marshal(map[string]any{"steps": []map[string]any{{"op": "key", "keys": "shift+a"}, {"op": "wait_for", "until": "change"}}})
+	result := s.execute(ctx, bridge.Call{ID: "c1", Op: workspace.OpAct, Args: encoded})
+	var out workspace.DesktopActionResult
+	if err := json.Unmarshal(result.Result, &out); err != nil || !result.OK || !out.Success {
+		t.Fatalf("act = %+v, %q", result.Error, out.Error)
+	}
+	if waited == 0 || waited >= 50*time.Millisecond {
+		t.Errorf("wait_for took %s, want under 50 ms", waited)
 	}
 }

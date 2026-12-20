@@ -602,7 +602,7 @@ func (s *screenControl) look(ctx context.Context, settle bool) workspace.Desktop
 // not happen, and the picture shows the screen as it is.
 func (s *screenControl) waitAndLook(ctx context.Context, in workspace.WaitForInput) (workspace.DesktopActionResult, error) {
 	started := time.Now()
-	err := s.waitFor(ctx, in.Step())
+	err := s.waitFor(ctx, in.Step(), nil)
 	var timedOut *bridge.CallError
 	if err != nil && (!errors.As(err, &timedOut) || timedOut.Code != bridge.ErrorTimeout || ctx.Err() != nil) {
 		return workspace.DesktopActionResult{}, err

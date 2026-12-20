@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"fmt"
+	"image"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -67,6 +68,7 @@ func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done in
 	if err != nil {
 		return 0, nil, err
 	}
+	var baseline *image.RGBA
 	for i, step := range in.Steps {
 		if i > 0 {
 			if err := s.between(ctx, in.Steps[i-1], step); err != nil {
@@ -88,7 +90,13 @@ func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done in
 		if i > 0 {
 			prev = &in.Steps[i-1]
 		}
-		if err := s.step(ctx, prev, step); err != nil {
+		// before is from before prev: a wait_for on a change compares
+		// against it.
+		before := baseline
+		if baseline, err = s.baselineFor(ctx, in.Steps, i, before); err != nil {
+			return i, nil, stepError(i, total, step.Op, err, i)
+		}
+		if err := s.step(ctx, prev, step, before); err != nil {
 			failure := stepError(i, total, step.Op, err, i)
 			if ctx.Err() != nil || failure.Code == bridge.ErrorCancelled {
 				return i, nil, failure
@@ -181,14 +189,15 @@ func (s *screenControl) outOfApp(ctx context.Context, app apps.App) (string, err
 	return "", nil
 }
 
-// step runs one step; prev is the one before it, nil for the first.
-func (s *screenControl) step(ctx context.Context, prev *workspace.ActStep, step workspace.ActStep) error {
+// step runs one step; prev is the one before it, nil for the first, and
+// before a small frame from before prev, for a wait_for on a change.
+func (s *screenControl) step(ctx context.Context, prev *workspace.ActStep, step workspace.ActStep, before *image.RGBA) error {
 	defer trace.Since(ctx, "input", time.Now(), "op", step.Op)
 	switch step.Op {
 	case workspace.OpWait:
 		return s.waitStill(ctx, prev, time.Duration(step.Ms)*time.Millisecond)
 	case workspace.OpWaitFor:
-		return s.waitFor(ctx, step)
+		return s.waitFor(ctx, step, before)
 	case workspace.OpType:
 		return s.typeText(ctx, step.Typing())
 	case workspace.OpKey:
@@ -198,6 +207,24 @@ func (s *screenControl) step(ctx context.Context, prev *workspace.ActStep, step 
 		return err
 	}
 	return s.pointer(ctx, step.Op, step.Pointer())
+}
+
+// baselineFor is the small frame a wait_for on a change after step i
+// compares against: taken before step i, so a change step i makes counts
+// at once. A wait step passes on the one from before the step it follows
+// (last). Nil when no such wait_for comes next.
+func (s *screenControl) baselineFor(ctx context.Context, steps []workspace.ActStep, i int, last *image.RGBA) (*image.RGBA, error) {
+	next := i + 1
+	for next < len(steps) && steps[next].Op == workspace.OpWait {
+		next++
+	}
+	if next == len(steps) || !waitsForChange(steps[next]) || s.desktop.Screen == nil {
+		return nil, nil
+	}
+	if steps[i].Op == workspace.OpWait && last != nil {
+		return last, nil
+	}
+	return s.changeFrame(ctx)
 }
 
 // checkStep finds what would make a step fail before any step runs: an
