@@ -121,8 +121,9 @@ const (
 	// of steps; its call's timeout grows with them.
 	MaximumWaitMs = 5000
 	// DefaultWaitForMs and MaximumWaitForMs bound a wait_for step's
-	// timeoutMs.
-	DefaultWaitForMs = 5000
+	// timeoutMs. A screen change or window that hasn't come in 2 s mostly
+	// isn't coming: the model is better told than kept waiting.
+	DefaultWaitForMs = 2000
 	MaximumWaitForMs = 15000
 )
 
@@ -498,7 +499,7 @@ func desktopDescription(op string) string {
 		return fmt.Sprintf("Do a whole request in one call: its steps in order, much faster than a call per step. "+
 			"Calls in one response run at the same time, so steps that must happen in order go in one act. "+
 			"Each step has an op (click, move, drag, scroll, type, key, launch, wait or wait_for) and that action's arguments: x and y (as click takes them), text, keys, app and so on. "+
-			"wait_for waits as the wait_for action does; wait pauses ms (at most %d, %d when the person's computer runs the steps): use it only when nothing visible marks a step done. "+
+			"wait_for waits as the wait_for action does, and ends as soon as it holds; wait waits at most ms (%d, %d when the person's computer runs the steps) for the screen to hold still after the step before, so prefer wait_for or expect. "+
 			"Mark a step that sends, submits, deletes or pays consequential. "+
 			`Such as: {"app": "Google Chrome", "steps": [{"op": "key", "keys": "ctrl+t"}, {"op": "type", "text": "example.com"}, {"op": "key", "keys": "enter"}], "expect": [{"window": "Example Domain"}], "done": true}. `+
 			"The steps stop at the first that fails: success false, error says which, and the screenshot shows where they stopped. "+
@@ -510,7 +511,7 @@ func desktopDescription(op string) string {
 	case OpWaitFor:
 		return fmt.Sprintf("Wait on the computer, instead of taking screenshot after screenshot, until: "+
 			"a window whose title or app contains window appears (gone true: until it goes); or, without window, the screen changes and then holds still (until change, the default) or just holds still (until settle). "+
-			"It waits at most timeoutMs (default %d, at most %d) and returns one screenshot at the end, like an input action; success false with error when it ran out of time. Use it for anything loading or finishing.",
+			"It waits at most timeoutMs (default %d, at most %d; leave it out unless something takes longer, such as an app starting) and returns one screenshot at the end, like an input action; success false with error when it ran out of time. Use it for anything loading or finishing.",
 			DefaultWaitForMs, MaximumWaitForMs)
 	}
 	return ""

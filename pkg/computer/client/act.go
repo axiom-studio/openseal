@@ -83,7 +83,11 @@ func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done in
 				return i, stepError(i, total, step.Op, callError(bridge.ErrorFailed, why), i), nil
 			}
 		}
-		if err := s.step(ctx, step); err != nil {
+		var prev *workspace.ActStep
+		if i > 0 {
+			prev = &in.Steps[i-1]
+		}
+		if err := s.step(ctx, prev, step); err != nil {
 			failure := stepError(i, total, step.Op, err, i)
 			if ctx.Err() != nil || failure.Code == bridge.ErrorCancelled {
 				return i, nil, failure
@@ -176,11 +180,11 @@ func (s *screenControl) outOfApp(ctx context.Context, app apps.App) (string, err
 	return "", nil
 }
 
-// step runs one step.
-func (s *screenControl) step(ctx context.Context, step workspace.ActStep) error {
+// step runs one step; prev is the one before it, nil for the first.
+func (s *screenControl) step(ctx context.Context, prev *workspace.ActStep, step workspace.ActStep) error {
 	switch step.Op {
 	case workspace.OpWait:
-		return settle(ctx, time.Duration(step.Ms)*time.Millisecond)
+		return s.waitStill(ctx, prev, time.Duration(step.Ms)*time.Millisecond)
 	case workspace.OpWaitFor:
 		return s.waitFor(ctx, step)
 	case workspace.OpType:
@@ -332,16 +336,36 @@ func pointerOp(op string) bool {
 // settleStep waits until the screen holds still, so the next step acts on
 // what the last one opened, at most stepSettleMost.
 func (s *screenControl) settleStep(ctx context.Context) error {
+	return s.settleWithin(ctx, stepSettleMost)
+}
+
+// waitStill is act's wait step: ms is at most how long it waits, for the
+// screen to hold still after prev. Nothing is pending before the first
+// step or after another wait, so it ends at once there. A fixed wait
+// mostly waited for a screen that had long finished.
+func (s *screenControl) waitStill(ctx context.Context, prev *workspace.ActStep, most time.Duration) error {
+	if prev == nil || prev.Op == workspace.OpWait || prev.Op == workspace.OpWaitFor {
+		return nil
+	}
+	if s.desktop.Screen == nil {
+		// Nothing to look at: the wait is all there is.
+		return settle(ctx, most)
+	}
+	return s.settleWithin(ctx, most)
+}
+
+// settleWithin waits until the screen holds still, at most most.
+func (s *screenControl) settleWithin(ctx context.Context, most time.Duration) error {
 	defer steptiming.Since(ctx, "settle", time.Now())
 	if s.desktop.Screen == nil {
 		// Nothing to look at: a step without a screen is a key or text.
-		return settle(ctx, settleFirst)
+		return settle(ctx, min(settleFirst, most))
 	}
 	shown, err := s.current(ctx)
 	if err != nil {
 		return err
 	}
 	width, height := fit(shown.area.Size(), changeFrame, changeFrame)
-	_, _, _, err = s.settledFrame(ctx, shown.area, width, height, stepSettleMost)
+	_, _, _, err = s.settledFrame(ctx, shown.area, width, height, most)
 	return err
 }

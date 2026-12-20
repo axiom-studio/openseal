@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
 	"github.com/axiom-studio/openseal/pkg/workspace"
@@ -170,5 +171,21 @@ func TestWaitForTimeoutStopsTheStepsAndShowsTheScreen(t *testing.T) {
 		if strings.HasPrefix(event, "type") {
 			t.Fatal("steps after a timed-out wait_for must not run")
 		}
+	}
+}
+
+// wait is a most: it ends once the screen holds still after the step
+// before it, and at once when no step came before.
+func TestActWaitEndsOnceTheScreenHoldsStill(t *testing.T) {
+	still := &changingScreen{frames: []uint8{40}}
+	started := time.Now()
+	out := actResult(t, newWaitScreen(still, nil), map[string]any{"op": "key", "keys": "f3"}, map[string]any{"op": "wait", "ms": 3000})
+	if !out.Success || time.Since(started) > time.Second {
+		t.Fatalf("act = %+v after %s; want the wait over once the screen held still", out, time.Since(started))
+	}
+	started = time.Now()
+	out = actResult(t, newWaitScreen(&changingScreen{}, nil), map[string]any{"op": "wait", "ms": 3000})
+	if !out.Success || time.Since(started) > time.Second {
+		t.Fatalf("act = %+v after %s; want a first wait to end at once", out, time.Since(started))
 	}
 }
