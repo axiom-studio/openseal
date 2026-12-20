@@ -486,7 +486,15 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 		if err != nil {
 			return nil, err
 		}
-		result := s.after(ctx)
+		if in.Done && stopped == nil {
+			// The request is done and what it expects held: the Run ends
+			// here, and nobody looks at a picture of it.
+			return workspace.DesktopActionResult{Success: true, Steps: steps, Expected: len(in.Expect) > 0, Outcome: actOutcome(steps, in)}, nil
+		}
+		// act waited for the screen to hold still after its last step
+		// when it checked the end there.
+		settled := steps == len(in.Steps) && (strings.TrimSpace(in.App) != "" || len(in.Expect) > 0)
+		result := s.look(ctx, !settled)
 		result.Steps = steps
 		result.Expected = stopped == nil && len(in.Expect) > 0
 		if stopped != nil {
@@ -558,6 +566,12 @@ func (s *screenControl) pointer(ctx context.Context, op string, in workspace.Poi
 // nothing it can see. The action is done either way, so a
 // failed screenshot is reported, not failed.
 func (s *screenControl) after(ctx context.Context) workspace.DesktopActionResult {
+	return s.look(ctx, true)
+}
+
+// look is after, waiting for the screen to hold still first only when
+// settle is set: a caller that just saw it hold still takes one frame.
+func (s *screenControl) look(ctx context.Context, settle bool) workspace.DesktopActionResult {
 	result := workspace.DesktopActionResult{Success: true}
 	if s.desktop.Screen == nil {
 		return result
@@ -568,7 +582,7 @@ func (s *screenControl) after(ctx context.Context) workspace.DesktopActionResult
 		return result
 	}
 	display := shown.display
-	shot, fp, err := s.shoot(ctx, workspace.ScreenshotInput{Display: &display, MaxWidth: s.shotSize.X, MaxHeight: s.shotSize.Y}, true)
+	shot, fp, err := s.shoot(ctx, workspace.ScreenshotInput{Display: &display, MaxWidth: s.shotSize.X, MaxHeight: s.shotSize.Y}, settle)
 	if err != nil {
 		result.ScreenshotError = screenError(err).Message
 		return result

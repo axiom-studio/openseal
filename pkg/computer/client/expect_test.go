@@ -261,3 +261,19 @@ func TestActConditionMayNameAWindowAndARegion(t *testing.T) {
 		t.Fatalf("act = %+v, want the window part to fail", out)
 	}
 }
+
+// A done act whose expect held ends the Run: nobody looks at the screen
+// after it, so none is taken.
+func TestADoneActThatHeldTakesNoScreenshot(t *testing.T) {
+	s, _, _, _ := cubeRunScreen()
+	fullShot(t, s, "", map[string]any{})
+	out := actWith(t, s, map[string]any{"app": "Blender", "steps": cubeSteps, "done": true,
+		"expect": []map[string]any{{"window": "Blender"}}})
+	if !out.Success || !out.Expected || out.ScreenshotResult != nil || out.Outcome != "All 4 steps done; expect held. The request is done." {
+		t.Fatalf("act = %+v; want done without a picture", out)
+	}
+	out = actWith(t, s, map[string]any{"app": "Blender", "steps": cubeSteps})
+	if !out.Success || out.ScreenshotResult == nil && out.ScreenNote == "" {
+		t.Fatalf("act = %+v; an act that isn't done shows the screen", out)
+	}
+}
