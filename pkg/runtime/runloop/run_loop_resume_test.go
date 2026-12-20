@@ -281,6 +281,8 @@ type resumeHarness struct {
 	producer *resumeProducer
 	tools    *resumeTools
 	final    *resumeFinal
+	// authority is the control authority of the binding every claim gets.
+	authority agentrun.ControlAuthority
 }
 
 func (h *resumeHarness) sessions() models.AgentSessionStore { return h.store }
@@ -353,7 +355,7 @@ func (h *resumeHarness) driveWith(worker string, producer agentrun.StepProducer)
 		h.t.Fatal(err)
 	}
 	return h.loop.Drive(ctx, Claim{Run: claimed, WorkerID: worker, Binding: &agentrun.TurnRunnerBinding{
-		Producer: producer, Session: session, Tools: h.tools, Final: h.final,
+		Producer: producer, Session: session, Tools: h.tools, Final: h.final, Authority: h.authority,
 	}})
 }
 

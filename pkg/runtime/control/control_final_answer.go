@@ -270,8 +270,16 @@ func (x *Executor) PlainTextFinal(ctx context.Context, cc agentrun.ControlContex
 	if cc.Run.Status != models.AgentRunStatusRunning || cc.WorkerID == "" || cc.Run.LeaseOwner != cc.WorkerID {
 		return Result{}, models.ErrLeaseLost
 	}
+	// A step whose calls completed the request (a remote's done step, kept
+	// completed and final with its calls settled) ends on them: its reply
+	// is empty and its actions did the work, as after a finish call. Any
+	// other plain final on an entry with tool calls is a loop bug.
+	afterActions := false
 	if cc.Assistant != nil && cc.Assistant.Assistant != nil && len(cc.Assistant.Assistant.ToolCalls) > 0 {
-		return Result{}, errors.New("plain-text final on an assistant entry with tool calls")
+		if cc.Step.Status != models.AgentTurnStatusCompleted || !cc.Step.Final || strings.TrimSpace(text) != "" {
+			return Result{}, errors.New("plain-text final on an assistant entry with tool calls")
+		}
+		afterActions = true
 	}
 	cc.Entry = nil
 	mode := cc.Authority.EffectiveFinalMode()
@@ -289,7 +297,7 @@ func (x *Executor) PlainTextFinal(ctx context.Context, cc agentrun.ControlContex
 		}
 		return x.rejectFinal(ctx, cc, true, rejection)
 	}
-	final, rejection, err := x.acceptReply(ctx, cc, mode, text, false)
+	final, rejection, err := x.acceptReply(ctx, cc, mode, text, afterActions)
 	if err != nil {
 		return Result{}, err
 	}

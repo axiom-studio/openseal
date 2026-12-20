@@ -9,6 +9,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/activity"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
+	"github.com/axiom-studio/openseal/pkg/runtime/control"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 )
 
@@ -125,10 +126,13 @@ func TestRunLoopHandOffWithoutSteeringRequeuesForAMessage(t *testing.T) {
 
 // A remote's done step (its call completed the request) is kept completed
 // and final with its call settled: woken, the Run ends with no answer and
-// no model call of its own, as a silent finish does.
+// no model call of its own, as a silent finish does. The real control
+// executor judges the end, with a Reflex Run's authority.
 func TestRunLoopEndsSilentlyAfterARemotesDoneStep(t *testing.T) {
 	eachLoopStore(t, "handoff-done", func(t *testing.T, store models.KernelStore) {
 		h := newResumeHarness(t, store, nil, resumeLease)
+		h.authority = agentrun.ControlAuthority{FinishWithoutAnswer: true}
+		h.loop.config.PlainTextFinal = (&control.Executor{Portfolio: store, Sessions: store.(models.AgentSessionStore)}).PlainTextFinal
 		wake := &models.WakeCondition{Type: models.RemoteStepsWakeType, Reference: "lease-1", TakesMessages: true}
 		producer := &handingOffProducer{inner: h.producer, handoff: agentrun.StepsHandedOff{Wake: wake}}
 		if exit := h.driveWith("worker-a", producer); exit.Err != nil || exit.Reason != ExitParked {
@@ -186,7 +190,12 @@ func TestRunLoopEndsSilentlyAfterARemotesDoneStep(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.clock.Advance(2 * resumeLease)
-		h.expectCompleted(h.driveWith("worker-b", producer), "")
+		if exit := h.driveWith("worker-b", producer); exit.Err != nil || exit.Reason != ExitFinal {
+			t.Fatalf("exit = %s, %v; want final", exit.Reason, exit.Err)
+		}
+		if run := h.runNow(); run.Status != models.AgentRunStatusCompleted || run.FailureExplanation != nil || run.Output["summary"] != "" {
+			t.Fatalf("run = %s output %#v explanation %#v; want completed silently", run.Status, run.Output, run.FailureExplanation)
+		}
 		if calls := h.producer.calls(); len(calls) != 0 {
 			t.Fatalf("model calls = %v; want none after the done step", calls)
 		}

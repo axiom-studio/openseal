@@ -105,6 +105,30 @@ func TestPlainTextIsFinalAnswer(t *testing.T) {
 	}
 }
 
+// A remote's done step (completed and final, its calls settled) ends on its
+// calls: an empty reply after actions, silent for a Run that may finish
+// without an answer, with no model call. A done step that still carries
+// text is a loop bug.
+func TestDoneStepEndsOnItsCalls(t *testing.T) {
+	f := newFinalFixture(t)
+	done := func() agentrun.ControlContext {
+		cc := f.plainContext("step-2", 2, agentrun.ControlAuthority{FinishWithoutAnswer: true})
+		cc.Step.Status, cc.Step.Final = models.AgentTurnStatusCompleted, true
+		cc.Assistant.Assistant.ToolCalls = []models.ModelToolCall{{ID: "plan", Name: "computer_act"}}
+		return cc
+	}
+	result, err := f.exec.PlainTextFinal(f.ctx, done(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if final := requireFinal(t, result); !final.PlainText || !final.Silent() || final.Answer != "" {
+		t.Fatalf("final = %#v", final)
+	}
+	if _, err := f.exec.PlainTextFinal(f.ctx, done(), "I deleted it."); err == nil {
+		t.Fatal("done step accepted with text")
+	}
+}
+
 // A reply that looks like the old tool's arguments is just text.
 func TestPlainTextJSONStaysText(t *testing.T) {
 	f := newFinalFixture(t)
