@@ -46,6 +46,13 @@ const (
 	OpWaitFor = "wait_for"
 )
 
+// DoneArgument is the input actions' optional boolean that the call
+// completes the person's request: a computer running a Run's steps ends the
+// Run once every call of the response succeeded (remoteloop.Driver), with
+// no further model call. Only input actions have it; a look never ends a
+// Run.
+const DoneArgument = "done"
+
 // DesktopOps are the desktop operations in the order tools list them.
 var DesktopOps = []string{OpScreenshot, OpClick, OpMove, OpDrag, OpScroll, OpType, OpKey, OpLaunch, OpAct, OpWaitFor}
 
@@ -424,6 +431,11 @@ func consequentialProperty() map[string]interface{} {
 		"description": "true when it sends, submits, deletes, pays or buys: the person gets a few seconds to cancel first. Not for opening, selecting, navigating, searching or typing."}
 }
 
+// doneProperty is every input action's done (DoneArgument).
+func doneProperty() map[string]interface{} {
+	return map[string]interface{}{"type": "boolean", "description": "true when this call completes the person's request"}
+}
+
 const pointSentence = "x and y are pixels of the last full screenshot, or of a zoom when you also pass that zoom's region. "
 
 // ReadingRule is how a model reads what is on a screen, in the prompts of
@@ -563,6 +575,9 @@ func desktopInput(op string) map[string]interface{} {
 		for name, property := range waitForProperties(integer, enum) {
 			properties[name] = property
 		}
+	}
+	if !DesktopOpReads(op) {
+		properties[DoneArgument] = doneProperty()
 	}
 	schema := map[string]interface{}{"type": "object", "additionalProperties": false, "properties": properties}
 	if required != nil {
