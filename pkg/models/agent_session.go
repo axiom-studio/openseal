@@ -410,6 +410,11 @@ type ModelToolCall struct {
 	// ArgumentsError is set when the provider's arguments were not a JSON
 	// object after the in-step retry; Arguments is then {}.
 	ArgumentsError string `json:"argumentsError,omitempty"`
+	// Complete is set only on a call previewed while its response streams,
+	// once the provider said its arguments are final (Responses
+	// function_call_arguments.done / output_item.done, Messages
+	// content_block_stop). Never stored.
+	Complete bool `json:"-"`
 }
 
 // AssistantNative is the provider-native content, verbatim. It is never

@@ -460,9 +460,12 @@ func streamAnthropicStep(ctx context.Context, client anthropic.Client, c llm.Cal
 	// The preview reads the text streamed so far; it is kept running here
 	// so each delta costs only its own length.
 	var streamed strings.Builder
+	// Blocks stream one after another: the first closed have stopped, and a
+	// tool_use block's input is final once its content_block_stop is in.
+	closed := 0
 	for stream.Next() {
 		event := stream.Current()
-		output, toolStart := false, false
+		output, toolStart, toolStop := false, false, false
 		switch typed := event.AsAny().(type) {
 		case anthropic.ContentBlockStartEvent:
 			toolStart = typed.ContentBlock.Type == "tool_use"
@@ -486,6 +489,8 @@ func streamAnthropicStep(ctx context.Context, client anthropic.Client, c llm.Cal
 					invalidInput[index] = append(json.RawMessage(nil), block.Input...)
 					block.Input = json.RawMessage("{}")
 				}
+				toolStop = block.Type == "tool_use"
+				closed = len(message.Content)
 			}
 		case anthropic.MessageDeltaEvent:
 			if reported := llm.GatewayCost(typed.Usage.JSON.ExtraFields["cost"].Raw()); reported > 0 {
@@ -498,8 +503,8 @@ func streamAnthropicStep(ctx context.Context, client anthropic.Client, c llm.Cal
 		if err := message.Accumulate(event); err != nil {
 			return nil, modelstep.NewTurnHostFailure("provider_response_failed", "The model provider ended the response with an error.", true)
 		}
-		if output || toolStart {
-			if err := anthropicStepPreview(ctx, c.Preview, message, streamed.String()); err != nil {
+		if output || toolStart || toolStop {
+			if err := anthropicStepPreview(ctx, c.Preview, message, streamed.String(), closed, invalidInput); err != nil {
 				return nil, err
 			}
 		}
@@ -526,15 +531,18 @@ func streamAnthropicStep(ctx context.Context, client anthropic.Client, c llm.Cal
 
 // anthropicStepPreview feeds the step's answer preview from the message so
 // far: the tool calls once one has started, otherwise the text streamed so
-// far.
-func anthropicStepPreview(ctx context.Context, preview llm.Preview, message anthropic.Message, text string) error {
+// far. A call of the first closed blocks is Complete unless its input was
+// not JSON (its {} stands in for it).
+func anthropicStepPreview(ctx context.Context, preview llm.Preview, message anthropic.Message, text string, closed int, invalidInput map[int]json.RawMessage) error {
 	if preview == nil {
 		return nil
 	}
 	var calls []models.ModelToolCall
-	for _, block := range message.Content {
+	for index, block := range message.Content {
 		if block.Type == "tool_use" {
-			calls = append(calls, models.ModelToolCall{ID: block.ID, Name: block.Name, Arguments: json.RawMessage(block.Input)})
+			_, invalid := invalidInput[index]
+			calls = append(calls, models.ModelToolCall{ID: block.ID, Name: block.Name, Arguments: json.RawMessage(block.Input),
+				Complete: index < closed && !invalid})
 		}
 	}
 	if len(calls) > 0 {

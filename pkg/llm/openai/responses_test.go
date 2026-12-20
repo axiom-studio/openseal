@@ -618,3 +618,45 @@ func TestResponsesStreamFailureSeparatesRejectionsFromFailedResponses(t *testing
 		}
 	}
 }
+
+// A function call is previewed Complete only once Responses says its
+// arguments are final (function_call_arguments.done, or output_item.done
+// when that comes first), not when its arguments merely parse.
+func TestResponsesStepPreviewMarksCallsCompleteOnDone(t *testing.T) {
+	added := func(index int, callID string) string {
+		return rsEvent(map[string]any{"type": "response.output_item.added", "output_index": index, "sequence_number": 1,
+			"item": map[string]any{"type": "function_call", "id": "fc_" + callID, "call_id": callID, "name": "lookup_order", "arguments": "", "status": "in_progress"}})
+	}
+	delta := func(index int, piece string) string {
+		return rsEvent(map[string]any{"type": "response.function_call_arguments.delta", "output_index": index, "item_id": "fc", "sequence_number": 2, "delta": piece})
+	}
+	output := []map[string]any{rsFunctionCall("fc_call_1", "call_1", "lookup_order", `{"id":"7"}`), rsFunctionCall("fc_call_2", "call_2", "lookup_order", `{"id":"8"}`)}
+	stream := rsEvent(map[string]any{"type": "response.created", "sequence_number": 0,
+		"response": map[string]any{"id": "resp_1", "object": "response", "model": "gpt-test", "status": "in_progress", "output": []any{}}}) +
+		added(0, "call_1") + delta(0, `{}`) +
+		rsEvent(map[string]any{"type": "response.function_call_arguments.done", "output_index": 0, "item_id": "fc_call_1", "sequence_number": 3, "arguments": `{"id":"7"}`}) +
+		rsEvent(map[string]any{"type": "response.output_item.done", "output_index": 0, "sequence_number": 4, "item": output[0]}) +
+		added(1, "call_2") + delta(1, `{"id":`) + delta(1, `"8"}`) +
+		rsEvent(map[string]any{"type": "response.output_item.done", "output_index": 1, "sequence_number": 5, "item": output[1]}) +
+		rsEvent(map[string]any{"type": "response.completed", "sequence_number": 6, "response": map[string]any{"id": "resp_1", "object": "response",
+			"model": "gpt-test", "status": "completed", "output": output, "usage": map[string]any{"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}}})
+	fake := newFakeResponses(t, "/v1/responses", stream)
+	preview := &steptest.Preview{}
+	call := rsStepCall(fake.binding(), []models.SessionEntryView{steptest.UserView("u1", 1, "go")})
+	call.Preview = preview
+	if _, err := (Responses{}).Call(t.Context(), steptest.ClientCall(call, fake.client())); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		`lookup_order()`,
+		`lookup_order({})`,
+		`lookup_order({"id":"7"})!`,
+		`lookup_order({"id":"7"})!,lookup_order()`,
+		`lookup_order({"id":"7"})!,lookup_order({"id":)`,
+		`lookup_order({"id":"7"})!,lookup_order({"id":"8"})`,
+		`lookup_order({"id":"7"})!,lookup_order({"id":"8"})!`,
+	}
+	if !slices.Equal(preview.Complete, want) {
+		t.Fatalf("previewed calls =\n%q\nwant\n%q", preview.Complete, want)
+	}
+}

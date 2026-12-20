@@ -315,7 +315,9 @@ func streamResponsesStep(ctx context.Context, stream responsesEventStream, c llm
 	var streamed strings.Builder
 	terminal := false
 	// The preview sees the function calls as they stream: names from
-	// output_item.added, arguments from the argument deltas.
+	// output_item.added, arguments from the argument deltas, and the final
+	// arguments, marked Complete, from function_call_arguments.done or
+	// output_item.done, whichever comes first.
 	var previewCalls []models.ModelToolCall
 	previewCallIndex := map[int64]int{}
 	for stream.Next() {
@@ -344,6 +346,16 @@ func streamResponsesStep(ctx context.Context, stream responsesEventStream, c llm
 			output = typed.Delta != ""
 			if index, ok := previewCallIndex[typed.OutputIndex]; ok && output {
 				previewCalls[index].Arguments = append(previewCalls[index].Arguments, typed.Delta...)
+				previewErr = c.Previewer().ToolCalls(ctx, previewCalls)
+			}
+		case responses.ResponseFunctionCallArgumentsDoneEvent:
+			if index, ok := previewCallIndex[typed.OutputIndex]; ok && !previewCalls[index].Complete {
+				previewCalls[index].Arguments, previewCalls[index].Complete = json.RawMessage(typed.Arguments), true
+				previewErr = c.Previewer().ToolCalls(ctx, previewCalls)
+			}
+		case responses.ResponseOutputItemDoneEvent:
+			if index, ok := previewCallIndex[typed.OutputIndex]; ok && typed.Item.Type == "function_call" && !previewCalls[index].Complete {
+				previewCalls[index].Arguments, previewCalls[index].Complete = json.RawMessage(typed.Item.Arguments), true
 				previewErr = c.Previewer().ToolCalls(ctx, previewCalls)
 			}
 		case responses.ResponseCompletedEvent:

@@ -105,11 +105,14 @@ func (s *Stream) ToolCalls(_ context.Context, calls []models.ModelToolCall) erro
 		}
 	}
 	added := false
-	// Only a call another call follows has its arguments in for certain: a
-	// call still streaming may show arguments that parse ("{}") before
-	// its real ones arrive. The last call waits for the whole response.
-	for _, call := range calls[len(s.queued):max(len(s.queued), len(calls)-1)] {
-		if !s.startsEarly(call) {
+	// A call still streaming may show arguments that parse ("{}") before
+	// its real ones arrive. Its arguments are in for certain once the
+	// provider marks it Complete, or, where the provider marks no call
+	// (Chat Completions), once another call follows it; such a last call
+	// waits for the whole response.
+	for i := len(s.queued); i < len(calls); i++ {
+		call := calls[i]
+		if !(call.Complete || i < len(calls)-1) || !s.startsEarly(call) {
 			break
 		}
 		call.Arguments = append(json.RawMessage(nil), call.Arguments...)

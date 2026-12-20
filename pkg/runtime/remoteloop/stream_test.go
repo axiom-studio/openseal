@@ -129,8 +129,40 @@ func TestStreamStartsACompleteCallBeforeTheResponseIsIn(t *testing.T) {
 	}
 }
 
+// The last call starts while the response still streams once the provider
+// marks its arguments Complete, but not on arguments that merely parse
+// ("{}" before the real ones), and it is not run again once the response
+// is in.
+func TestStreamStartsTheLastCallOnceItIsComplete(t *testing.T) {
+	journal := &memoryJournal{}
+	calls := newSignalCalls(journal)
+	host := &streamingHost{reply: func(ctx context.Context, n int, stream *Stream, req models.ModelStepRequest) (models.ModelStepResult, error) {
+		if n > 1 {
+			return modelsteptest.StepResult(req, ""), nil
+		}
+		_ = stream.ToolCalls(ctx, []models.ModelToolCall{{ID: "k1", Name: "computer_key", Arguments: json.RawMessage(`{}`)}})
+		_ = stream.ToolCalls(ctx, []models.ModelToolCall{keyCall("k1")})
+		time.Sleep(20 * time.Millisecond)
+		if calls.count() != 0 {
+			t.Fatal("the last call ran before the provider marked it complete")
+		}
+		complete := keyCall("k1")
+		complete.Complete = true
+		_ = stream.ToolCalls(ctx, []models.ModelToolCall{complete})
+		calls.waitRan(t)
+		return modelsteptest.StepResult(req, "", keyCall("k1")), nil
+	}}
+	driver, _ := streamDriver(host, calls, startsAll)
+	if _, err := driver.Run(context.Background(), testFrame()); err != nil {
+		t.Fatal(err)
+	}
+	if calls.count() != 1 || len(calls.unsaved) != 0 || len(host.requests) != 2 {
+		t.Fatalf("ran %d (unjournaled %v), model calls %d; want the key once, journaled, then the next model call", calls.count(), calls.unsaved, len(host.requests))
+	}
+}
+
 // A call Starts holds back (one that can't be taken back) waits for the
-// whole response, as do the calls after it.
+// whole response, as do the calls after it, even when complete.
 func TestStreamLeavesAHeldCallForTheWholeResponse(t *testing.T) {
 	journal := &memoryJournal{}
 	calls := newSignalCalls(journal)
@@ -138,8 +170,10 @@ func TestStreamLeavesAHeldCallForTheWholeResponse(t *testing.T) {
 		if n > 1 {
 			return modelsteptest.StepResult(req, ""), nil
 		}
-		held := models.ModelToolCall{ID: "k1", Name: "computer_key", Arguments: json.RawMessage(`{"keys":"enter"}`)}
-		_ = stream.ToolCalls(ctx, []models.ModelToolCall{held, keyCall("k2")})
+		held := models.ModelToolCall{ID: "k1", Name: "computer_key", Arguments: json.RawMessage(`{"keys":"enter"}`), Complete: true}
+		after := keyCall("k2")
+		after.Complete = true
+		_ = stream.ToolCalls(ctx, []models.ModelToolCall{held, after})
 		time.Sleep(20 * time.Millisecond)
 		if calls.count() != 0 {
 			t.Fatal("a held call, or one after it, ran before the response was in")

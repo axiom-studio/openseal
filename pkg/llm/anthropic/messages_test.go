@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -864,5 +865,33 @@ func TestAnthropicReplayBlocksDropsOnlyReasoning(t *testing.T) {
 	stripped := anthropicReplayBlocks(native, false)
 	if len(stripped) != 2 || string(stripped[0]) != `{"type":"text","text":"Checking."}` || !strings.Contains(string(stripped[1]), "tool_use") {
 		t.Fatalf("stripped = %s", stripped)
+	}
+}
+
+// A tool_use block is previewed Complete only at its content_block_stop:
+// the {} it starts with is not its input, nor is input that merely parses
+// while it still streams. Input that is not JSON is never Complete.
+func TestAnthropicStepPreviewMarksCallsCompleteOnBlockStop(t *testing.T) {
+	fake := newFakeAnthropic(t, anthropicTestStream("tool_use", toolUseBlock("toolu_1", "lookup_order", `{"id":"7"}`),
+		toolUseBlock("toolu_2", "lookup_order", ""), toolUseBlock("toolu_3", "lookup_order", `{"id":`)))
+	preview := &steptest.Preview{}
+	call := anthStepCall(fake.binding(), []models.SessionEntryView{steptest.UserView("u1", 1, "go")})
+	call.Preview = preview
+	if _, err := (Messages{}).Call(t.Context(), steptest.ClientCall(call, fake.client())); err != nil {
+		t.Fatal(err)
+	}
+	first, second := `lookup_order({"id":"7"})!`, `lookup_order({})!`
+	want := []string{
+		`lookup_order({})`,
+		`lookup_order({"id":"7"})`,
+		first,
+		first + `,lookup_order({})`,
+		first + "," + second,
+		first + "," + second + `,lookup_order({})`,
+		first + "," + second + `,lookup_order({"id":)`,
+		first + "," + second + `,lookup_order({})`,
+	}
+	if !slices.Equal(preview.Complete, want) {
+		t.Fatalf("previewed calls =\n%q\nwant\n%q", preview.Complete, want)
 	}
 }

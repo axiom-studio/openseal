@@ -65,8 +65,9 @@ func ClientCall(c llm.Call, client *http.Client) llm.Call {
 
 // Preview records what a step adapter feeds its preview, in order:
 // "thinking", "text:<reply so far>", "tools:<name>(<arguments>),..." and
-// "restart".
-type Preview struct{ Events []string }
+// "restart". Complete holds each tools event's calls again, with "!" after
+// a call the adapter marked Complete.
+type Preview struct{ Events, Complete []string }
 
 func (p *Preview) Thinking(context.Context) { p.Events = append(p.Events, "thinking") }
 
@@ -77,10 +78,17 @@ func (p *Preview) Text(_ context.Context, content string) error {
 
 func (p *Preview) ToolCalls(_ context.Context, calls []models.ModelToolCall) error {
 	parts := make([]string, 0, len(calls))
+	marked := make([]string, 0, len(calls))
 	for _, call := range calls {
-		parts = append(parts, call.Name+"("+string(call.Arguments)+")")
+		part := call.Name + "(" + string(call.Arguments) + ")"
+		parts = append(parts, part)
+		if call.Complete {
+			part += "!"
+		}
+		marked = append(marked, part)
 	}
 	p.Events = append(p.Events, "tools:"+strings.Join(parts, ","))
+	p.Complete = append(p.Complete, strings.Join(marked, ","))
 	return nil
 }
 
