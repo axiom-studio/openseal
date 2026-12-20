@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -558,5 +559,43 @@ func BenchmarkScaleTo4K(b *testing.B) {
 				scaleTo(full, size.X, size.Y)
 			}
 		})
+	}
+}
+
+func TestScreenshotOfDenseScreenFitsTheBudgetAndPlainKeepsItsQuality(t *testing.T) {
+	encodeAt := func(picture image.Image, quality int) []byte {
+		var out bytes.Buffer
+		if err := jpeg.Encode(&out, picture, &jpeg.Options{Quality: quality}); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	plain := image.NewRGBA(image.Rect(0, 0, 1024, 576))
+	for i := range plain.Pix {
+		plain.Pix[i] = 0xf0
+	}
+	data, _, err := encodeScreenshot(plain, "", screenshotQualities, screenshotBudget)
+	if err != nil || !bytes.Equal(data, encodeAt(plain, screenshotQualities[0])) {
+		t.Fatalf("a plain screen must keep quality %d (err %v)", screenshotQualities[0], err)
+	}
+	// Small text everywhere: fine strokes on a dark ground, as a terminal
+	// shrunk from 4K shows.
+	dense := image.NewRGBA(image.Rect(0, 0, 1024, 576))
+	for y := 0; y < 576; y++ {
+		for x := 0; x < 1024; x++ {
+			v := uint8(20)
+			if y%12 < 5 && (x*7+y*3)%5 < 2 && (x/40+y/12)%5 == 0 {
+				v = 200
+			}
+			o := dense.PixOffset(x, y)
+			dense.Pix[o], dense.Pix[o+1], dense.Pix[o+2], dense.Pix[o+3] = v, v, v+20, 0xff
+		}
+	}
+	if len(encodeAt(dense, screenshotQualities[0])) <= screenshotBudget {
+		t.Fatalf("the dense screen must be over the budget at the first quality, is %d", len(encodeAt(dense, screenshotQualities[0])))
+	}
+	data, _, err = encodeScreenshot(dense, "", screenshotQualities, screenshotBudget)
+	if err != nil || len(data) > screenshotBudget {
+		t.Fatalf("dense screen %d bytes, budget %d (err %v)", len(data), screenshotBudget, err)
 	}
 }

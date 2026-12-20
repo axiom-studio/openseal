@@ -729,11 +729,15 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 		data, mediaType, age, reused = s.reuseEncoded(index, width, height, in.Format, fp, captured)
 	}
 	if !reused {
-		qualities := screenshotQualities
-		if in.Region != nil {
-			qualities = zoomQualities
+		qualities, budget := screenshotQualities, screenshotBudget
+		switch {
+		case in.Region != nil:
+			qualities, budget = zoomQualities, workspace.MaximumScreenshotBytes
+		case width > workspace.DefaultScreenshotWidth:
+			// A larger screenshot was asked for to see more detail.
+			budget = workspace.MaximumScreenshotBytes
 		}
-		if data, mediaType, err = encodeScreenshot(scaled, in.Format, qualities); err != nil {
+		if data, mediaType, err = encodeScreenshot(scaled, in.Format, qualities, budget); err != nil {
 			return workspace.ScreenshotResult{}, fingerprint{}, err
 		}
 		if in.Region == nil {
@@ -877,17 +881,31 @@ func (v view) region(r workspace.Region) (image.Rectangle, error) {
 	return area, nil
 }
 
-// screenshotQualities are the JPEG qualities tried until the picture fits
-// workspace.MaximumScreenshotBytes. 60 keeps interface text readable (its
+// screenshotQualities are the JPEG qualities a full screenshot is tried at
+// until it fits screenshotBudget. 60 keeps interface text readable (its
 // ringing stays fainter than the strokes) at about 60% of the bytes of
 // 80, which mattered mostly for photos, not for screens.
-var screenshotQualities = []int{60, 45, 35}
+var screenshotQualities = []int{60, 35, 25}
+
+// screenshotBudget is the size a full screenshot aims for. The picture goes
+// to the model in every step's request, base64 and gzipped, next to about
+// 10 KB of instructions, tools and history; Cloudflare in front of the
+// gateway waits one more round trip (~230 ms) for a body over 64 KiB. Most
+// screens fit at 60 (a sparse one is 25–45 KB), a screen full of small
+// text (terminals, long pages) is 75–90 KB there and is sent at a lower
+// quality: shrunk to 1024 wide its text is a few pixels tall and barely
+// sharper at 60 than at 25, while layout, buttons and colours hold; the
+// model zooms (zoomQualities) to read it.
+const screenshotBudget = 44 << 10
 
 // zoomQualities are those of a region: it keeps more detail, falling back
 // further only when a large picture would not fit.
 var zoomQualities = []int{80, 60, 45, 35}
 
-func encodeScreenshot(picture image.Image, format string, qualities []int) ([]byte, string, error) {
+// encodeScreenshot encodes picture at the first of qualities whose bytes
+// fit budget, else at the last of them, which must fit
+// workspace.MaximumScreenshotBytes.
+func encodeScreenshot(picture image.Image, format string, qualities []int, budget int) ([]byte, string, error) {
 	limit := workspace.MaximumScreenshotBytes
 	if format == workspace.FormatPNG {
 		var out bytes.Buffer
@@ -903,12 +921,12 @@ func encodeScreenshot(picture image.Image, format string, qualities []int) ([]by
 	if format != "" && format != workspace.FormatJPEG {
 		return nil, "", callError(bridge.ErrorFailed, fmt.Sprintf("format must be %s or %s.", workspace.FormatJPEG, workspace.FormatPNG))
 	}
-	for _, quality := range qualities {
+	for i, quality := range qualities {
 		var out bytes.Buffer
 		if err := jpeg.Encode(&out, picture, &jpeg.Options{Quality: quality}); err != nil {
 			return nil, "", err
 		}
-		if out.Len() <= limit {
+		if out.Len() <= budget || (i == len(qualities)-1 && out.Len() <= limit) {
 			return out.Bytes(), "image/jpeg", nil
 		}
 	}
