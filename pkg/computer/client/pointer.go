@@ -95,9 +95,14 @@ func (s *screenControl) withPointer(ctx context.Context, at, end image.Point, do
 		return err
 	}
 	// A read that still shows where the pointer was before is a backend
-	// that hasn't caught up with the move, not the person.
-	if after, readErr := s.desktop.Cursor.Position(ctx); readErr == nil && !near(after, end) && !near(after, before) {
-		return errPersonActed
+	// that hasn't caught up with the move, not the person. A drag is not
+	// checked: the app under it may move the pointer itself while the
+	// button is held (Blender wraps it around the window to grab without
+	// limit), which would read as the person moving it.
+	if at == end {
+		if after, readErr := s.desktop.Cursor.Position(ctx); readErr == nil && !near(after, end) && !near(after, before) {
+			return errPersonActed
+		}
 	}
 	s.lent = &lent{home: home, at: end, run: s.caller}
 	return err
