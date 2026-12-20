@@ -72,5 +72,15 @@ func (e *Executor) FocusWindow(ctx context.Context, window desktop.Window) error
 	return e.screen.focusWindow(ctx, window)
 }
 
+// GiveBack puts the person's pointer back where they had it before run's
+// actions moved it, as run's steps end. Until then it stays where the
+// run last acted, so its keys go there; a pointer the person moved since
+// is theirs and stays.
+func (e *Executor) GiveBack(ctx context.Context, run string) error {
+	e.screen.mu.Lock()
+	defer e.screen.mu.Unlock()
+	return e.screen.giveBack(ctx, run)
+}
+
 // Close releases the screen control.
 func (e *Executor) Close() { e.screen.close() }

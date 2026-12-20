@@ -116,8 +116,9 @@ type Desktop struct {
 	// pointer. They change without the screen changing, so telling
 	// whether the screen changed leaves them out.
 	Overlays func() []image.Rectangle
-	// Cursor, when set, says where the person's pointer is, so an action
-	// that needs the real pointer puts it back right after (pointer.go).
+	// Cursor, when set, says where the person's pointer is, so the real
+	// pointer an action moved goes back there as the run's steps end
+	// (pointer.go).
 	Cursor Cursor
 	// Clicker, when set, clicks without moving the person's pointer.
 	Clicker Clicker
@@ -156,7 +157,7 @@ type screenControl struct {
 	// run was sent (settle.go).
 	caller string
 	sent   map[string]map[int]fingerprint
-	// lent is the person's pointer while a move left it hovering.
+	// lent is the person's pointer while a run has it (pointer.go).
 	lent *lent
 	// launchWait bounds the wait for a launched app's window (launchWait).
 	launchWait time.Duration
@@ -1015,9 +1016,8 @@ func clickSummary(in workspace.PointerInput, clicks int) string {
 	return summary
 }
 
-// move hovers the real pointer at x,y: the one action that leaves it
-// there, since what hovering opens closes when it leaves. The next action
-// that borrows the pointer puts it back where the person had it.
+// move hovers the real pointer at x,y, lent to the run like every action
+// that moves it (withPointer).
 func (s *screenControl) move(ctx context.Context, in workspace.PointerInput) error {
 	at, err := s.point(ctx, in.Region, in.X, in.Y)
 	if err != nil {
@@ -1029,7 +1029,7 @@ func (s *screenControl) move(ctx context.Context, in workspace.PointerInput) err
 		return err
 	}
 	if ok {
-		s.lent = &lent{home: home, at: at}
+		s.lent = &lent{home: home, at: at, run: s.caller}
 	}
 	return nil
 }
