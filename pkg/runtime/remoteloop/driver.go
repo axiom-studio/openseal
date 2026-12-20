@@ -13,6 +13,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/control"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
+	"github.com/axiom-studio/openseal/pkg/trace"
 )
 
 // Calls runs one governed action on the remote machine and returns its
@@ -111,6 +112,9 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 	if d.Host == nil || d.Calls == nil || d.Journal == nil || d.Recorder == nil {
 		return EndFailed, errors.New("remote loop driver is not configured")
 	}
+	if trace.IDOf(ctx).Run == "" {
+		ctx = trace.WithID(ctx, trace.ID{Run: frame.RunID})
+	}
 	local := newSession(frame)
 	producer, err := d.producer(frame, local)
 	if err != nil {
@@ -170,6 +174,7 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		// phases (llm), the computer's (capture, encode)
 		// and the driver's own.
 		timings := steptiming.New()
+		timings.Observe(stepPhases(ctx, index))
 		stepCtx := steptiming.With(ctx, timings)
 		var stream *Stream
 		if d.Admit == nil || index > 0 {
@@ -205,6 +210,8 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 			step.Assistant = *out.Assistant
 		}
 		made := d.now()
+		trace.Emit(ctx, trace.Span{Name: "model.step", Start: started, Duration: made.Sub(started),
+			Attrs: map[string]any{"index": index, "calls": len(step.Assistant.ToolCalls), "streamed_calls": len(ran)}})
 		if step.Final() {
 			more, err := d.listen(ctx, frame)
 			if err != nil {
@@ -223,7 +230,9 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		if d.Admit != nil && index == 0 {
 			// A predicted frame's first step goes on only under the
 			// host's frame, which the step's entries are made again on.
+			admitting := time.Now()
 			admitted, err := d.Admit(ctx)
+			trace.Since(ctx, "admit", admitting, "ok", err == nil)
 			if err != nil {
 				if ctx.Err() != nil {
 					return EndStopped, nil
@@ -247,6 +256,17 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		if done {
 			return end, nil
 		}
+	}
+}
+
+// stepPhases writes each phase of step index as a span (trace.Phases)
+// with the step's index.
+func stepPhases(ctx context.Context, index int) func(string, time.Time, time.Duration) {
+	if trace.SinkOf(ctx) == nil {
+		return nil
+	}
+	return func(phase string, start time.Time, d time.Duration) {
+		trace.Emit(ctx, trace.Span{Name: phase, Start: start, Duration: d, Attrs: map[string]any{"index": index}})
 	}
 }
 
@@ -289,6 +309,8 @@ func (d *Driver) listen(ctx context.Context, frame *Frame) (bool, error) {
 	}
 	started := d.now()
 	more, err := d.Listening(ctx, frame)
+	trace.Emit(ctx, trace.Span{Name: "listen", Start: started, Duration: d.now().Sub(started),
+		Attrs: map[string]any{"reason": "step with no calls made while the person may be talking", "more": more}})
 	if waited := d.now().Sub(started); waited >= 50*time.Millisecond {
 		d.logf("listened %s for the person to finish (more words: %t)", waited.Round(time.Millisecond), more)
 	}
@@ -492,7 +514,9 @@ func (d *Driver) run(ctx context.Context, frame *Frame, call models.ModelToolCal
 		result.Error, result.NotRun = err.Error(), true
 		return result
 	}
+	started := time.Now()
 	output, err := d.Calls.Run(ctx, frame.RunID, action.Action, action.ActionInput(input.Arguments))
+	trace.Since(ctx, "tool", started, "action", action.Action, "ok", err == nil)
 	var notRun *NotRunError
 	if errors.As(err, &notRun) {
 		result.Error, result.NotRun = notRun.Reason, true

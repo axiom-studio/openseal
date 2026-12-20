@@ -6,6 +6,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"github.com/axiom-studio/openseal/pkg/trace"
 )
 
 // Reservation is a remote's next command in a chat, held for it by the
@@ -50,8 +52,9 @@ type Speculation struct {
 	Frame   *Frame
 	Digests Digests
 
-	ctx    context.Context
-	cancel context.CancelFunc
+	ctx     context.Context
+	cancel  context.CancelFunc
+	started time.Time
 
 	mu       sync.Mutex
 	settled  chan struct{}
@@ -69,8 +72,9 @@ func NewSpeculation(parent context.Context, frame *Frame) (*Speculation, error) 
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(parent)
-	return &Speculation{Frame: frame, Digests: digests, ctx: ctx, cancel: cancel, settled: make(chan struct{})}, nil
+	ctx, cancel := context.WithCancel(trace.WithID(parent, trace.ID{Run: frame.RunID}))
+	trace.Mark(ctx, "speculation.start", "lease", frame.LeaseID)
+	return &Speculation{Frame: frame, Digests: digests, ctx: ctx, cancel: cancel, started: time.Now(), settled: make(chan struct{})}, nil
 }
 
 // Context is the context the speculation's steps run with.
@@ -126,6 +130,17 @@ func (s *Speculation) settle(admitted *Frame, err error) {
 	}
 	s.admitted, s.err = admitted, err
 	close(s.settled)
+	outcome := "admitted"
+	switch {
+	case errors.Is(err, ErrSuperseded):
+		outcome = "superseded"
+	case errors.Is(err, ErrAbandoned):
+		outcome = "abandoned"
+	}
+	// From the speculation's start to the host's answer: the time the
+	// host's admission took, beside the model call.
+	trace.Emit(s.ctx, trace.Span{Name: "speculation.settled", Start: s.started, Duration: time.Since(s.started),
+		Attrs: map[string]any{"outcome": outcome}})
 	if err != nil {
 		s.cancel()
 	}

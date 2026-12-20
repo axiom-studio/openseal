@@ -1,6 +1,8 @@
 package remoteloop
 
 import (
+	"time"
+
 	"context"
 	"errors"
 
@@ -8,6 +10,7 @@ import (
 	runtimeaction "github.com/axiom-studio/openseal/pkg/runtime/action"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
+	"github.com/axiom-studio/openseal/pkg/trace"
 )
 
 // LeaseState is where a Run stands with its remote.
@@ -147,7 +150,9 @@ func (p *Producer) Produce(ctx context.Context, in agentrun.StepInput) (agentrun
 // offer builds the step's frame and offers it. A step with no tool the
 // remote may run is never offered.
 func (p *Producer) offer(ctx context.Context, in agentrun.StepInput) (*Offered, error) {
+	framing := time.Now()
 	req, path, err := p.Framer.Frame(ctx, in)
+	trace.Since(ctx, "frame.build", framing, "ok", err == nil)
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +201,10 @@ func (p *Producer) offer(ctx context.Context, in agentrun.StepInput) (*Offered, 
 	if frame.ActionCalls, err = p.pictureCalls(ctx, in.Run.Scope, path); err != nil {
 		return nil, err
 	}
-	return p.Source.Offer(ctx, in.Run, frame)
+	offering := time.Now()
+	offered, err := p.Source.Offer(ctx, in.Run, frame)
+	trace.Since(ctx, "offer.create", offering, "ok", err == nil, "offered", offered != nil)
+	return offered, err
 }
 
 // runsAny reports whether the remote runs any of actions itself.

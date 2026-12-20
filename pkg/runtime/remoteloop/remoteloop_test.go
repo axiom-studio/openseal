@@ -13,6 +13,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep/modelsteptest"
+	"github.com/axiom-studio/openseal/pkg/trace"
 )
 
 var testScope = models.Scope{Kind: "tenant", ID: "7"}
@@ -627,5 +628,31 @@ func TestAHandBackWithoutItsStepIsTheHostsToMake(t *testing.T) {
 	}
 	if EndHostStep.OffersAgain() || EndHostStep.Valid() {
 		t.Error("a step only the host can make must stay on the host and is never sent by a remote")
+	}
+}
+
+func TestDriverWritesEachStepsModelCallToolsAndPhasesAsSpansOfItsRun(t *testing.T) {
+	var spans []trace.Span
+	ctx := trace.WithSink(context.Background(), func(s trace.Span) { spans = append(spans, s) })
+	host := &modelsteptest.RecordingStepHost{Reply: func(req models.ModelStepRequest) models.ModelStepResult {
+		if len(req.Entries) == 1 {
+			return modelsteptest.StepResult(req, "", keyCall("call-1"))
+		}
+		return modelsteptest.StepResult(req, "")
+	}}
+	frame := testFrame()
+	if _, err := (&Driver{Host: host, Calls: &countingCalls{}, Journal: &memoryJournal{}, Recorder: &memoryRecorder{}}).Run(ctx, frame); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int{}
+	for _, s := range spans {
+		if s.Run != frame.RunID {
+			t.Fatalf("span %s names run %q; want %q", s.Name, s.Run, frame.RunID)
+		}
+		got[s.Name]++
+	}
+	// Two model steps, one tool call, a journal phase per step.
+	if got["model.step"] != 2 || got["tool"] != 1 || got["journal"] != 2 {
+		t.Fatalf("spans = %v", got)
 	}
 }

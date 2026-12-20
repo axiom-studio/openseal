@@ -12,6 +12,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/control"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 	"github.com/axiom-studio/openseal/pkg/runtime/runloop"
+	"github.com/axiom-studio/openseal/pkg/trace"
 )
 
 // KeeperStore is what a Keeper reads and writes: the Run, the step row the
@@ -53,9 +54,11 @@ func (k *Keeper) Keep(ctx context.Context, frame *Frame, steps []Step) ([]*model
 	if len(steps) == 0 {
 		return nil, nil
 	}
+	checking := time.Now()
 	if err := CheckSteps(frame, steps); err != nil {
 		return nil, &RefusedError{Err: err}
 	}
+	trace.Since(ctx, "steps.check", checking, "steps", len(steps))
 	run, err := k.Store.GetAgentRun(ctx, frame.Scope, frame.RunID)
 	if err != nil {
 		return nil, err
@@ -85,7 +88,9 @@ func (k *Keeper) Keep(ctx context.Context, frame *Frame, steps []Step) ([]*model
 		req.Steps = append(req.Steps, write)
 		calls = append(calls, rec.calls...)
 	}
+	storing := time.Now()
 	_, err = k.Store.RecordRemoteSteps(ctx, req)
+	trace.Since(ctx, "steps.store", storing, "steps", len(steps), "ok", err == nil)
 	if errors.Is(err, models.ErrRemoteSteeringMoved) {
 		return nil, &RefusedError{Err: err}
 	}
