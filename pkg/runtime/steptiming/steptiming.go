@@ -20,6 +20,8 @@ type Timings struct {
 	mu     sync.Mutex
 	phases map[string]time.Duration
 	counts map[string]int
+	// observe, when set, is told each phase as it is added (Observe).
+	observe func(phase string, start time.Time, d time.Duration)
 }
 
 func New() *Timings {
@@ -45,6 +47,18 @@ func From(ctx context.Context) *Timings {
 	return t
 }
 
+// Observe tells fn each phase as it is added, with the time it started
+// (taken as d before the Add), so each phase can also be written on its own
+// (trace.Phases). Set it before the step's phases run.
+func (t *Timings) Observe(fn func(phase string, start time.Time, d time.Duration)) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.observe = fn
+	t.mu.Unlock()
+}
+
 // Add adds d to phase. A phase added more than once (a path loaded twice, two
 // parallel calls) sums its durations and counts the times.
 func (t *Timings) Add(phase string, d time.Duration) {
@@ -54,7 +68,11 @@ func (t *Timings) Add(phase string, d time.Duration) {
 	t.mu.Lock()
 	t.phases[phase] += d
 	t.counts[phase]++
+	observe := t.observe
 	t.mu.Unlock()
+	if observe != nil {
+		observe(phase, time.Now().Add(-d), d)
+	}
 }
 
 // Since adds the time since start to phase of the Timings ctx carries. It is
