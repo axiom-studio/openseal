@@ -138,10 +138,15 @@ func Visible(ctx context.Context) ([]Client, error) {
 }
 
 // Windows lists the visible windows from Hyprland's IPC, by app class and
-// title, the most recently focused first.
-type Windows struct{}
+// title, the most recently focused first. Layout maps the layout's
+// logical coordinates to the screen coordinates the screen backend uses
+// (wlrscreen's FromLayout), so each window's Bounds are in them; they
+// differ on a scaled monitor. Nil leaves them logical.
+type Windows struct {
+	Layout func(image.Rectangle) image.Rectangle
+}
 
-func (Windows) Windows(ctx context.Context) ([]desktop.Window, error) {
+func (w Windows) Windows(ctx context.Context) ([]desktop.Window, error) {
 	clients, err := Visible(ctx)
 	if err != nil {
 		return nil, err
@@ -149,8 +154,11 @@ func (Windows) Windows(ctx context.Context) ([]desktop.Window, error) {
 	sort.SliceStable(clients, func(i, j int) bool { return clients[i].FocusHistoryID < clients[j].FocusHistoryID })
 	windows := make([]desktop.Window, 0, len(clients))
 	for _, c := range clients {
-		windows = append(windows, desktop.Window{App: c.Class, Title: c.Title, Focused: c.FocusHistoryID == 0, ID: c.Address,
-			Bounds: image.Rect(c.At[0], c.At[1], c.At[0]+c.Size[0], c.At[1]+c.Size[1])})
+		bounds := image.Rect(c.At[0], c.At[1], c.At[0]+c.Size[0], c.At[1]+c.Size[1])
+		if w.Layout != nil {
+			bounds = w.Layout(bounds)
+		}
+		windows = append(windows, desktop.Window{App: c.Class, Title: c.Title, Focused: c.FocusHistoryID == 0, ID: c.Address, Bounds: bounds})
 	}
 	return windows, nil
 }
