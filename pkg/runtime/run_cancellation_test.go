@@ -183,3 +183,45 @@ func cancellationActionCatalog(t *testing.T) (*skill.Catalog, models.Scope) {
 	}
 	return catalog, scope
 }
+
+// A Run canceled because another Run took its turn (prod, 2026-12-20: a
+// newer command took over the person's computer) records that Run, so a
+// call following its turn follows that Run's answer instead of failing.
+func TestCancelHandedToAnotherRunRecordsIt(t *testing.T) {
+	ctx := t.Context()
+	store := kerneltest.NewStore(t)
+	runs := agentrun.NewRunCommandService(store)
+	scope := models.Scope{Kind: "tenant", ID: "4"}
+	create := func(goal string) *models.AgentRun {
+		created, err := runs.CreateAgentRun(ctx, models.CreateAgentRunRequest{
+			Scope: scope, Owner: models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "assistant"},
+			AssignedAgentID: "assistant", Goal: goal, Source: models.RunSourceManual,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created.Run
+	}
+	older, newer := create("Can you point to it?"), create("Can you point to it?")
+	cancel := agentrun.CommandRequest{Scope: scope, RunID: older.ID, ExpectedRevision: older.Revision, Kind: agentrun.CommandCancel,
+		Actor: models.ActivityActor{Type: "user", ID: "4"}, Summary: "Stopped: a newer command took over krypton", HandedTo: newer.ID}
+	if _, err := runs.CommandAgentRun(ctx, agentrun.CommandRequest{Scope: scope, RunID: older.ID, ExpectedRevision: older.Revision,
+		Kind: agentrun.CommandPause, Actor: cancel.Actor, HandedTo: newer.ID}); err == nil {
+		t.Fatal("a pause handed a turn")
+	}
+	result, err := runs.CommandAgentRun(ctx, cancel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Run.Status != models.AgentRunStatusCanceled || result.Run.Output[models.RunOutputHandedToKey] != newer.ID {
+		t.Fatalf("canceled run = %s %#v", result.Run.Status, result.Run.Output)
+	}
+	plain, err := runs.CommandAgentRun(ctx, agentrun.CommandRequest{Scope: scope, RunID: newer.ID, ExpectedRevision: newer.Revision,
+		Kind: agentrun.CommandCancel, Actor: cancel.Actor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := plain.Run.Output[models.RunOutputHandedToKey]; ok {
+		t.Fatalf("a plain cancel recorded a hand-off: %#v", plain.Run.Output)
+	}
+}

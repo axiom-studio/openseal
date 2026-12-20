@@ -42,6 +42,10 @@ func ConversationRunFollowUps(run *AgentRun) []ConversationMessageDelivery {
 	return result
 }
 
+// RunOutputHandedToKey is the output of a Run canceled because another Run
+// took its turn: that Run's id (agentrun.CommandRequest.HandedTo).
+const RunOutputHandedToKey = "handedTo"
+
 const (
 	ConversationRunConversationIDContextKey = "conversationId"
 	ConversationRunTriggerIDContextKey      = "triggerMessageId"

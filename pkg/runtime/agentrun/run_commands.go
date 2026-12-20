@@ -37,6 +37,12 @@ type CommandRequest struct {
 	InterventionID      string
 	HumanInterventionID string
 	Visibility          models.ActivityVisibility
+	// HandedTo, on a cancel, is the Run that took this Run's turn (another
+	// Run took over the computer it acted on, or its words went to that Run
+	// as steering). The canceled Run records it as output.handedTo, so a
+	// reader following its turn follows that Run's answer instead of
+	// taking the cancel as a failure.
+	HandedTo string
 }
 
 type CommandResult struct {
@@ -233,6 +239,9 @@ func (s *RunCommandService) commandAgentRun(ctx context.Context, req CommandRequ
 	}
 	if current.Revision != req.ExpectedRevision {
 		return nil, models.ErrRevisionConflict
+	}
+	if handedTo := strings.TrimSpace(req.HandedTo); handedTo != "" && (req.Kind != CommandCancel || handedTo == current.ID) {
+		return nil, fmt.Errorf("%w: only a cancel hands a Run's turn to another Run", portfolio.ErrInvalidRunCommand)
 	}
 	if req.Kind == CommandCancel && current.Status == models.AgentRunStatusWaitingForApproval {
 		return s.cancelWaitingApprovalRun(ctx, current, req)
@@ -443,6 +452,9 @@ func (s *RunCommandService) cancelWaitingApprovalRun(ctx context.Context, curren
 		}
 	}
 	updatedRun.Status = models.AgentRunStatusCanceled
+	if output := handedOutput(current, req.HandedTo); output != nil {
+		updatedRun.Output = output
+	}
 	updatedRun.WakeCondition = nil
 	updatedRun.PausedFrom = ""
 	updatedRun.PausedWakeCondition = nil
@@ -472,6 +484,22 @@ func (s *RunCommandService) cancelWaitingApprovalRun(ctx context.Context, curren
 		return nil, err
 	}
 	return &CommandResult{Run: resolved.Run, Event: resolved.Event}, nil
+}
+
+// handedOutput is the output of current canceled because handedTo took
+// its turn: its output with models.RunOutputHandedToKey; nil (output kept)
+// when no Run took it.
+func handedOutput(current *models.AgentRun, handedTo string) map[string]interface{} {
+	handedTo = strings.TrimSpace(handedTo)
+	if handedTo == "" {
+		return nil
+	}
+	output := maps.Clone(current.Output)
+	if output == nil {
+		output = map[string]interface{}{}
+	}
+	output[models.RunOutputHandedToKey] = handedTo
+	return output
 }
 
 func commandTransition(current *models.AgentRun, req CommandRequest, now time.Time) (activity.RunTransitionRequest, error) {
@@ -509,6 +537,7 @@ func commandTransition(current *models.AgentRun, req CommandRequest, now time.Ti
 			return transition, fmt.Errorf("%w: cannot cancel %s run", models.ErrInvalidRunTransition, current.Status)
 		}
 		transition.Status = models.AgentRunStatusCanceled
+		transition.Output = handedOutput(current, req.HandedTo)
 		transition.HumanInterventions = resolvePendingHumanInterventions(current.HumanInterventions, models.HumanInterventionStatusCanceled, req.Actor, "Run canceled", now)
 		transition.EventType = "run.canceled"
 		if transition.Summary == "" {
