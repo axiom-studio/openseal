@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
 )
@@ -163,18 +164,47 @@ func (w Windows) Windows(ctx context.Context) ([]desktop.Window, error) {
 	return windows, nil
 }
 
+// luaDispatch is set once Hyprland has read a dispatch as Lua: with a Lua
+// config (0.57 and later) dispatch takes a Lua dispatcher such as
+// hl.dsp.focus({window = "address:0x1"}) and refuses the old
+// "focuswindow address:0x1", which every other config still takes.
+var luaDispatch atomic.Bool
+
 // Focus gives a listed window the keyboard focus, bringing it forward
-// (and its workspace into view).
+// (and its workspace into view). It speaks the dispatch of the session's
+// config: the old one until Hyprland's reply shows it reads Lua.
 func (Windows) Focus(ctx context.Context, window desktop.Window) error {
 	if window.ID == "" {
 		return errors.New("the window has no Hyprland address")
 	}
-	reply, err := send(ctx, "dispatch focuswindow address:"+window.ID)
+	address := "address:" + window.ID
+	if !luaDispatch.Load() {
+		reply, err := send(ctx, "dispatch focuswindow "+address)
+		if err != nil {
+			return err
+		}
+		if !readsLua(reply) {
+			return focused(reply)
+		}
+		luaDispatch.Store(true)
+	}
+	reply, err := send(ctx, fmt.Sprintf("dispatch hl.dsp.focus({window = %q})", address))
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(string(reply)) != "ok" {
-		return fmt.Errorf("Hyprland did not focus the window: %s", strings.TrimSpace(string(reply)))
+	return focused(reply)
+}
+
+// readsLua reports whether reply is a Lua config's refusal of an old
+// dispatch: it wraps every dispatch in hl.dispatch(...).
+func readsLua(reply []byte) bool {
+	return strings.Contains(string(reply), "hl.dispatch(")
+}
+
+// focused is a focus dispatch's reply as an error; nil for "ok".
+func focused(reply []byte) error {
+	if text := strings.TrimSpace(string(reply)); text != "ok" {
+		return fmt.Errorf("Hyprland did not focus the window: %s", text)
 	}
 	return nil
 }
