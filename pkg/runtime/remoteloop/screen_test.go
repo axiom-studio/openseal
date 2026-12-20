@@ -267,12 +267,22 @@ func TestOnlyTheNewestScreenKeepsItsPicture(t *testing.T) {
 		t.Fatal(err)
 	}
 	older, newer := views[1].User.Content, views[2].User.Content
-	if older[len(older)-1].Type != models.ContentPartText || !strings.Contains(older[len(older)-1].Text, "Superseded") {
-		t.Fatalf("older screen %+v; want its picture replaced by a note", older)
+	if hasPicture(older) || !strings.HasPrefix(older[0].Text, "Screen at start") {
+		t.Fatalf("older screen %+v; want its text without its picture", older)
 	}
 	if newer[len(newer)-1].Type != models.ContentPartImage {
 		t.Fatalf("newer screen %+v; want its picture", newer)
 	}
+}
+
+// hasPicture reports whether content holds an image.
+func hasPicture(content []models.ContentPart) bool {
+	for _, part := range content {
+		if part.Type == models.ContentPartImage {
+			return true
+		}
+	}
+	return false
 }
 
 // screenshotCalls answers every call with a screenshot of the screen.
@@ -321,7 +331,7 @@ func newScreenshotReplacesTheStartScreen(t *testing.T, view string) {
 	}
 	second := host.Requests[1].Entries
 	start := screenView(second)
-	if start == nil || start.Content[len(start.Content)-1].Type != models.ContentPartText || !strings.Contains(start.Content[len(start.Content)-1].Text, "Superseded") {
+	if start == nil || hasPicture(start.Content) {
 		t.Fatalf("start screen %+v; want its picture replaced by the screenshot's", start)
 	}
 	images := 0

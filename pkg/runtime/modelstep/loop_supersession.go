@@ -22,20 +22,22 @@ import (
 //     takes no part.
 //   - Order is path order, so the view depends only on the path: the same
 //     path always renders the same bytes.
-//   - An ImagesOnly entry keeps its text and JSON when superseded; only its
-//     images become a one-line note. It takes part only when it has an
-//     image, so a result without one never hides an earlier picture.
 //   - Pictures go by group alone: every result with a picture loses its
 //     images to the next result of its group that has one, whatever their
 //     keys (a zoom, the full screen, another display, a click's picture
-//     after it), and keeps its text as an ImagesOnly entry does. Only the
-//     newest picture of a group reaches the model; the keyed rule above
-//     still stubs a whole result its key's newer result replaced.
-//   - Each superseded entry names the entry that replaced it first, so its
-//     stub never changes when still later results arrive. A newer result
-//     changes the earlier prompt bytes once (its predecessor turns into a
-//     stub), which costs one prompt cache miss from that point; every later
-//     step reuses the stubbed prefix.
+//     after it). Only the newest picture of a group reaches the model.
+//   - A result that loses its pictures keeps its text and JSON byte for
+//     byte and gets no note: the provider adapters send pictures after the
+//     tool outputs, so dropping one leaves every earlier byte of the prompt
+//     as the previous step sent it, and that step's cached prefix still
+//     holds. (A note in the result rewrote it, and the provider's cache,
+//     which only extends a whole earlier request, missed everything after
+//     the system prompt and tools on every step that brought a picture.)
+//     ImagesOnly results take no part in the keyed rule above for the same
+//     reason: a click's picture no longer stubs the screenshot before it.
+//   - Each keyed stub names the entry that replaced it first, so it never
+//     changes when still later results arrive. A keyed stub still rewrites
+//     its result once, which is worth it for what it saves (a page's text).
 
 // supersededResult is the entry that replaced a result first.
 type supersededResult struct {
@@ -67,7 +69,7 @@ func supersededToolResults(entries []*models.SessionEntry) map[string]superseded
 			continue
 		}
 		if previous := latest[key]; previous != nil {
-			superseded[previous.ID] = supersededResult{index: i, callID: entry.ToolCallID, images: previous.Tool.Supersession.ImagesOnly}
+			superseded[previous.ID] = supersededResult{index: i, callID: entry.ToolCallID}
 		}
 		latest[key] = entry
 	}
@@ -136,7 +138,7 @@ func supersessionKey(entry *models.SessionEntry) (string, bool) {
 		return "", false
 	}
 	supersession := entry.Tool.Supersession
-	if supersession.ImagesOnly && imageParts(result.Content) == 0 {
+	if supersession.ImagesOnly {
 		return "", false
 	}
 	return rawSupersessionKey(supersession, value.Output)
@@ -189,12 +191,6 @@ func supersededToolText(action, callID string) string {
 	return "[Superseded: this " + action + " result was replaced by a later one (tool call " + callID + ").]"
 }
 
-// supersededImageText is the one line a result's images render as once a
-// later picture replaced them.
-func supersededImageText(action, callID string) string {
-	return "[Superseded: this " + action + " result's image was replaced by a later one (tool call " + callID + ").]"
-}
-
 // imageParts counts the image parts of content.
 func imageParts(content []models.ContentPart) int64 {
 	var images int64
@@ -206,27 +202,23 @@ func imageParts(content []models.ContentPart) int64 {
 	return images
 }
 
-// withoutImages is content with its images dropped and note after the
-// rest.
-func withoutImages(content []models.ContentPart, note string) []models.ContentPart {
-	kept := make([]models.ContentPart, 0, len(content)+1)
+// withoutImages is content with its images dropped.
+func withoutImages(content []models.ContentPart) []models.ContentPart {
+	kept := make([]models.ContentPart, 0, len(content))
 	for _, part := range content {
 		if part.Type != models.ContentPartImage {
 			kept = append(kept, part)
 		}
 	}
-	return append(kept, models.ContentPart{Type: models.ContentPartText, Text: note})
+	return kept
 }
 
 // supersededEntryTokens is what a superseded entry costs in the view: its
-// stub, or when only its images are replaced the entry without them plus
-// its note.
+// stub, or when only its images are replaced the entry without them.
 func supersededEntryTokens(entry *models.SessionEntry, by supersededResult) int64 {
 	supersession := entry.Tool.Supersession
 	if by.images {
-		text := supersededImageText(supersession.Action, by.callID)
-		images := imageParts(entry.Tool.Result.Content)
-		return entry.Tokens - images*estimatedImageTokens + (int64(len(text))+estimatedBytesPerToken-1)/estimatedBytesPerToken
+		return entry.Tokens - imageParts(entry.Tool.Result.Content)*estimatedImageTokens
 	}
 	text := supersededToolText(supersession.Action, by.callID)
 	return (int64(len(text))+estimatedBytesPerToken-1)/estimatedBytesPerToken + estimatedEntryFraming
@@ -241,16 +233,11 @@ func supersededSavings(entry *models.SessionEntry, by supersededResult) int64 {
 	return saved
 }
 
-// supersededObservationText is the one line an earlier observation's
-// pictures render as (R5).
-const supersededObservationText = "[Superseded: this picture of the screen was replaced by a later one.]"
-
 // supersededObservations are the observation entries on the path whose
 // pictures a later tool result with a picture of their supersession group
 // replaced (UserEntry.SupersessionKey names the group): the screen as a
 // Run's steps began, once a step brought any newer picture of the screen.
-// Like R4 this changes the earlier prompt bytes once, at the first such
-// result.
+// Like R4 only the pictures go; the observation's text stays.
 func supersededObservations(entries []*models.SessionEntry) map[string]bool {
 	calls := map[string]bool{}
 	for _, entry := range entries {

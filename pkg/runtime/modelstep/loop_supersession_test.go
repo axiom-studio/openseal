@@ -267,29 +267,22 @@ func TestImagesOnlyResultsKeepTheirRecord(t *testing.T) {
 	last := p.call("s4", &clickSupersession, models.ToolEntryCompleted, models.ToolResultSucceeded, map[string]interface{}{"success": true, "display": 0})
 
 	tools := renderSupersession(t, p.path())
-	// A click's picture replaces the screenshot before it, whole.
-	if got := tools[shot.ID].Result.Content; len(got) != 1 || got[0].Text != supersededToolText("screenshot", "call-s2") {
-		t.Fatalf("screenshot view = %+v", got)
-	}
-	// The next click's picture replaces only the first click's image: what
-	// it did stays.
-	got := tools[click.ID].Result.Content
-	if len(got) != 2 || got[0].Type != models.ContentPartJSON || got[1].Text != supersededImageText("click", "call-s4") {
-		t.Fatalf("click view = %+v", got)
-	}
-	// Another display's picture is replaced by the next picture all the
-	// same: only the newest picture reaches the model.
-	if got := tools[otherDisplay.ID].Result.Content; len(got) != 2 || got[1].Text != supersededImageText("click", "call-s4") {
-		t.Fatalf("other display's click view = %+v", got)
+	// A later picture takes only the pictures before it: the screenshot and
+	// each click keep what they said, with no note, so the prompt before
+	// them stays as earlier steps sent it.
+	for _, entry := range []*models.SessionEntry{shot, click, otherDisplay} {
+		got := tools[entry.ID].Result.Content
+		if len(got) != 1 || got[0].Type != models.ContentPartJSON || !reflect.DeepEqual(got[0], entry.Tool.Result.Content[0]) {
+			t.Fatalf("%s view = %+v; want its JSON alone", entry.ID, got)
+		}
 	}
 	if content := tools[last.ID].Result.Content; len(content) != 2 || !renderedPicture(content[1]) {
 		t.Fatalf("last view = %+v, want its image", content)
 	}
 
-	// Its estimate drops the image and adds the note.
+	// Its estimate drops the image.
 	by := supersededResult{callID: "call-s4", images: true}
-	note := supersededImageText("click", "call-s4")
-	want := click.Tokens - estimatedImageTokens + (int64(len(note))+estimatedBytesPerToken-1)/estimatedBytesPerToken
+	want := click.Tokens - estimatedImageTokens
 	if got := supersededEntryTokens(click, by); got != want {
 		t.Errorf("images-only stub tokens = %d, want %d", got, want)
 	}
@@ -344,14 +337,12 @@ func TestOnlyTheNewestPictureOfAGroupRenders(t *testing.T) {
 	clicked := p.call("s5", &click, models.ToolEntryCompleted, models.ToolResultSucceeded, map[string]interface{}{"success": true, "display": 0, "view": "full"})
 
 	tools := renderSupersession(t, p.path())
-	// The click's picture has the full screenshot's key: the keyed rule
-	// replaces that screenshot whole.
-	if got := tools[full.ID].Result.Content; len(got) != 1 || got[0].Text != supersededToolText("screenshot", "call-s5") {
-		t.Fatalf("full screenshot view = %+v; want the stub naming the click", got)
-	}
-	// The zoom has another key: it keeps its text and loses its picture.
-	if got := tools[zoom.ID].Result.Content; len(got) != 2 || got[0].Type != models.ContentPartJSON || got[1].Text != supersededImageText("screenshot", "call-s5") {
-		t.Fatalf("zoom view = %+v; want its text and a note naming the click", got)
+	// The full screenshot and the zoom keep their text and lose their
+	// pictures to the click's, whatever their keys.
+	for _, entry := range []*models.SessionEntry{full, zoom} {
+		if got := tools[entry.ID].Result.Content; len(got) != 1 || got[0].Type != models.ContentPartJSON {
+			t.Fatalf("%s view = %+v; want its text alone", entry.ID, got)
+		}
 	}
 	if got := tools[clicked.ID].Result.Content; len(got) != 2 || !renderedPicture(got[1]) {
 		t.Fatalf("click view = %+v; want its picture", got)
