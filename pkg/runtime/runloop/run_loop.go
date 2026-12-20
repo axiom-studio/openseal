@@ -179,6 +179,9 @@ type drive struct {
 	steps    int
 	// lastStepEnd is when this claim's previous step returned (step timing).
 	lastStepEnd time.Time
+	// driveStart is when this claim's loop started: the first step's timing
+	// reports the claim's reconcile and setup before it.
+	driveStart time.Time
 }
 
 // Drive runs the claim's loop until it exits. ctx is the claim context the
@@ -198,6 +201,7 @@ func (l *Loop) Drive(ctx context.Context, claim Claim) Exit {
 	ctx = skill.WithResolveMemo(ctx)
 	d := &drive{l: l, run: models.CloneAgentRun(claim.Run), binding: claim.Binding, session: claim.Binding.Session, workerID: claim.WorkerID}
 	started := l.now()
+	d.driveStart = time.Now()
 	if err := validatePreparedSkillRuntimes(claim.Binding); err != nil {
 		return d.failWithoutStep(ctx, agentrun.LoopFailure{
 			Kind: conversation.RunFailureKindExecution, Code: runFailureCodePreparedRuntime,

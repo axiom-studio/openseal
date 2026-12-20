@@ -26,6 +26,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/routine"
 	"github.com/axiom-studio/openseal/pkg/runtime/runloop"
 	"github.com/axiom-studio/openseal/pkg/runtime/skillbinding"
+	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 	"github.com/axiom-studio/openseal/pkg/skill"
 	"github.com/axiom-studio/openseal/pkg/workspace"
 	"go.uber.org/zap"
@@ -110,6 +111,7 @@ func ResolveLoopBinding(ctx context.Context, catalog conversationrun.AgentTurnCa
 		return nil, errors.New("Agent work requires an assigned Agent")
 	}
 	scope := skill.ScopeReference{Kind: run.Scope.Kind, ID: run.Scope.ID}
+	agentStart := time.Now()
 	deployment, err := catalog.GetAgentDeployment(ctx, scope, run.AssignedAgentID)
 	if err != nil || deployment == nil {
 		return nil, fmt.Errorf("resolve Agent deployment %s: %w", run.AssignedAgentID, err)
@@ -135,6 +137,7 @@ func ResolveLoopBinding(ctx context.Context, catalog conversationrun.AgentTurnCa
 	if accepted != nil && (definition.ID != accepted.DefinitionID || definition.Version != accepted.DefinitionVersion || definition.Runbook == nil || definition.Runbook.ID != accepted.RunbookID || definition.Runbook.Version != accepted.RunbookVersion) {
 		return nil, models.ErrAcceptedRunExecution
 	}
+	steptiming.Since(ctx, "resolve_agent", agentStart)
 	r := &loopBindingResolution{config: config, catalog: catalog, run: run, scope: scope, deployment: deployment, definition: definition, pinned: accepted != nil}
 	if trial, ok, trialErr := agentbuilder.AgentTrialContextForRun(run); trialErr != nil {
 		return nil, trialErr
@@ -158,6 +161,7 @@ func ResolveLoopBinding(ctx context.Context, catalog conversationrun.AgentTurnCa
 		return r.model(ctx, binding, nil, agentrun.PromptContribution{AgentInstructions: []string{collaboration.AgentRequestDecisionSystemInstruction}}, false)
 	}
 	skillHost := config.SkillHost
+	hostStart := time.Now()
 	if config.SkillHosts != nil {
 		resolved, resolveErr := config.SkillHosts.ResolveSkillHostCapabilities(ctx, scope, deployment.ID)
 		if resolveErr != nil {
@@ -181,10 +185,13 @@ func ResolveLoopBinding(ctx context.Context, catalog conversationrun.AgentTurnCa
 	if teamRun || delegatedRun {
 		memberCtx = skill.WithoutConnections(actorCtx)
 	}
+	steptiming.Since(ctx, "resolve_skill_host", hostStart)
+	activateStart := time.Now()
 	activation, err := catalog.ActivateSkills(memberCtx, scope, deployment.ID, skillHost)
 	if err != nil {
 		return nil, fmt.Errorf("activate bound Skills for Agent %s: %w", deployment.ID, err)
 	}
+	steptiming.Since(ctx, "resolve_activate", activateStart)
 	if activation == nil || strings.TrimSpace(activation.SnapshotID) == "" {
 		return nil, errors.New("Skill activation returned no immutable snapshot")
 	}
@@ -464,19 +471,24 @@ func (r *loopBindingResolution) model(ctx context.Context, binding *agentrun.Tur
 	if r.config.Host == nil {
 		return nil, modelstep.ErrTurnHostUnavailable
 	}
+	sessionStart := time.Now()
 	session, err := r.session(ctx, true)
 	if err != nil {
 		return nil, err
 	}
+	steptiming.Since(ctx, "resolve_session", sessionStart)
 	var chat *workspace.Authority
 	if workspaceTools {
+		workspaceStart := time.Now()
 		chat = r.workspace(ctx)
+		steptiming.Since(ctx, "resolve_workspace", workspaceStart)
 	}
 	hostTools := modelstep.HostToolSpecs(chat)
 	script, err := routine.PrepareRoutineScript(r.run, hostTools)
 	if err != nil {
 		return nil, err
 	}
+	authorityStart := time.Now()
 	binding.Authority, err = control.ResolveControlAuthority(ctx, control.AuthorityInput{
 		Run: r.run, DeploymentID: r.deployment.ID, Catalog: r.catalog, Scope: r.scope,
 		Operations:        binding.RunbookOperations,
@@ -486,6 +498,7 @@ func (r *loopBindingResolution) model(ctx context.Context, binding *agentrun.Tur
 	if err != nil {
 		return nil, err
 	}
+	steptiming.Since(ctx, "resolve_authority", authorityStart)
 	binding.Host = r.config.Host
 	binding.Session = session
 	binding.Prompt = prompt

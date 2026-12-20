@@ -14,7 +14,7 @@ import (
 
 func TestStepTimingLineCarriesPhasesAndGap(t *testing.T) {
 	core, logs := observer.New(zapcore.InfoLevel)
-	d := &drive{l: &Loop{logger: zap.New(core).Sugar()}, run: &models.AgentRun{ID: "run-1"}}
+	d := &drive{l: &Loop{logger: zap.New(core).Sugar()}, run: &models.AgentRun{ID: "run-1"}, driveStart: time.Now().Add(-3 * time.Second)}
 	step := &models.AgentTurn{ID: "step-1", Sequence: 4}
 
 	timings := steptiming.New()
@@ -41,11 +41,17 @@ func TestStepTimingLineCarriesPhasesAndGap(t *testing.T) {
 	if _, ok := first["since_last_step_ms"]; ok {
 		t.Fatal("the claim's first step has no previous step to measure from")
 	}
+	if since, _ := first["since_claim_ms"].(int64); since < 1000 {
+		t.Fatalf("since_claim_ms = %v, want the claim's setup before the first step", first["since_claim_ms"])
+	}
 	second := entries[1].ContextMap()
 	if second["outcome"] != string(ExitParked) {
 		t.Fatalf("second outcome = %v", second["outcome"])
 	}
 	if _, ok := second["since_last_step_ms"]; !ok {
 		t.Fatal("a later step reports the gap since the previous one ended")
+	}
+	if _, ok := second["since_claim_ms"]; ok {
+		t.Fatal("only the claim's first step reports since_claim_ms")
 	}
 }

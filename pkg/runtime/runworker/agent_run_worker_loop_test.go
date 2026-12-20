@@ -12,7 +12,11 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/conversation"
 	"github.com/axiom-studio/openseal/pkg/runtime/kerneltest"
 	"github.com/axiom-studio/openseal/pkg/runtime/portfolio"
+	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 	"github.com/axiom-studio/openseal/pkg/runtime/store/sqlite"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 // workerLoopProducer sleeps once on a timer, then finishes the Run.
@@ -155,5 +159,51 @@ func TestAgentRunWorkerFailsRunWithoutStepProducer(t *testing.T) {
 	}
 	if failed.Status != models.AgentRunStatusFailed || failed.Error != "turn runner resolver returned no step producer" {
 		t.Fatalf("Run = %s %q", failed.Status, failed.Error)
+	}
+}
+
+// Each claim logs one timing line: the claim's own work around the loop,
+// with the resolver's phases, so a Run's time before its first step is
+// accounted for.
+func TestAgentRunWorkerLogsClaimTiming(t *testing.T) {
+	store := kerneltest.NewStore(t)
+	ctx := context.Background()
+	scope := models.Scope{Kind: "local", ID: "test"}
+	run, err := portfolio.NewService(store).CreateAgentRun(ctx, models.CreateAgentRunRequest{
+		Scope: scope, Owner: models.ObjectiveOwner{Type: models.OwnerTypeAgent, ID: "agent"}, AssignedAgentID: "agent",
+		Goal: "finish", Source: models.RunSourceObjective,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := conversation.TurnRunnerResolverFunc(func(ctx context.Context, _ *models.AgentRun) (*agentrun.TurnRunnerBinding, error) {
+		steptiming.From(ctx).Add("resolve_activate", 30*time.Millisecond)
+		return &agentrun.TurnRunnerBinding{
+			DefinitionID: "test-agent", DefinitionVersion: "1", ModelProvider: "fake", Model: "deterministic",
+			Producer: &workerLoopProducer{},
+		}, nil
+	})
+	core, logs := observer.New(zapcore.InfoLevel)
+	pool, err := NewAgentRunWorkerPool(store, resolver, zap.New(core).Sugar(), AgentRunWorkerConfig{Scope: scope, AssignedAgentID: "agent", LeaseDuration: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := pool.scheduler.ClaimNext(ctx, agentrun.ClaimRequest{Scope: scope, WorkerID: "worker-1", AssignedAgentID: "agent", LeaseDuration: time.Second})
+	if err != nil || claimed == nil || claimed.ID != run.ID {
+		t.Fatalf("claim = %#v, %v", claimed, err)
+	}
+	pool.executeClaim(ctx, "worker-1", claimed)
+	lines := logs.FilterMessage("run claim timing").All()
+	if len(lines) != 1 {
+		t.Fatalf("claim timing lines = %d, want 1", len(lines))
+	}
+	fields := lines[0].ContextMap()
+	if fields["run"] != run.ID || fields["resolve_activate_ms"] != int64(30) {
+		t.Fatalf("claim timing = %v", fields)
+	}
+	for _, key := range []string{"claim_event_ms", "resolve_ms", "refresh_ms", "drive_ms"} {
+		if _, ok := fields[key]; !ok {
+			t.Fatalf("claim timing has no %s: %v", key, fields)
+		}
 	}
 }

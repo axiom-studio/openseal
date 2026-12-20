@@ -133,7 +133,7 @@ func (d *drive) runStep(ctx context.Context, resumed *resumedStep) (res stepResu
 
 // logStepTiming writes the step's one timing line: where its server time
 // went, phase by phase (steptiming), and the time since the claim's previous
-// step ended. The model call is the producer's "model_call" phase; the rest
+// step ended (for its first step, since the claim's loop started). The model call is the producer's "model_call" phase; the rest
 // of total is the kernel's own overhead.
 func (d *drive) logStepTiming(step *models.AgentTurn, res stepResult, timings *steptiming.Timings, began time.Time) {
 	ended := time.Now()
@@ -143,6 +143,8 @@ func (d *drive) logStepTiming(step *models.AgentTurn, res stepResult, timings *s
 	}
 	if !d.lastStepEnd.IsZero() {
 		fields = append(fields, "since_last_step_ms", began.Sub(d.lastStepEnd).Milliseconds())
+	} else if !d.driveStart.IsZero() {
+		fields = append(fields, "since_claim_ms", began.Sub(d.driveStart).Milliseconds())
 	}
 	d.lastStepEnd = ended
 	d.l.logger.Infow("run step timing", append(fields, timings.Fields()...)...)
