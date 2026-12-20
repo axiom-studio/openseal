@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"runtime"
+	"sync"
 )
 
 // wl_shm formats a screencopy buffer may come in: 0 and 1 are wl_shm's
@@ -141,7 +143,11 @@ func near(a, b int) bool { return a-b <= 1 && b-a <= 1 }
 
 // copyRows converts the upright frame pixel for pixel.
 func (f frame) copyRows(dst *image.RGBA, at, clip image.Rectangle) {
-	for y := clip.Min.Y; y < clip.Max.Y; y++ {
+	inRows(clip, func(y0, y1 int) { f.copyRowRange(dst, at, clip, y0, y1) })
+}
+
+func (f frame) copyRowRange(dst *image.RGBA, at, clip image.Rectangle, y0, y1 int) {
+	for y := y0; y < y1; y++ {
 		by := y - at.Min.Y
 		if by >= f.height {
 			break
@@ -202,37 +208,59 @@ func (f frame) shrinkRows(dst *image.RGBA, at, clip image.Rectangle) {
 		red, blue = 0, 2
 	}
 	wide := f.format == formatARGB8888 || f.format == formatXRGB8888 || f.format == formatABGR8888 || f.format == formatXBGR8888
-	rows := make([]int, 0, shrinkSamples)
-	for y := clip.Min.Y; y < clip.Max.Y; y++ {
-		y0, y1 := span(y-at.Min.Y, at.Dy(), f.height)
-		n := min(y1-y0, shrinkSamples)
-		rows = rows[:0]
-		for i := range n {
-			rows = append(rows, (y0+i*(y1-y0)/n)*f.stride)
-		}
-		out := dst.Pix[dst.PixOffset(clip.Min.X, y):]
-		for i := range clip.Dx() {
-			columns := offsets[starts[i]:starts[i+1]]
-			var r, g, b uint32
-			for _, row := range rows {
-				line := f.data[row:]
-				for _, offset := range columns {
-					if wide {
-						p := line[offset : offset+4 : offset+4]
-						r += uint32(p[red])
-						g += uint32(p[1])
-						b += uint32(p[blue])
-						continue
-					}
-					pr, pg, pb := f.pixel(offset/4, row/f.stride)
-					r, g, b = r+uint32(pr), g+uint32(pg), b+uint32(pb)
-				}
+	inRows(clip, func(from, to int) {
+		rows := make([]int, 0, shrinkSamples)
+		for y := from; y < to; y++ {
+			y0, y1 := span(y-at.Min.Y, at.Dy(), f.height)
+			n := min(y1-y0, shrinkSamples)
+			rows = rows[:0]
+			for i := range n {
+				rows = append(rows, (y0+i*(y1-y0)/n)*f.stride)
 			}
-			count := uint32(len(rows) * len(columns))
-			o := out[i*4 : i*4+4 : i*4+4]
-			o[0], o[1], o[2], o[3] = byte(r/count), byte(g/count), byte(b/count), 0xff
+			out := dst.Pix[dst.PixOffset(clip.Min.X, y):]
+			for i := range clip.Dx() {
+				columns := offsets[starts[i]:starts[i+1]]
+				var r, g, b uint32
+				for _, row := range rows {
+					line := f.data[row:]
+					for _, offset := range columns {
+						if wide {
+							p := line[offset : offset+4 : offset+4]
+							r += uint32(p[red])
+							g += uint32(p[1])
+							b += uint32(p[blue])
+							continue
+						}
+						pr, pg, pb := f.pixel(offset/4, row/f.stride)
+						r, g, b = r+uint32(pr), g+uint32(pg), b+uint32(pb)
+					}
+				}
+				count := uint32(len(rows) * len(columns))
+				o := out[i*4 : i*4+4 : i*4+4]
+				o[0], o[1], o[2], o[3] = byte(r/count), byte(g/count), byte(b/count), 0xff
+			}
 		}
+	})
+}
+
+// rowsPerWorker is the fewest rows of a picture worth a goroutine.
+const rowsPerWorker = 32
+
+// inRows runs convert over clip's rows split across the CPUs: reading a
+// 4K frame is about 12 ms on one core, most of a screenshot's capture.
+func inRows(clip image.Rectangle, convert func(y0, y1 int)) {
+	workers := min(runtime.GOMAXPROCS(0), max(1, clip.Dy()/rowsPerWorker))
+	if workers == 1 {
+		convert(clip.Min.Y, clip.Max.Y)
+		return
 	}
+	var wg sync.WaitGroup
+	for w := range workers {
+		y0 := clip.Min.Y + w*clip.Dy()/workers
+		y1 := clip.Min.Y + (w+1)*clip.Dy()/workers
+		wg.Go(func() { convert(y0, y1) })
+	}
+	wg.Wait()
 }
 
 // monitor is one output of the layout: where it is in logical
