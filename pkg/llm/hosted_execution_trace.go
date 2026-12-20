@@ -88,5 +88,7 @@ func ObserveTiming(ctx context.Context, timing *StreamTiming, elapsed time.Durat
 	}
 	if firstOutput {
 		TracePhase(ctx, "model.first_output", "provider_elapsed_ms", elapsed.Milliseconds())
+		// From sending the request to the first token of the reply.
+		steptiming.From(ctx).Add("first_output", elapsed)
 	}
 }
