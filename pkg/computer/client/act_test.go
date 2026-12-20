@@ -99,3 +99,51 @@ func TestActStopsAtACancelledStep(t *testing.T) {
 		t.Error("a failed act answers with no picture")
 	}
 }
+
+// Keys and text after keys and text go straight on: the screen is looked
+// at only before a step that aims at it, after one that may move the
+// focus, and before the end is checked.
+func TestActLooksAtTheScreenOnlyWhereAStepNeedsIt(t *testing.T) {
+	s, fake := newFakeScreen()
+	fullShot(t, s, "", map[string]any{})
+	before := len(fake.captured)
+	result := desktopCall(t, s, workspace.OpAct, map[string]any{"steps": []map[string]any{
+		{"op": "key", "keys": "f3"},
+		{"op": "type", "text": "Add Cone"},
+		{"op": "key", "keys": "enter"},
+		{"op": "type", "text": "s"},
+	}})
+	if !result.OK {
+		t.Fatalf("act: %+v", result.Error)
+	}
+	// Only the answer's own screenshot: a settled frame is two captures.
+	if got := len(fake.captured) - before; got != 2 {
+		t.Fatalf("keys and text took %d captures, want 2 (the answer's screenshot)", got)
+	}
+}
+
+func TestStepsSettleBeforeTheScreenMatters(t *testing.T) {
+	key := func(keys string) workspace.ActStep { return workspace.ActStep{Op: workspace.OpKey, Keys: keys} }
+	text := workspace.ActStep{Op: workspace.OpType, Text: "a"}
+	click := workspace.ActStep{Op: workspace.OpClick}
+	for _, c := range []struct {
+		prev, next workspace.ActStep
+		want       bool
+	}{
+		{key("f3"), text, false},
+		{text, key("enter"), false},
+		{key("shift+tab"), text, false},
+		{text, click, true},
+		{key("enter"), workspace.ActStep{Op: workspace.OpMove}, true},
+		{click, text, true},
+		{key("ctrl+t"), text, true},
+		{key("cmd+space"), text, true},
+		{workspace.ActStep{Op: workspace.OpLaunch}, text, true},
+		{workspace.ActStep{Op: workspace.OpWaitFor}, key("enter"), true},
+		{workspace.ActStep{Op: workspace.OpWait}, key("enter"), false},
+	} {
+		if got := settles(c.prev, c.next); got != c.want {
+			t.Errorf("settles(%s %q, %s) = %v, want %v", c.prev.Op, c.prev.Keys, c.next.Op, got, c.want)
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/axiom-studio/openseal/pkg/computer/apps"
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
+	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
@@ -17,10 +18,16 @@ import (
 // that a screen that never holds still (a video) costs little.
 const stepSettleMost = 400 * time.Millisecond
 
+// keyGap is the pause between two of act's steps that need no settled
+// screen (settles): keys and text go to the focused window in the order
+// they are sent, whatever it shows meanwhile.
+const keyGap = 30 * time.Millisecond
+
 // act runs act's steps in order and returns how many it did. Every step and
 // every condition of expect is checked against the last full screenshot
 // first, so a mistyped step fails the call before anything happens.
-// Between steps it waits for the screen to hold still (settleStep). A step
+// Between steps it waits for the screen to hold still when the next step
+// needs that (between), and before checking the end. A step
 // that fails while running stops the rest: stopped says which and why, and
 // the call still answers, with the screen where it stopped. After the last
 // step it waits for expect to hold (expect); one that doesn't is stopped
@@ -60,12 +67,14 @@ func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done in
 	}
 	for i, step := range in.Steps {
 		if i > 0 {
-			if err := s.settleStep(ctx); err != nil {
+			if err := s.between(ctx, in.Steps[i-1], step); err != nil {
 				return i, nil, stepError(i, total, step.Op, err, i)
 			}
 		}
 		if app != nil {
+			focusStart := time.Now()
 			why, err := s.outOfApp(ctx, *app)
+			steptiming.Since(ctx, "focus", focusStart)
 			if err != nil {
 				return i, nil, stepError(i, total, step.Op, err, i)
 			}
@@ -81,10 +90,13 @@ func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done in
 			return i, failure, nil
 		}
 	}
-	if app != nil {
+	// The end is checked on the screen the steps left, once it holds still.
+	if app != nil || len(in.Expect) > 0 {
 		if err := s.settleStep(ctx); err != nil {
 			return total, nil, screenError(err)
 		}
+	}
+	if app != nil {
 		why, err := s.outOfApp(ctx, *app)
 		if err != nil {
 			return total, nil, screenError(err)
@@ -252,10 +264,61 @@ func stepError(index, total int, op string, err error, done int) *bridge.CallErr
 	return callError(failure.Code, fmt.Sprintf("Step %d of %d (%s): %s %s", index+1, total, op, failure.Message, did))
 }
 
-// settleStep waits between two of act's steps until the screen holds
-// still, so the next step acts on what the last one opened, at most
-// stepSettleMost.
+// between waits between act's steps prev and next: until the screen holds
+// still when next aims at it or prev may have changed which window takes
+// the keys (settles), else keyGap.
+func (s *screenControl) between(ctx context.Context, prev, next workspace.ActStep) error {
+	if !settles(prev, next) {
+		defer steptiming.Since(ctx, "gap", time.Now())
+		return settle(ctx, keyGap)
+	}
+	return s.settleStep(ctx)
+}
+
+// settles reports whether next waits for the screen to hold still after
+// prev. A pointer step aims at what the screen shows, so it waits for what
+// the last step opened. A step after a click, a drag, a key combination
+// with ctrl, alt or cmd, a launch or a wait_for waits too: those may open a
+// window or move the focus, and keys sent meanwhile would go to the old
+// one. Between other keys and text it does not: the focused window takes
+// them in the order they were sent, so typing into a field, or into the
+// search a plain key just opened in the same window, needs no look.
+func settles(prev, next workspace.ActStep) bool {
+	if pointerOp(next.Op) {
+		return true
+	}
+	switch prev.Op {
+	case workspace.OpKey:
+		keys, err := parseKeys(prev.Keys)
+		if err != nil {
+			return true
+		}
+		for _, key := range keys {
+			if key.Modifier() && key.Name != "shift" {
+				return true
+			}
+		}
+		return false
+	case workspace.OpType, workspace.OpWait, workspace.OpMove, workspace.OpScroll:
+		return false
+	}
+	return true
+}
+
+// pointerOp reports whether op is a pointer step, which aims at a point of
+// the screen.
+func pointerOp(op string) bool {
+	switch op {
+	case workspace.OpClick, workspace.OpMove, workspace.OpDrag, workspace.OpScroll:
+		return true
+	}
+	return false
+}
+
+// settleStep waits until the screen holds still, so the next step acts on
+// what the last one opened, at most stepSettleMost.
 func (s *screenControl) settleStep(ctx context.Context) error {
+	defer steptiming.Since(ctx, "settle", time.Now())
 	if s.desktop.Screen == nil {
 		// Nothing to look at: a step without a screen is a key or text.
 		return settle(ctx, settleFirst)
