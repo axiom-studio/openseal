@@ -66,15 +66,7 @@ type Frame struct {
 	ImageInput bool `json:"imageInput"`
 	// MaxSteps bounds the steps the remote runs before it hands back.
 	MaxSteps int `json:"maxSteps"`
-	// GiveUpAfter ends the Run with GiveUpText once the remote has made
-	// that many model steps without one that ended it (done or finish):
-	// a model that can't find what it was told to act on otherwise
-	// searches until MaxSteps. 0 sets no such limit.
-	GiveUpAfter int `json:"giveUpAfter,omitempty"`
 }
-
-// GiveUpText is the Run's answer when its steps reached GiveUpAfter.
-const GiveUpText = "I couldn't do that."
 
 // Offer is a lease on a Run's steps as the host hands it to the remote
 // (bridge.OpLoop): the frame and the Run's first model grant come with it,
