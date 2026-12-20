@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
+	"github.com/axiom-studio/openseal/pkg/trace"
 )
 
 type hostedExecutionTraceKey struct{}
@@ -24,6 +25,8 @@ type hostedExecutionTrace struct {
 // A step's turn id is its step id.
 func WithStepTrace(ctx context.Context, runID, stepID string) context.Context {
 	ctx = context.WithValue(ctx, hostedTurnIdentityKey{}, hostedTurnIdentity{runID: runID, turnID: stepID})
+	// The step's provider calls carry its trace id to the gateway.
+	ctx = trace.WithID(ctx, trace.ID{Run: runID, Step: stepID})
 	if os.Getenv("OPENSEAL_PROMPT_PROFILE") != "1" {
 		return ctx
 	}

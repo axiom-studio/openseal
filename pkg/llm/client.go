@@ -8,6 +8,7 @@ import (
 
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
+	"github.com/axiom-studio/openseal/pkg/trace"
 )
 
 // Client runs model steps against a provider endpoint the caller names:
@@ -56,14 +57,15 @@ func (c *Client) Step(ctx context.Context, request models.ModelStepRequest, prev
 }
 
 // gatewayHeaderClient is base with a transport that reports the output
-// limit the model gateway applied to a call (RecordGatewayOutputCap).
+// limit the model gateway applied to a call (RecordGatewayOutputCap) and
+// sends the step's trace id (trace.Transport).
 func gatewayHeaderClient(base *http.Client) *http.Client {
 	client := *base
 	transport := base.Transport
 	if transport == nil {
 		transport = http.DefaultTransport
 	}
-	client.Transport = gatewayHeaderTransport{base: transport}
+	client.Transport = trace.Transport{Base: gatewayHeaderTransport{base: transport}}
 	return &client
 }
 
