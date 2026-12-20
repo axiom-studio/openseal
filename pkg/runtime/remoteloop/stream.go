@@ -105,7 +105,10 @@ func (s *Stream) ToolCalls(_ context.Context, calls []models.ModelToolCall) erro
 		}
 	}
 	added := false
-	for _, call := range calls[len(s.queued):] {
+	// Only a call another call follows has its arguments in for certain: a
+	// call still streaming may show arguments that parse ("{}") before
+	// its real ones arrive. The last call waits for the whole response.
+	for _, call := range calls[len(s.queued):max(len(s.queued), len(calls)-1)] {
 		if !s.startsEarly(call) {
 			break
 		}

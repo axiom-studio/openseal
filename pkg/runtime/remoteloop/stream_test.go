@@ -100,9 +100,13 @@ func TestStreamStartsACompleteCallBeforeTheResponseIsIn(t *testing.T) {
 		if calls.count() != 0 {
 			t.Fatal("a call ran before its arguments were complete")
 		}
+		// Still the last call: "{}"-like arguments may not be its real ones.
 		_ = stream.ToolCalls(ctx, []models.ModelToolCall{keyCall("k1")})
-		calls.waitRan(t)
+		if calls.count() != 0 {
+			t.Fatal("the last call ran before another call followed it")
+		}
 		_ = stream.ToolCalls(ctx, []models.ModelToolCall{keyCall("k1"), {ID: "f1", Name: string(models.ControlToolFinish), Arguments: json.RawMessage(`{`)}})
+		calls.waitRan(t)
 		return modelsteptest.StepResult(req, "", keyCall("k1"), finishCallOf("f1")), nil
 	}}
 	driver, recorder := streamDriver(host, calls, startsAll)
@@ -167,7 +171,7 @@ func TestStreamNeverRunsACallAgainAfterTheResponseRestartsOrFails(t *testing.T) 
 				if n > 1 {
 					return modelsteptest.StepResult(req, ""), nil
 				}
-				_ = stream.ToolCalls(ctx, []models.ModelToolCall{keyCall("k1")})
+				_ = stream.ToolCalls(ctx, []models.ModelToolCall{keyCall("k1"), {ID: "k2", Name: "computer_key", Arguments: json.RawMessage(`{`)}})
 				calls.waitRan(t)
 				return models.ModelStepResult{}, fail(ctx, stream)
 			}}
@@ -205,9 +209,8 @@ func TestStreamKeepsOnlyWhatRanWhenTheRestIsTheHosts(t *testing.T) {
 			return modelsteptest.StepResult(req, ""), nil
 		}
 		hosts := models.ModelToolCall{ID: "r1", Name: "run_command", Arguments: json.RawMessage(`{"command":"ls"}`)}
-		_ = stream.ToolCalls(ctx, []models.ModelToolCall{keyCall("k1")})
-		calls.waitRan(t)
 		_ = stream.ToolCalls(ctx, []models.ModelToolCall{keyCall("k1"), hosts})
+		calls.waitRan(t)
 		return modelsteptest.StepResult(req, "", keyCall("k1"), hosts), nil
 	}}
 	driver, recorder := streamDriver(host, calls, startsAll)
@@ -234,7 +237,7 @@ func TestStreamJournalsACallBeforeItRuns(t *testing.T) {
 	calls := newSignalCalls(journal)
 	ctx, cancel := context.WithCancel(context.Background())
 	host := &streamingHost{reply: func(c context.Context, _ int, stream *Stream, req models.ModelStepRequest) (models.ModelStepResult, error) {
-		_ = stream.ToolCalls(c, []models.ModelToolCall{keyCall("k1")})
+		_ = stream.ToolCalls(c, []models.ModelToolCall{keyCall("k1"), {ID: "k2", Name: "computer_key", Arguments: json.RawMessage(`{`)}})
 		calls.waitRan(t)
 		cancel()
 		return models.ModelStepResult{}, c.Err()
