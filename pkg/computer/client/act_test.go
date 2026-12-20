@@ -116,9 +116,10 @@ func TestActLooksAtTheScreenOnlyWhereAStepNeedsIt(t *testing.T) {
 	if !result.OK {
 		t.Fatalf("act: %+v", result.Error)
 	}
-	// Only the answer's own screenshot: a settled frame is two captures.
-	if got := len(fake.captured) - before; got != 2 {
-		t.Fatalf("keys and text took %d captures, want 2 (the answer's screenshot)", got)
+	// Only the answer's own screenshot: two small frames that hold still,
+	// then the picture.
+	if got := len(fake.captured) - before; got != 3 {
+		t.Fatalf("keys and text took %d captures, want 3 (the answer's screenshot)", got)
 	}
 }
 

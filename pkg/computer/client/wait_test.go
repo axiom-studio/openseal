@@ -203,15 +203,19 @@ func (m menuScreen) Key(ctx context.Context, key desktop.Key, down bool) error {
 
 // Replay of a prod act: a key opens a menu at once, and the wait_for on a
 // change after it ends at once too, instead of waiting out its timeout
-// for a second change.
+// for a second change. The result screenshot is grabbed once at full size.
 func TestWaitForCountsAChangeThePreviousStepMade(t *testing.T) {
 	fake := &fakeDesktop{displays: []desktop.Display{{Bounds: image.Rect(0, 0, 1600, 1000), Primary: true}}}
 	screen := menuScreen{fake}
 	s := newScreenControl(func() (Desktop, error) { return Desktop{Screen: fake, Input: screen}, nil }, nil)
 	var waited time.Duration
+	fullGrabs := 0
 	ctx := trace.WithSink(t.Context(), func(span trace.Span) {
-		if span.Name == "input" && span.Attrs["op"] == workspace.OpWaitFor {
+		switch {
+		case span.Name == "input" && span.Attrs["op"] == workspace.OpWaitFor:
 			waited = span.Duration
+		case span.Name == "capture.scale" && span.Attrs["width"] == 1024:
+			fullGrabs++
 		}
 	})
 	encoded, _ := json.Marshal(map[string]any{"steps": []map[string]any{{"op": "key", "keys": "shift+a"}, {"op": "wait_for", "until": "change"}}})
@@ -222,5 +226,8 @@ func TestWaitForCountsAChangeThePreviousStepMade(t *testing.T) {
 	}
 	if waited == 0 || waited >= 50*time.Millisecond {
 		t.Errorf("wait_for took %s, want under 50 ms", waited)
+	}
+	if fullGrabs != 1 {
+		t.Errorf("result screenshot grabbed %d full-size frames, want 1", fullGrabs)
 	}
 }

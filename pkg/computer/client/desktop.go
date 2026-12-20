@@ -699,7 +699,13 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 	)
 	switch {
 	case settled:
-		scaled, fp, frames, err = s.settledFrame(ctx, area, width, height, settleMost)
+		// Small frames tell when the screen holds still; the picture is
+		// then grabbed once at full size, which costs far more per grab.
+		smallWidth, smallHeight := fit(area.Size(), changeFrame, changeFrame)
+		if _, _, frames, err = s.settledFrame(ctx, area, smallWidth, smallHeight, settleMost); err == nil {
+			scaled, fp, err = s.frame(ctx, area, width, height)
+			frames++
+		}
 	default:
 		scaled, fp, err = s.frame(ctx, area, width, height)
 	}
