@@ -14,6 +14,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/conversation"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
+	"github.com/axiom-studio/openseal/pkg/trace"
 )
 
 // One step of the loop (SPEC §3.1 phases 0-11).
@@ -90,6 +91,16 @@ func (d *drive) runStep(ctx context.Context, resumed *resumedStep) (res stepResu
 	ctx = steptiming.With(ctx, timings)
 	began := time.Now()
 	var step *models.AgentTurn
+	if trace.SinkOf(ctx) != nil {
+		// Each phase is a span of the step, named once its row exists.
+		timings.Observe(func(phase string, start time.Time, took time.Duration) {
+			span := trace.Span{Name: phase, Start: start, Duration: took, Run: d.run.ID}
+			if step != nil {
+				span.Step = step.ID
+			}
+			trace.Emit(ctx, span)
+		})
+	}
 	defer func() { d.logStepTiming(step, res, timings, began) }()
 	mode := agentrun.StepModeNormal
 	if conversation.RunExplainingFailure(d.run) {

@@ -21,6 +21,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/runloop"
 	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 	"github.com/axiom-studio/openseal/pkg/runtime/workqueue"
+	"github.com/axiom-studio/openseal/pkg/trace"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
@@ -302,6 +303,8 @@ func (p *AgentRunWorkerPool) executeClaim(ctx context.Context, workerID string, 
 	// The claim's own time before and around the loop, for the line logged
 	// when the claim ends: a Run's first step starts only after it.
 	claimStart := time.Now()
+	ctx = trace.WithID(ctx, trace.ID{Run: run.ID})
+	trace.Mark(ctx, "run.claimed", "worker", workerID)
 	_, _ = p.activity.AppendActivity(ctx, &models.ActivityEvent{
 		Scope: run.Scope, RunID: run.ID, AgentID: run.AssignedAgentID, ObjectiveID: run.ObjectiveID, TeamID: models.TeamIDForRun(run),
 		EventType: "run.claimed", Summary: "Run claimed by autonomous worker",
@@ -312,12 +315,15 @@ func (p *AgentRunWorkerPool) executeClaim(ctx context.Context, workerID string, 
 	// copy while the first one is still in flight.
 	claimEventDone := time.Now()
 	// The resolver's phases (steptiming) go on the claim's timing line.
+	trace.Emit(ctx, trace.Span{Name: "claim.event", Start: claimStart, Duration: claimEventDone.Sub(claimStart)})
 	resolveTimings := steptiming.New()
+	resolveTimings.Observe(trace.Phases(ctx))
 	resolutionCtx, cancelResolution := context.WithCancel(steptiming.With(ctx, resolveTimings))
 	resolutionHeartbeatDone := make(chan error, 1)
 	go p.heartbeatRunLease(resolutionCtx, cancelResolution, workerID, run, resolutionHeartbeatDone)
 	binding, err := p.resolver.ResolveTurnRunner(resolutionCtx, models.CloneAgentRun(run))
 	resolved := time.Now()
+	trace.Emit(ctx, trace.Span{Name: "resolve", Start: claimEventDone, Duration: resolved.Sub(claimEventDone), Attrs: map[string]any{"ok": err == nil}})
 	cancelResolution()
 	if heartbeatErr := <-resolutionHeartbeatDone; heartbeatErr != nil {
 		p.logger.Warnw("agent Run lease was lost during runner resolution", "runId", run.ID, "error", heartbeatErr)
@@ -360,7 +366,9 @@ func (p *AgentRunWorkerPool) executeClaim(ctx context.Context, workerID string, 
 	heartbeatDone := make(chan error, 1)
 	go p.heartbeatRunLease(claimCtx, cancelClaim, workerID, run, heartbeatDone)
 	driveStart := time.Now()
+	trace.Emit(ctx, trace.Span{Name: "refresh", Start: resolved, Duration: driveStart.Sub(resolved)})
 	exit := p.loop.Drive(claimCtx, runloop.Claim{Run: run, WorkerID: workerID, Binding: binding})
+	trace.Since(ctx, "drive", driveStart, "exit", string(exit.Reason), "steps", exit.Steps)
 	p.logger.Infow("run claim timing", append([]interface{}{"run", run.ID, "exit", exit.Reason, "steps", exit.Steps,
 		"claim_event_ms", claimEventDone.Sub(claimStart).Milliseconds(), "resolve_ms", resolved.Sub(claimEventDone).Milliseconds(),
 		"refresh_ms", driveStart.Sub(resolved).Milliseconds(), "drive_ms", time.Since(driveStart).Milliseconds()},
