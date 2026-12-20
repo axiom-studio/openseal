@@ -122,3 +122,27 @@ func TestOverlaysAreMappedIntoThePicture(t *testing.T) {
 		t.Fatalf("overlays = %v", got)
 	}
 }
+
+// A blinking caret never holds still; the screen around it does.
+func TestACaretBlinkingStillCountsAsHoldingStill(t *testing.T) {
+	before := picture(1024, 640, 255)
+	caret := picture(1024, 640, 255)
+	for y := 300; y < 312; y++ {
+		caret.SetRGBA(500, y, color.RGBA{0, 0, 0, 255})
+	}
+	if !fingerprintOf(before, nil).still(fingerprintOf(caret, nil)) {
+		t.Error("a caret blinking must not keep the screen from holding still")
+	}
+	if fingerprintOf(before, nil).same(fingerprintOf(caret, nil)) {
+		t.Error("same still sees the caret")
+	}
+	menu := picture(1024, 640, 255)
+	for y := 100; y < 300; y++ {
+		for x := 100; x < 300; x++ {
+			menu.SetRGBA(x, y, color.RGBA{40, 40, 40, 255})
+		}
+	}
+	if fingerprintOf(before, nil).still(fingerprintOf(menu, nil)) {
+		t.Error("a menu opening is no screen holding still")
+	}
+}

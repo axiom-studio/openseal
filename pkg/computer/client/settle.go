@@ -13,10 +13,12 @@ import (
 )
 
 // An input action's screenshot is taken once the screen holds still: the
-// first frame after settleFirst, then one every settleEvery until two in a
-// row look the same, or settleMost after the action, whichever is first.
-// Most clicks and keys repaint within a frame or two, so this is usually
-// sooner than a fixed wait, and never later than the old fixed 120 ms.
+// first frame after settleFirst, then one every settleEvery (or as soon as
+// the last capture ends, when capturing takes longer) until two in a row
+// look the same (still), or settleMost after the action, whichever is
+// first. Most clicks and keys repaint within a frame or two, so this is
+// usually sooner than a fixed wait, and never later than the old fixed
+// 120 ms.
 const (
 	settleFirst = 30 * time.Millisecond
 	settleEvery = 35 * time.Millisecond
@@ -32,6 +34,12 @@ const fingerprintWidth = 128
 // the screen counts as changed. Screen captures are exact, so anything
 // that really changed moves a cell by far more.
 const cellChange = 3
+
+// stillCells is how many cells may differ between two frames that still
+// count as the screen holding still: a blinking caret or a spinner changes
+// a cell or two and never holds still, while anything a step opens changes
+// far more. Telling what changed (same) counts every cell.
+const stillCells = 4
 
 // maxRunsRemembered bounds the runs whose last picture the bridge keeps a
 // fingerprint of.
@@ -105,6 +113,26 @@ func (f fingerprint) same(other fingerprint) bool {
 	return true
 }
 
+// still reports whether two frames show a screen holding still: same,
+// but for at most stillCells cells.
+func (f fingerprint) still(other fingerprint) bool {
+	if f.size != other.size || len(f.cells) == 0 || len(f.cells) != len(other.cells) {
+		return false
+	}
+	changed := 0
+	for i, cell := range f.cells {
+		if f.masked[i] || other.masked[i] {
+			continue
+		}
+		if d := int(cell) - int(other.cells[i]); d > cellChange || d < -cellChange {
+			if changed++; changed > stillCells {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // overlaysIn are the app's overlays in the pixels of a picture showing
 // area at width × height.
 func (s *screenControl) overlaysIn(area image.Rectangle, width, height int) []image.Rectangle {
@@ -143,6 +171,7 @@ func (s *screenControl) settledFrame(ctx context.Context, area image.Rectangle, 
 	if err := settle(ctx, settleFirst); err != nil {
 		return nil, fingerprint{}, 0, err
 	}
+	taken := time.Now()
 	picture, fp, err := s.frame(ctx, area, width, height)
 	if err != nil {
 		return nil, fingerprint{}, 0, err
@@ -153,15 +182,20 @@ func (s *screenControl) settledFrame(ctx context.Context, area image.Rectangle, 
 		if left <= 0 {
 			return picture, fp, frames, nil
 		}
-		if err := settle(ctx, min(settleEvery, left)); err != nil {
-			return nil, fingerprint{}, frames, err
+		// Frames are settleEvery apart from start to start: a capture
+		// slower than that is followed by the next at once.
+		if wait := min(settleEvery-time.Since(taken), left); wait > 0 {
+			if err := settle(ctx, wait); err != nil {
+				return nil, fingerprint{}, frames, err
+			}
 		}
+		taken = time.Now()
 		next, nextFP, err := s.frame(ctx, area, width, height)
 		if err != nil {
 			return nil, fingerprint{}, frames, err
 		}
 		frames++
-		if nextFP.same(fp) {
+		if nextFP.still(fp) {
 			return next, nextFP, frames, nil
 		}
 		picture, fp = next, nextFP
