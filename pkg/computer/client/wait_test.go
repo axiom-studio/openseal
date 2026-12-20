@@ -133,7 +133,7 @@ func TestWaitForSettleWaitsOnlyForTheScreenToHoldStill(t *testing.T) {
 		t.Fatalf("still screen = %+v", out)
 	}
 	moving := &changingScreen{frames: []uint8{0, 60, 120, 180, 240, 30, 90, 150, 210}}
-	out := waitResult(t, newWaitScreen(moving, nil), map[string]any{"until": "settle", "timeoutMs": 500})
+	out := waitResult(t, newWaitScreen(moving, nil), map[string]any{"until": "settle", "timeoutMs": 300})
 	if out.Success || !strings.Contains(out.Error, "the screen kept changing") {
 		t.Fatalf("moving screen = %+v", out)
 	}

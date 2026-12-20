@@ -19,7 +19,7 @@ const ranAlready = " The steps ran: check the screenshot before doing any again.
 
 // expectPoll is how often act looks again at conditions of its expect that
 // do not hold yet.
-const expectPoll = 100 * time.Millisecond
+const expectPoll = 50 * time.Millisecond
 
 // regionFrame bounds the frames a region of expect is compared in.
 const regionFrame = 256

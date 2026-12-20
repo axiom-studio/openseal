@@ -16,12 +16,12 @@ import (
 // first frame after settleFirst, then one every settleEvery (or as soon as
 // the last capture ends, when capturing takes longer) until two in a row
 // look the same (still), or settleMost after the action, whichever is
-// first. Most clicks and keys repaint within a frame or two, so this is
-// usually sooner than a fixed wait, and never later than the old fixed
-// 120 ms.
+// first. Most clicks and keys repaint within a frame or two (16 ms at
+// 60 Hz), and a frame costs a few milliseconds once the backend shrinks
+// it while capturing, so a screen that holds still is seen within ~50 ms.
 const (
-	settleFirst = 30 * time.Millisecond
-	settleEvery = 35 * time.Millisecond
+	settleFirst = 20 * time.Millisecond
+	settleEvery = 25 * time.Millisecond
 	settleMost  = 120 * time.Millisecond
 )
 

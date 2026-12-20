@@ -11,8 +11,9 @@ import (
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
-// waitPoll is how often wait_for looks again.
-const waitPoll = 150 * time.Millisecond
+// waitPoll is how often wait_for looks again: small frames and the
+// window list are cheap, and each poll it saves is the person's time.
+const waitPoll = 50 * time.Millisecond
 
 // changeFrame bounds the small frames wait_for compares when it waits for
 // the screen to change: enough to see a window open, cheap to scale.
