@@ -309,7 +309,8 @@ type ActInput struct {
 // Expectation is one condition act checks after its steps, from what the
 // computer sees without the model: its list of windows, or a region of the
 // last full screenshot compared with how it looked before the first step.
-// Exactly one of Window, Changed and Unchanged is set.
+// It names a window, a changed region, an unchanged one or several of
+// them; each must hold.
 type Expectation struct {
 	// Window is part of the focused window's title or app; with Open,
 	// of any open window's; with Gone, of none.
@@ -498,9 +499,9 @@ func desktopDescription(op string) string {
 			"Such as: launch an app, wait_for its window, a shortcut, type, enter, wait_for the screen to change. "+
 			"Mark a step that sends, submits, deletes or pays consequential. The steps stop at the first that fails: success false, error says which, and the screenshot shows where they stopped. "+
 			"expect is what the screen shows once the steps worked, checked on the computer after the last step for up to expectTimeoutMs (default %d): "+
-			"each condition is a window (the focused one; open true: any open one; gone true: none), or a region of the last full screenshot that changed inside the focused window, or stayed unchanged, since before the first step. "+
-			"app names the app the steps are in: act focuses it first (opening it if needed) and stops when the focus leaves it; done needs app. "+
-			"All must hold; one that doesn't makes success false and error says which, with the screenshot.",
+			"a condition names a window (the focused one; open true: any open one; gone true: none), a region of the last full screenshot that changed inside the focused window since before the first step, or one that stayed unchanged, or several of these. "+
+			"All must hold; one that doesn't makes success false and error says which, with the screenshot. "+
+			"app names the app the steps are in: act focuses it first (opening it if needed) and stops when the focus leaves it; done needs app.",
 			MaximumWaitMs, LoopWaitMs, DefaultExpectMs)
 	case OpWaitFor:
 		return fmt.Sprintf("Wait on the computer, instead of taking screenshot after screenshot, until: "+

@@ -50,6 +50,7 @@ func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done in
 	if err := s.checkExpectations(ctx, in); err != nil {
 		return 0, nil, err
 	}
+	in.Expect = conditions(in.Expect)
 	if in.Done && strings.TrimSpace(in.App) == "" {
 		return 0, nil, callError(bridge.ErrorFailed, "done needs app: name the app the steps are in, so the end is checked in it. No step was done.")
 	}

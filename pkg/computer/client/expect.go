@@ -48,15 +48,9 @@ func (s *screenControl) checkExpectations(ctx context.Context, in workspace.ActI
 }
 
 func (s *screenControl) checkExpectation(ctx context.Context, condition workspace.Expectation) error {
-	set := 0
-	for _, given := range []bool{condition.Window != "", condition.Changed != nil, condition.Unchanged != nil} {
-		if given {
-			set++
-		}
-	}
 	switch {
-	case set != 1:
-		return callError(bridge.ErrorFailed, "give exactly one of window, changed and unchanged.")
+	case condition.Window == "" && condition.Changed == nil && condition.Unchanged == nil:
+		return callError(bridge.ErrorFailed, "give window, changed or unchanged.")
 	case (condition.Gone || condition.Open) && condition.Window == "":
 		return callError(bridge.ErrorFailed, "gone and open go with window.")
 	case condition.Gone && condition.Open:
@@ -65,19 +59,43 @@ func (s *screenControl) checkExpectation(ctx context.Context, condition workspac
 		return callError(bridge.ErrorFailed, fmt.Sprintf("window may be at most %d bytes.", workspace.MaximumWindowText))
 	case condition.Window != "" && s.desktop.Windows == nil:
 		return unsupported("no list of windows")
-	case condition.Window != "":
-		return nil
 	case condition.Changed != nil && s.desktop.Windows == nil:
 		// Only a change inside the focused window counts, and this
 		// computer can't say where that is.
 		return unsupported("no list of windows")
 	}
-	shown, err := s.current(ctx)
-	if err != nil {
-		return err
+	for _, region := range []*workspace.Region{condition.Changed, condition.Unchanged} {
+		if region == nil {
+			continue
+		}
+		shown, err := s.current(ctx)
+		if err != nil {
+			return err
+		}
+		if _, err := shown.region(*region); err != nil {
+			return err
+		}
 	}
-	_, err = shown.region(*expectedRegion(condition))
-	return err
+	return nil
+}
+
+// conditions splits each checked condition of expect into one per thing it
+// names: a window (with open or gone) and each region hold apart, and all
+// must hold.
+func conditions(expect []workspace.Expectation) []workspace.Expectation {
+	var split []workspace.Expectation
+	for _, condition := range expect {
+		if condition.Window != "" {
+			split = append(split, workspace.Expectation{Window: condition.Window, Open: condition.Open, Gone: condition.Gone})
+		}
+		if condition.Changed != nil {
+			split = append(split, workspace.Expectation{Changed: condition.Changed})
+		}
+		if condition.Unchanged != nil {
+			split = append(split, workspace.Expectation{Unchanged: condition.Unchanged})
+		}
+	}
+	return split
 }
 
 // expectedRegion is a region condition's region.

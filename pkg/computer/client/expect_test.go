@@ -88,7 +88,7 @@ func TestActChecksExpectBeforeAnyStep(t *testing.T) {
 	s, fake := newFakeScreen()
 	fullShot(t, s, "", map[string]any{})
 	for _, expect := range [][]map[string]any{
-		{{"window": "x", "changed": map[string]any{"x": 0, "y": 0, "width": 1, "height": 1}}},
+		{{}},
 		{{"open": true}},
 		{{"window": "x", "gone": true, "open": true}},
 		{{"changed": map[string]any{"x": 0, "y": 0, "width": 5000, "height": 1}}},
@@ -239,5 +239,25 @@ func TestActDoneNeedsItsApp(t *testing.T) {
 	result := desktopCall(t, s, workspace.OpAct, map[string]any{"steps": cubeSteps, "done": true})
 	if result.OK || !strings.HasPrefix(result.Error.Message, "done needs app") || len(screen.events) != 0 {
 		t.Fatalf("act = %+v, events %v", result.Error, screen.events)
+	}
+}
+
+// Run dc5af147 ("delete the cube in blender") named the window and the
+// cube's region in one condition and was refused before any step: one
+// condition may name both, and each must hold.
+func TestActConditionMayNameAWindowAndARegion(t *testing.T) {
+	s, _, _, _ := cubeRunScreen()
+	fullShot(t, s, "", map[string]any{})
+	combined := []map[string]any{{"window": "Blender", "changed": map[string]any{"x": 300, "y": 250, "width": 150, "height": 100}}}
+	out := actWith(t, s, map[string]any{"app": "Blender", "steps": cubeSteps, "done": true, "expect": combined})
+	if !out.Success || !out.Expected || out.Steps != 4 {
+		t.Fatalf("act = %+v, want both parts held", out)
+	}
+	// The window part still fails while another app is in front.
+	s, _, _, _ = cubeRunScreen()
+	fullShot(t, s, "", map[string]any{})
+	out = actWith(t, s, map[string]any{"steps": cubeSteps, "expect": combined, "expectTimeoutMs": 250})
+	if out.Success || !strings.HasSuffix(out.Error, "expected 'Blender' focused; 'YouTube - Google Chrome' is.") {
+		t.Fatalf("act = %+v, want the window part to fail", out)
 	}
 }

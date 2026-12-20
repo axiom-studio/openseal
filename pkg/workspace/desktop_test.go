@@ -189,7 +189,7 @@ func TestActTellsTheModelWhenToUseIt(t *testing.T) {
 	if act.Op != OpAct || act.Reads {
 		t.Fatalf("last operation = %s", act.Op)
 	}
-	for _, phrase := range []string{"in one call", "in order", "in one response run at the same time", "consequential", "stop at the first that fails", "wait_for its window"} {
+	for _, phrase := range []string{"in one call", "in order", "in one response run at the same time", "consequential", "stop at the first that fails", "wait_for its window", "or several of these"} {
 		if !strings.Contains(act.Description, phrase) {
 			t.Errorf("act description lacks %q: %s", phrase, act.Description)
 		}
