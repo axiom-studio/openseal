@@ -65,10 +65,9 @@ const (
 	PathDisconnect  = "/disconnect"
 	// PathUpload takes one file of a present call; see UploadPath.
 	PathUpload = "/upload"
-	// PathLoopFrame, PathLoopGrant, PathLoopSteps and PathLoopRelease are a
-	// run's steps on this computer (OpLoop): its frame, the model grant,
+	// PathLoopGrant, PathLoopSteps and PathLoopRelease are a run's steps on
+	// this computer (OpLoop): a fresh model grant once the offer's runs low,
 	// the steps it ran and the end of its lease. Each takes a LoopRequest.
-	PathLoopFrame   = "/loop/frame"
 	PathLoopGrant   = "/loop/grant"
 	PathLoopSteps   = "/loop/steps"
 	PathLoopRelease = "/loop/release"
@@ -99,9 +98,11 @@ const (
 	MaxInstalledAppText = 200
 )
 
-// OpLoop offers a run's steps to the computer: Args is a LoopRequest. The
-// bridge answers the call at once (taken or not) and runs the steps on its
-// own, talking to the PathLoop routes.
+// OpLoop offers a run's steps to the computer: Args is a remoteloop.Offer,
+// the lease with its frame and first model grant, so the first model call
+// leaves without another round trip. The bridge answers the call at once
+// (taken or not; taken holds the lease) and runs the steps on its own,
+// talking to the PathLoop routes.
 const OpLoop = "loop"
 
 // OpLoopMessages hands the steps a computer runs the new messages of

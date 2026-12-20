@@ -562,3 +562,21 @@ func TestDriverLogsWhereEachStepsTimeWent(t *testing.T) {
 		t.Fatalf("log = %q", line)
 	}
 }
+
+func TestOfferCarriesItsLeasesFrameAndAGrant(t *testing.T) {
+	frame := testFrame()
+	offer := Offer{RunID: frame.RunID, LeaseID: frame.LeaseID, Frame: *frame, Grant: json.RawMessage(`{"apiKey":"k"}`)}
+	if err := offer.Validate(); err != nil {
+		t.Fatalf("valid offer refused: %v", err)
+	}
+	other := offer
+	other.LeaseID = "another"
+	if other.Validate() == nil {
+		t.Fatal("an offer whose frame is another lease's was taken")
+	}
+	bare := offer
+	bare.Grant = nil
+	if bare.Validate() == nil {
+		t.Fatal("an offer without a grant was taken")
+	}
+}

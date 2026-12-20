@@ -67,6 +67,31 @@ type Frame struct {
 	MaxSteps int `json:"maxSteps"`
 }
 
+// Offer is a lease on a Run's steps as the host hands it to the remote
+// (bridge.OpLoop): the frame and the Run's first model grant come with it,
+// so the remote's first model call needs no round trip to the host. The
+// grant is the host's resolved gateway credential (llm.Credential); the
+// remote asks for a fresh one (bridge.PathLoopGrant) before it runs out.
+type Offer struct {
+	RunID   string          `json:"runId"`
+	LeaseID string          `json:"leaseId"`
+	Frame   Frame           `json:"frame"`
+	Grant   json.RawMessage `json:"grant"`
+}
+
+// Validate checks an offer before a remote takes it.
+func (o *Offer) Validate() error {
+	switch {
+	case o == nil || strings.TrimSpace(o.RunID) == "" || strings.TrimSpace(o.LeaseID) == "":
+		return errors.New("remote loop offer needs a run and a lease")
+	case o.Frame.RunID != o.RunID || o.Frame.LeaseID != o.LeaseID:
+		return errors.New("remote loop offer's frame is for another lease")
+	case len(o.Grant) == 0 || string(o.Grant) == "null":
+		return errors.New("remote loop offer has no model grant")
+	}
+	return o.Frame.Validate()
+}
+
 // Trigger is the message a Run answers. Provisional says its words were
 // posted before the speaker finished (a call turn sent on a stable
 // partial): what they want may still change, so the remote holds whatever
