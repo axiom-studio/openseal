@@ -153,26 +153,33 @@ func (c *Catalog) activationFingerprint(ctx context.Context, revisions []Binding
 func bindingRevisions(bindings []*Binding) []BindingRevision {
 	revisions := make([]BindingRevision, 0, len(bindings))
 	for _, binding := range bindings {
-		revisions = append(revisions, BindingRevision{ID: binding.ID, Revision: binding.Revision, SkillID: binding.SkillID, SkillVersion: binding.SkillVersion, SourceIdentity: binding.SourceIdentity})
+		revisions = append(revisions, BindingRevision{ID: binding.ID, Revision: binding.Revision, SkillID: binding.SkillID, SkillVersion: binding.SkillVersion, SourceIdentity: binding.SourceIdentity, Disabled: binding.Disabled})
 	}
 	return revisions
 }
 
-// warmActivation returns a cached snapshot when the store can prove, from
-// payload-free binding revisions, that its inputs are unchanged.
-func (c *Catalog) warmActivation(ctx context.Context, scope ScopeReference, deploymentID, host string) (*ActivationSnapshot, error) {
-	store, ok := c.store.(CatalogBindingRevisionStore)
-	if !ok || c.activations == nil {
-		return nil, nil
+// revisionsFingerprint identifies every input of an activation other than
+// the host from a store's revision listing: the exact revision of every
+// binding row, including disabled rows, and for each enabled row the
+// definition variant its reference matches. Binding revisions are
+// compare-and-swap counters and definitions are immutable per variant, so an
+// equal fingerprint is an equal set of activation inputs.
+func revisionsFingerprint(revisions []BindingRevision) string {
+	sorted := append([]BindingRevision(nil), revisions...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
+	hash := sha256.New()
+	for _, revision := range sorted {
+		match := "disabled"
+		if !revision.Disabled {
+			match = strconv.Itoa(revision.DefinitionVariants) + "\x00" + revision.DefinitionIdentity
+		}
+		for _, part := range []string{revision.ID, strconv.FormatInt(revision.Revision, 10), definitionKey(revision.SkillID, revision.SkillVersion, revision.SourceIdentity), match} {
+			hash.Write([]byte(part))
+			hash.Write([]byte{0})
+		}
+		hash.Write([]byte{1})
 	}
-	if _, cached := c.activations.get(activationTargetKey(scope, deploymentID)); !cached {
-		return nil, nil
-	}
-	revisions, err := store.ListSkillBindingRevisions(ctx, scope, deploymentID)
-	if err != nil {
-		return nil, err
-	}
-	return c.cachedActivation(scope, deploymentID, host, c.activationFingerprint(ctx, revisions, nil)), nil
+	return "revisions:" + hex.EncodeToString(hash.Sum(nil))
 }
 
 func (c *Catalog) cachedActivation(scope ScopeReference, deploymentID, host, fingerprint string) *ActivationSnapshot {

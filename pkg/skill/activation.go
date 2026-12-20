@@ -14,6 +14,7 @@ import (
 
 	"github.com/axiom-studio/openseal/pkg/capability"
 	opensealprocess "github.com/axiom-studio/openseal/pkg/process"
+	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
 )
 
 // HostCapabilityState is a non-secret declaration of the environment in which
@@ -144,10 +145,12 @@ func (c *Catalog) Activate(ctx context.Context, scope ScopeReference, deployment
 	now := time.Now().UTC()
 	// Host bindings depend on the run, so their set is part of the cache key
 	// next to the host state; stored bindings are part of its fingerprint.
+	hostedStart := time.Now()
 	hosted, err := c.hostBindingsFor(ctx, scope, deploymentID)
 	if err != nil {
 		return nil, err
 	}
+	steptiming.Since(ctx, "activate_host_bindings", hostedStart)
 	// The umbrella and the connection marker split the cache, so a Team's
 	// and a member's activations never share an entry.
 	var umbrella *Umbrella
@@ -165,25 +168,49 @@ func (c *Catalog) Activate(ctx context.Context, scope ScopeReference, deployment
 	if hosted != nil {
 		hostDigest += "\x00" + hosted.key
 	}
-	if cached, err := c.warmActivation(ctx, scope, deploymentID, hostDigest); err != nil {
-		return nil, err
-	} else if cached != nil {
-		return shareActivation(cached, now), nil
+	// A store that lists revisions with their definition matches proves an
+	// unchanged snapshot in one read. The listing comes before the payloads
+	// below, so a write between the two can only make the stored fingerprint
+	// older than the snapshot, and the next activation rebuilds it.
+	revisionStore, listsRevisions := c.store.(CatalogBindingRevisionStore)
+	fingerprint := ""
+	if listsRevisions {
+		revisionsStart := time.Now()
+		revisions, err := revisionStore.ListSkillBindingRevisions(ctx, scope, deploymentID)
+		if err != nil {
+			return nil, err
+		}
+		steptiming.Since(ctx, "activate_revisions", revisionsStart)
+		fingerprint = revisionsFingerprint(revisions)
+		if cached := c.cachedActivation(scope, deploymentID, hostDigest, fingerprint); cached != nil {
+			return shareActivation(cached, now), nil
+		}
 	}
+	defer steptiming.Since(ctx, "activate_build", time.Now())
 	stored, definitions, err := c.deploymentBindings(ctx, scope, deploymentID)
 	if err != nil {
 		return nil, err
 	}
-	fingerprint := c.activationFingerprint(ctx, bindingRevisions(stored), definitions)
-	if cached := c.cachedActivation(scope, deploymentID, hostDigest, fingerprint); cached != nil {
-		return shareActivation(cached, now), nil
+	if !listsRevisions {
+		fingerprint = c.activationFingerprint(ctx, bindingRevisions(stored), definitions)
+		if cached := c.cachedActivation(scope, deploymentID, hostDigest, fingerprint); cached != nil {
+			return shareActivation(cached, now), nil
+		}
 	}
 	listed, err := withHostBindings(stored, hosted)
 	if err != nil {
 		return nil, err
 	}
 	if hosted != nil {
-		for key, definition := range hosted.definitions {
+		for _, binding := range hosted.bindings {
+			key := definitionKey(binding.SkillID, binding.SkillVersion, binding.SourceIdentity)
+			if definitions[key] != nil {
+				continue
+			}
+			definition, err := c.definitionFor(ctx, binding.SkillID, binding.SkillVersion, binding.SourceIdentity)
+			if err != nil {
+				return nil, err
+			}
 			definitions[key] = definition
 		}
 	}

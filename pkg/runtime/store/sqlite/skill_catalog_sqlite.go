@@ -288,7 +288,12 @@ func (s *Store) ListSkillBindings(ctx context.Context, scope skill.ScopeReferenc
 }
 
 func (s *Store) ListSkillBindingRevisions(ctx context.Context, scope skill.ScopeReference, deploymentID string) ([]skill.BindingRevision, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, revision, skill_id, skill_version, source_identity FROM skill_bindings WHERE scope_kind = ? AND scope_id = ? AND deployment_id = ? ORDER BY id`, scope.Kind, scope.ID, deploymentID)
+	// Disabled rows are never resolved, so their definition match is skipped.
+	rows, err := s.db.QueryContext(ctx, `SELECT b.id, b.revision, b.skill_id, b.skill_version, b.source_identity,
+		COALESCE(json_extract(b.payload, '$.disabled'), 0) = 1,
+		(SELECT count(*) FROM skill_definitions v WHERE v.id = b.skill_id AND v.version = b.skill_version AND (b.source_identity = '' OR v.source_identity = b.source_identity) AND COALESCE(json_extract(b.payload, '$.disabled'), 0) = 0),
+		(SELECT COALESCE(min(v.source_identity), '') FROM skill_definitions v WHERE v.id = b.skill_id AND v.version = b.skill_version AND (b.source_identity = '' OR v.source_identity = b.source_identity) AND COALESCE(json_extract(b.payload, '$.disabled'), 0) = 0)
+		FROM skill_bindings b WHERE b.scope_kind = ? AND b.scope_id = ? AND b.deployment_id = ? ORDER BY b.id`, scope.Kind, scope.ID, deploymentID)
 	if err != nil {
 		return nil, err
 	}
@@ -296,7 +301,8 @@ func (s *Store) ListSkillBindingRevisions(ctx context.Context, scope skill.Scope
 	revisions := make([]skill.BindingRevision, 0)
 	for rows.Next() {
 		var revision skill.BindingRevision
-		if err := rows.Scan(&revision.ID, &revision.Revision, &revision.SkillID, &revision.SkillVersion, &revision.SourceIdentity); err != nil {
+		if err := rows.Scan(&revision.ID, &revision.Revision, &revision.SkillID, &revision.SkillVersion, &revision.SourceIdentity,
+			&revision.Disabled, &revision.DefinitionVariants, &revision.DefinitionIdentity); err != nil {
 			return nil, err
 		}
 		revisions = append(revisions, revision)

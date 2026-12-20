@@ -108,10 +108,9 @@ func (c *Catalog) SetHostBindingProvider(provider HostBindingProvider) {
 
 // hostBindings is one validated provider answer.
 type hostBindings struct {
-	bindings    []*Binding
-	definitions map[string]*Definition
-	ids         map[string]bool
-	services    map[string][]string
+	bindings []*Binding
+	ids      map[string]bool
+	services map[string][]string
 	// personalApps is the validated HostBindingSet.PersonalApps.
 	personalApps map[string]string
 	// key identifies the set for the activation cache.
@@ -191,8 +190,8 @@ func (c *Catalog) hostBindingsFor(ctx context.Context, scope ScopeReference, dep
 		return nil, err
 	}
 	result := &hostBindings{
-		bindings: make([]*Binding, 0, len(set.Bindings)), definitions: make(map[string]*Definition),
-		ids: make(map[string]bool, len(set.Bindings)), services: make(map[string][]string),
+		bindings: make([]*Binding, 0, len(set.Bindings)),
+		ids:      make(map[string]bool, len(set.Bindings)), services: make(map[string][]string),
 		personalApps: personalApps,
 	}
 	hash := sha256.New()
@@ -218,13 +217,6 @@ func (c *Catalog) hostBindingsFor(ctx context.Context, scope ScopeReference, dep
 			return nil, err
 		}
 		key := definitionKey(binding.SkillID, binding.SkillVersion, binding.SourceIdentity)
-		if result.definitions[key] == nil {
-			definition, err := c.definitionFor(ctx, binding.SkillID, binding.SkillVersion, binding.SourceIdentity)
-			if err != nil {
-				return nil, err
-			}
-			result.definitions[key] = definition
-		}
 		result.ids[binding.ID] = true
 		result.bindings = append(result.bindings, binding)
 		for _, name := range set.Services[binding.ID] {

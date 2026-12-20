@@ -2,6 +2,7 @@ package skill
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -25,15 +26,118 @@ type revisionListingStore struct {
 
 func (s *revisionListingStore) ListSkillBindingRevisions(ctx context.Context, scope ScopeReference, deploymentID string) ([]BindingRevision, error) {
 	s.revisionListings.Add(1)
+	return s.bindingManagementStore.bindingRevisions(scope, deploymentID), nil
+}
+
+// bindingRevisions is what a revision store lists: every row with its
+// disabled flag and, for an enabled row, the definition variants it matches.
+func (s *bindingManagementStore) bindingRevisions(scope ScopeReference, deploymentID string) []BindingRevision {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	bindings := make([]*Binding, 0)
+	revisions := make([]BindingRevision, 0)
 	for _, binding := range s.bindings {
-		if binding.Scope == scope && binding.DeploymentID == deploymentID {
-			bindings = append(bindings, binding)
+		if binding.Scope != scope || binding.DeploymentID != deploymentID {
+			continue
 		}
+		revision := bindingRevisions([]*Binding{binding})[0]
+		for _, definition := range s.definitions[binding.SkillID+"\x00"+binding.SkillVersion] {
+			if identity := DefinitionSourceIdentity(definition); !binding.Disabled && (binding.SourceIdentity == "" || identity == binding.SourceIdentity) {
+				revision.DefinitionVariants++
+				revision.DefinitionIdentity = identity
+			}
+		}
+		revisions = append(revisions, revision)
 	}
-	return bindingRevisions(bindings), nil
+	return revisions
+}
+
+// revisionCountingStore counts every read activation makes of a store that
+// lists revisions.
+type revisionCountingStore struct {
+	*countingCatalogStore
+	revisionListings atomic.Int64
+}
+
+func (s *revisionCountingStore) ListSkillBindingRevisions(_ context.Context, scope ScopeReference, deploymentID string) ([]BindingRevision, error) {
+	s.revisionListings.Add(1)
+	return s.bindingManagementStore.bindingRevisions(scope, deploymentID), nil
+}
+
+func (s *revisionCountingStore) reset() {
+	s.revisionListings.Store(0)
+	s.definitionReads.Store(0)
+	s.bindingReads.Store(0)
+}
+
+func TestWarmActivationReadsOnlyRevisionsAndAnyChangeRebuilds(t *testing.T) {
+	ctx := context.Background()
+	store := &revisionCountingStore{countingCatalogStore: newCountingCatalogStore()}
+	writer := NewCatalogWithStore(store)
+	builtin := cacheTestDefinition(2)
+	builtin.Source = nil
+	if err := writer.Register(ctx, builtin); err != nil {
+		t.Fatal(err)
+	}
+	// An unqualified reference, and a disabled row of an old version whose
+	// definition is gone: neither may cost a definition read when warm.
+	enabled := cacheTestBinding(builtin)
+	if err := writer.Bind(ctx, enabled); err != nil {
+		t.Fatal(err)
+	}
+	disabled := cacheTestBinding(builtin)
+	disabled.ID, disabled.SkillVersion, disabled.Disabled = "release-old", "0.0.1", true
+	if err := store.SaveSkillBinding(ctx, disabled, 0); err != nil {
+		t.Fatal(err)
+	}
+	reader := NewCatalogWithStore(store)
+	activate := func() (*ActivationSnapshot, error) {
+		return reader.Activate(ctx, enabled.Scope, enabled.DeploymentID, HostCapabilityState{})
+	}
+	first, err := activate()
+	if err != nil || len(first.Skills) != 1 {
+		t.Fatalf("cold activation = %#v, %v", first, err)
+	}
+
+	store.reset()
+	warm, err := activate()
+	if err != nil || warm.SnapshotID != first.SnapshotID {
+		t.Fatalf("unchanged inputs must reuse the snapshot: %v", err)
+	}
+	if store.revisionListings.Load() != 1 || store.bindingReads.Load() != 0 || store.definitionReads.Load() != 0 {
+		t.Fatalf("warm reads: revisions = %d, bindings = %d, definitions = %d", store.revisionListings.Load(), store.bindingReads.Load(), store.definitionReads.Load())
+	}
+
+	// A changed binding is a fresh activation, even from another catalog.
+	changed := cloneBinding(enabled)
+	changed.Revision, changed.EnablePrompt = 2, false
+	if err := writer.Bind(ctx, changed); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := activate()
+	if err != nil || fresh.SnapshotID == first.SnapshotID || fresh.Skills[0].BindingRevision != 2 || fresh.Skills[0].Prompt != nil {
+		t.Fatalf("changed binding reused a stale snapshot: %#v, %v", fresh, err)
+	}
+
+	// Enabling a disabled row is a new revision, so it rebuilds too.
+	reenabled := cloneBinding(disabled)
+	reenabled.Revision, reenabled.Disabled, reenabled.SkillVersion = 2, false, builtin.Version
+	reenabled.Slug = "release-old"
+	if err := store.SaveSkillBinding(ctx, reenabled, 1); err != nil {
+		t.Fatal(err)
+	}
+	both, err := activate()
+	if err != nil || len(both.Skills) != 2 {
+		t.Fatalf("re-enabled binding missing from activation: %#v, %v", both, err)
+	}
+
+	// A second source variant makes the unqualified reference ambiguous: the
+	// cached snapshot must not hide that.
+	if err := writer.Register(ctx, cacheTestDefinition(2)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := activate(); !errors.Is(err, ErrDefinitionAmbiguous) {
+		t.Fatalf("new colliding variant served from cache: %v", err)
+	}
 }
 
 func TestActivationSnapshotIsCachedUntilABindingRevisionChanges(t *testing.T) {
@@ -68,9 +172,10 @@ func testActivationSnapshotCache(t *testing.T, store CatalogStore, revisions *re
 	if first.SnapshotID != second.SnapshotID || &first.Skills[0] == &second.Skills[0] {
 		t.Fatal("warm activation must return an equal snapshot with a caller-owned top level")
 	}
-	if revisions != nil && (revisions.revisionListings.Load() != 1 || revisions.listings.Load() != 2) {
-		// The cold activation lists payloads once for this reader (and once
-		// for the writer's Bind); the warm one lists revisions only.
+	if revisions != nil && (revisions.revisionListings.Load() != 2 || revisions.listings.Load() != 2) {
+		// The cold activation lists revisions, then payloads once for this
+		// reader (and once for the writer's Bind); the warm one lists
+		// revisions only.
 		t.Fatalf("revision listings = %d, payload listings = %d", revisions.revisionListings.Load(), revisions.listings.Load())
 	}
 	if reader.validated.len() != 1 || reader.activations.len() != 1 {

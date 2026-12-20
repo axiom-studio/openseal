@@ -58,12 +58,24 @@ type BindingRevision struct {
 	SkillID        string `json:"skillId"`
 	SkillVersion   string `json:"skillVersion"`
 	SourceIdentity string `json:"sourceIdentity,omitempty"`
+	// Disabled is the row's disabled flag. Activation leaves disabled
+	// bindings out, so their definitions are not resolved.
+	Disabled bool `json:"disabled,omitempty"`
+	// DefinitionVariants counts the stored definitions the row's reference
+	// matches: every source variant of its Skill version when SourceIdentity
+	// is empty, else the exact variant. DefinitionIdentity is the source
+	// identity of the match when there is exactly one. Definitions are
+	// immutable per variant, so the two decide what the reference resolves to.
+	DefinitionVariants int    `json:"definitionVariants,omitempty"`
+	DefinitionIdentity string `json:"definitionIdentity,omitempty"`
 }
 
 // CatalogBindingRevisionStore optionally lists one deployment's binding
 // revisions without hydrating binding payloads. Activation uses it to reuse a
-// cached snapshot without decoding every binding on every turn. It must list
-// exactly the rows ListSkillBindings would return.
+// cached snapshot with one read per turn instead of decoding every binding
+// and resolving every definition reference. It must list exactly the rows
+// ListSkillBindings would return, with their definition matches read in the
+// same statement.
 type CatalogBindingRevisionStore interface {
 	ListSkillBindingRevisions(context.Context, ScopeReference, string) ([]BindingRevision, error)
 }

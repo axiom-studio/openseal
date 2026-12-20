@@ -179,3 +179,12 @@ func TestSQLiteSkillDefinitionIdentityProbeSeesReplicaPublisherAndRestart(t *tes
 		t.Fatalf("restarted identity probe = %#v, %v", got, err)
 	}
 }
+
+func TestSQLiteSkillBindingRevisionsCarryDefinitionMatches(t *testing.T) {
+	store, err := New(filepath.Join(t.TempDir(), "revisions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	storetest.RunSkillBindingRevisionsContract(t, store)
+}
