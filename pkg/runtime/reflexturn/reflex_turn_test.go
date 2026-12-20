@@ -43,11 +43,11 @@ func TestReflexRulesAskForSilentSuccess(t *testing.T) {
 	for _, want := range []string{
 		"Call tools silently: no text before, with or between tool calls",
 		"When it is done, write nothing at all",
-		"call finish in the same response",
+		"set done true on it",
 		"never with repeated screenshots or a fixed wait",
 		"one short line saying what stopped it",
 		"Open an app, or switch to one already open, with launch",
-		"call launch and finish together, with no wait_for after it",
+		"call launch with done true, with no wait_for after it",
 		"wait_for",
 		"one act call",
 		"Give that act an expect",
