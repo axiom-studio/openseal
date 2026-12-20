@@ -160,8 +160,11 @@ func (m Module) Attach(trigger *models.ChannelMessage, call *models.CallSession,
 // attachComputer gives a voice sent from the person's computer that
 // computer's screen actions besides its control tools, when its Agent may
 // use them: the voice stays without search, loads and every other tool.
+// Only a person's own turn asks for work on the screen: a service's line
+// in their call, such as its greeting, carries where the call was placed
+// but asks nothing of the computer.
 func (m Module) attachComputer(trigger *models.ChannelMessage, binding *agentrun.TurnRunnerBinding) {
-	if trigger.SentFromComputerID == "" || m.config.ComputerSkillID == "" {
+	if trigger.SentFromComputerID == "" || trigger.Sender.Type != models.ConversationParticipantUser || m.config.ComputerSkillID == "" {
 		return
 	}
 	var names []string

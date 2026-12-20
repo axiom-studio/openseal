@@ -2,9 +2,11 @@ package spokenturn
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/axiom-studio/openseal/pkg/capability"
 	"github.com/axiom-studio/openseal/pkg/models"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
 )
@@ -132,5 +134,26 @@ func TestModuleStartsTheVoicesHistoryAtTheCall(t *testing.T) {
 func TestComputerRulesSayHowToReadTheScreen(t *testing.T) {
 	if !strings.Contains(computerSectionText, "take no screenshot just to look") || !strings.Contains(computerSectionText, "zoom into a region only to check a small detail") {
 		t.Errorf("computer rules = %q", computerSectionText)
+	}
+}
+
+// A person's spoken turn sent from their computer gets its screen actions;
+// a service's line in that call (its greeting) carries where the call was
+// placed but gets none: it asks nothing of the computer.
+func TestOnlyAPersonsTurnGetsTheComputer(t *testing.T) {
+	config := DefaultConfig()
+	click := capability.ModelAction{Name: "action_openseal_computer_click", SkillID: config.ComputerSkillID, Action: "click"}
+	for sender, want := range map[models.ConversationParticipantType]bool{
+		models.ConversationParticipantUser:    true,
+		models.ConversationParticipantService: false,
+	} {
+		binding := chatBinding()
+		binding.ModelActions = []capability.ModelAction{click}
+		trigger := &models.ChannelMessage{ID: "m", ResponseMode: ResponseMode, SentFromComputerID: "computer-1",
+			Sender: models.ConversationParticipant{Type: sender, ID: "x"}}
+		New(config).Attach(trigger, nil, binding)
+		if got := slices.Contains(binding.Capabilities.Actions, click.Name); got != want {
+			t.Errorf("%s: computer actions %v, want %v", sender, binding.Capabilities.Actions, want)
+		}
 	}
 }
