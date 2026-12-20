@@ -115,7 +115,8 @@ func TestOnlyClickAndKeyCanBeMarkedConsequential(t *testing.T) {
 			continue
 		}
 		description, _ := property["description"].(string)
-		if property["type"] != "boolean" || !strings.Contains(description, "sends") || !strings.Contains(description, "cancel") {
+		if property["type"] != "boolean" || !strings.Contains(description, "can't be undone or acts outside this computer") ||
+			!strings.Contains(description, "Not for edits the app can undo") || !strings.Contains(description, "cancel") {
 			t.Errorf("%s: consequential must be a boolean that says when to set it and what the person gets: %v", operation.Op, property)
 		}
 		required, _ := operation.InputSchema["required"].([]interface{})

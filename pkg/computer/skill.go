@@ -20,7 +20,7 @@ import (
 // text and schemas come from pkg/workspace, so a change there is one too.
 const (
 	SkillID      = "openseal.computer"
-	SkillVersion = "3.2.0"
+	SkillVersion = "3.2.1"
 
 	// ListComputers is the only computer-only action; the host answers it.
 	ListComputers = "list_computers"
@@ -93,7 +93,7 @@ func Reads(action string) bool {
 
 // Consequential reports whether action with input may do what can't be
 // taken back: a command or a change to files, or a click or key the model
-// marked consequential (it sends, submits, deletes or pays), alone or as a
+// marked consequential (it can't be undone or acts outside this computer), alone or as a
 // step of act. Seeing the screen, moving, scrolling, typing and opening an
 // app (launch) are not. A
 // computer running a run's steps holds these while the person is still

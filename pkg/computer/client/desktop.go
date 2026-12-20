@@ -76,7 +76,7 @@ type Apps interface {
 }
 
 // Confirmer gives the person a moment to stop a step the model marked
-// consequential (it sends, submits, deletes or pays), such as a countdown
+// consequential (it can't be undone or acts outside this computer), such as a countdown
 // with a Cancel button. How long it waits is the Confirmer's own; the
 // protocol carries only the mark. Confirm returns nil to go ahead,
 // ErrCancelled when the person stopped the step, or another error when it

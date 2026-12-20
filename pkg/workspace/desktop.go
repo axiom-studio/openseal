@@ -441,12 +441,12 @@ func DesktopOperations(target MachineTarget) []MachineOperation {
 const desktopPreamble = "On the person's own computer. "
 
 // consequentialProperty is click's and key's consequential: the model marks
-// the step that sends, submits, deletes or pays, and the computer gives the
-// person a moment to stop it. Type has none: typing alone submits nothing;
+// the step that can't be undone or acts outside this computer, and the
+// computer gives the person a moment to stop it. Type has none: typing alone submits nothing;
 // the enter or click that follows does.
 func consequentialProperty() map[string]interface{} {
 	return map[string]interface{}{"type": "boolean", "default": false,
-		"description": "true when it sends, submits, deletes, pays or buys: the person gets a few seconds to cancel first. Not for opening, selecting, navigating, searching or typing."}
+		"description": "true only if it can't be undone or acts outside this computer (send, pay, submit a form, delete files, install): the person gets seconds to cancel. Not for edits the app can undo."}
 }
 
 // doneProperty is every input action's done (DoneArgument).
@@ -500,7 +500,7 @@ func desktopDescription(op string) string {
 			"Calls in one response run at the same time, so steps that must happen in order go in one act. "+
 			"Each step has an op (click, move, drag, scroll, type, key, launch, wait or wait_for) and that action's arguments: x and y (as click takes them), text, keys, app and so on. "+
 			"wait_for waits as the wait_for action does, and ends as soon as it holds; wait waits at most ms (%d, %d when the person's computer runs the steps) for the screen to hold still after the step before, so prefer wait_for or expect. "+
-			"Mark a step that sends, submits, deletes or pays consequential. "+
+			"Mark consequential as click and key do. "+
 			`Such as: {"app": "Google Chrome", "steps": [{"op": "key", "keys": "ctrl+t"}, {"op": "type", "text": "example.com"}, {"op": "key", "keys": "enter"}], "expect": [{"window": "Example Domain"}], "done": true}. `+
 			"The steps stop at the first that fails: success false, error says which, and the screenshot shows where they stopped. "+
 			"expect is what the screen shows once the steps worked, checked on the computer after the last step for up to expectTimeoutMs (default %d): "+
