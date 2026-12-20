@@ -278,6 +278,8 @@ func (d *Driver) resume(ctx context.Context, frame *Frame, local *session, step 
 // hands the step back before running any. A step's finish call is not run:
 // once the others have, it is left open for the host when they all
 // succeeded (ending the Run's steps), or answered with why the Run goes on.
+// A step without one whose call set done ends the Run's steps the same way
+// once they all succeeded (Step.Done).
 func (d *Driver) finish(ctx context.Context, frame *Frame, local *session, step *Step) (EndReason, bool) {
 	if !step.Final() {
 		finish := finishCall(step)
@@ -302,6 +304,9 @@ func (d *Driver) finish(ctx context.Context, frame *Frame, local *session, step 
 					step.Results[finish] = CallResult{ToolCallID: step.Results[finish].ToolCallID, Error: why, NotRun: true}
 				}
 			}
+			// A call that set done ends the Run as a finish beside it
+			// would; a failure is left for the next step to read.
+			step.Done = finish == -1 && ctx.Err() == nil && marksDone(step) && d.goesOn(ctx, frame, step, -1) == ""
 		}
 		if err := d.Journal.Save(ctx, frame.RunID, *step); err != nil {
 			return EndFailed, true
@@ -321,7 +326,7 @@ func (d *Driver) settled(ctx context.Context, frame *Frame, local *session, step
 		return EndHandback, true
 	}
 	d.Recorder.Record(*step)
-	if step.Final() || step.Finishes() {
+	if step.Final() || step.Finishes() || step.Done {
 		return EndFinished, true
 	}
 	if ctx.Err() != nil {
@@ -347,17 +352,20 @@ func runsAll(frame *Frame, step *Step, finish int) bool {
 	return true
 }
 
-// goesOn says why a step's finish call (index finish) does not end the
-// Run's steps once the other calls ran: the host's own rule
-// (control.FinishBlocker) on the step as the host will record it, or the
-// person having said more meanwhile (Listening). "" ends them.
+// goesOn says why a step's finish call (index finish; -1: a call that set
+// done) does not end the Run's steps once the other calls ran: the host's
+// own rule (control.FinishBlocker) on the step as the host will record it,
+// or the person having said more meanwhile (Listening). "" ends them.
 func (d *Driver) goesOn(ctx context.Context, frame *Frame, step *Step, finish int) string {
 	stepID := frame.StepIDAt(frame.FirstStep + int64(step.Index))
 	rec, err := record(ctx, frame, step, stepID, frame.Path.Session.ID, d.now())
 	if err != nil {
 		return "The run did not end: " + err.Error() + "."
 	}
-	finishID := models.SessionEntryID(frame.Path.Session.ID, models.ToolEntryKey(stepID, step.Assistant.ToolCalls[finish].ID))
+	finishID := ""
+	if finish >= 0 {
+		finishID = models.SessionEntryID(frame.Path.Session.ID, models.ToolEntryKey(stepID, step.Assistant.ToolCalls[finish].ID))
+	}
 	if reason, _ := control.FinishBlocker(rec.tools, finishID); reason != "" {
 		return "The run did not end: " + reason + " Read the results and go on."
 	}

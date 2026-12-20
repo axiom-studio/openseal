@@ -2,10 +2,14 @@ package runloop
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/axiom-studio/openseal/pkg/models"
+	"github.com/axiom-studio/openseal/pkg/runtime/activity"
 	"github.com/axiom-studio/openseal/pkg/runtime/agentrun"
+	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
 )
 
 // handingOffProducer hands its first step to a remote, then is inner.
@@ -115,6 +119,76 @@ func TestRunLoopHandOffWithoutSteeringRequeuesForAMessage(t *testing.T) {
 		}
 		if run := h.runNow(); models.WaitsOnRemote(run, "lease-1") {
 			t.Fatalf("run waits on the remote; want it requeued")
+		}
+	})
+}
+
+// A remote's done step (its call completed the request) is kept completed
+// and final with its call settled: woken, the Run ends with no answer and
+// no model call of its own, as a silent finish does.
+func TestRunLoopEndsSilentlyAfterARemotesDoneStep(t *testing.T) {
+	eachLoopStore(t, "handoff-done", func(t *testing.T, store models.KernelStore) {
+		h := newResumeHarness(t, store, nil, resumeLease)
+		wake := &models.WakeCondition{Type: models.RemoteStepsWakeType, Reference: "lease-1", TakesMessages: true}
+		producer := &handingOffProducer{inner: h.producer, handoff: agentrun.StepsHandedOff{Wake: wake}}
+		if exit := h.driveWith("worker-a", producer); exit.Err != nil || exit.Reason != ExitParked {
+			t.Fatalf("exit = %s, %v; want parked on the remote", exit.Reason, exit.Err)
+		}
+		ctx := context.Background()
+		run, row := h.runNow(), h.rows()[0]
+		now := h.clock.Now()
+		assistant := resumeAct("", resumeCall("plan", "computer_act", `{"steps":[{"op":"launch","app":"blender"}],"done":true}`))
+		assistantEntry := &models.SessionEntry{
+			ID: models.SessionEntryID(run.SessionID, models.AssistantEntryKey(row.ID)), Scope: h.scope, SessionID: run.SessionID,
+			RunID: h.runID, StepID: row.ID, Step: row.Sequence, Type: models.SessionEntryAssistant, Assistant: assistant,
+			Revision: 1, CreatedAt: now, UpdatedAt: now,
+		}
+		result := &models.ToolResult{Status: models.ToolResultSucceeded, Content: []models.ContentPart{{Type: models.ContentPartJSON, Value: json.RawMessage(`{"success":true}`)}}}
+		toolEntry := &models.SessionEntry{
+			ID: models.SessionEntryID(run.SessionID, models.ToolEntryKey(row.ID, "plan")), Scope: h.scope, SessionID: run.SessionID,
+			RunID: h.runID, StepID: row.ID, Step: row.Sequence, Type: models.SessionEntryTool, State: models.ToolEntryCompleted, ToolCallID: "plan",
+			Tool: &models.ToolEntry{Name: "computer_act", Arguments: assistant.ToolCalls[0].Arguments, SideEffect: models.ToolSideEffectWrite,
+				Result: result, ResultDigest: modelstep.ToolResultDigest(result), CompletedAt: &now},
+			Revision: 1, CreatedAt: now, UpdatedAt: now,
+		}
+		// The remote's write, made here as a worker holding the Run and the
+		// step: the step's entries, then its row completed and final.
+		if _, err := agentrun.NewWakeService(store, store, models.WithClock(h.clock.Now)).WakeRun(ctx, h.runID, agentrun.WakeSignal{
+			ID: "remote_steps:lease-1", Scope: h.scope, Type: models.RemoteStepsWakeType, Reference: "lease-1",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if claimed, err := store.ClaimNextAgentRun(ctx, models.AgentRunClaim{
+			Scope: h.scope, WorkerID: "remote", Now: now, LeaseDuration: resumeLease, AgingInterval: time.Minute,
+		}); err != nil || claimed == nil {
+			t.Fatalf("claim = %v, %v", claimed, err)
+		}
+		if _, err := store.(models.AgentSessionStore).AppendAgentSessionEntries(ctx, models.AppendAgentSessionEntriesRequest{
+			Scope: h.scope, SessionID: run.SessionID, RunID: h.runID, Lease: &models.AgentRunLeaseGuard{WorkerID: "remote", Now: now},
+			Entries: []*models.SessionEntry{assistantEntry, toolEntry}, Now: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		claimedRow, err := store.ClaimAgentTurn(ctx, h.scope, row.ID, "remote", now, resumeLease)
+		if err != nil {
+			t.Fatal(err)
+		}
+		turn := models.CloneAgentTurn(claimedRow)
+		if _, err := activity.ApplyStepModelRecord(turn, run, activity.StepModelRecord{
+			WorkerID: "remote", ModelProvider: string(assistant.Provider), Model: assistant.Model, AssistantEntryID: assistantEntry.ID,
+			ToolCallCount: 1, StopReason: string(assistant.StopReason), Final: true,
+		}, now); err != nil {
+			t.Fatal(err)
+		}
+		activity.ApplyFinish(turn, activity.FinishAgentTurnRequest{Status: models.AgentTurnStatusCompleted}, now)
+		turn.Revision = claimedRow.Revision + 1
+		if err := store.UpdateAgentTurn(ctx, turn, claimedRow.Revision, "remote"); err != nil {
+			t.Fatal(err)
+		}
+		h.clock.Advance(2 * resumeLease)
+		h.expectCompleted(h.driveWith("worker-b", producer), "")
+		if calls := h.producer.calls(); len(calls) != 0 {
+			t.Fatalf("model calls = %v; want none after the done step", calls)
 		}
 	})
 }

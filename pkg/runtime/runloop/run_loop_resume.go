@@ -144,7 +144,8 @@ func stepRowProduced(step *models.AgentTurn) bool {
 // resumePlainFinal finishes the final chain of a completed, unapplied
 // plain-text final step: a crash between its FinishTurn and its terminal
 // transition (the plain-text chain finishes the row just before that
-// transition, after Deliver). The chain runs again instead of a new model
+// transition, after Deliver), or a remote's last step, final or done (its
+// calls completed the request: an empty reply, silent where the Run allows). The chain runs again instead of a new model
 // call; Deliver replays the posted reply by its key. handled is false when
 // the row is applied the ordinary way; with handled true, a nil exit means
 // the step was applied and the Run keeps running.
@@ -155,7 +156,7 @@ func stepRowProduced(step *models.AgentTurn) bool {
 // step's phase 2 (ResumeOpenTools re-runs §3.3 from step 1), and a reply
 // already posted is replayed by its delivery key.
 func (d *drive) resumePlainFinal(ctx context.Context, row *models.AgentTurn) (*Exit, bool) {
-	if row.Status != models.AgentTurnStatusCompleted || !row.Final || row.ToolCallCount > 0 || d.session == nil {
+	if row.Status != models.AgentTurnStatusCompleted || !row.Final || d.session == nil {
 		return nil, false
 	}
 	assistant, err := d.stepAssistantEntry(ctx, row.ID)
@@ -164,6 +165,18 @@ func (d *drive) resumePlainFinal(ctx context.Context, row *models.AgentTurn) (*E
 	}
 	if assistant == nil {
 		return nil, false
+	}
+	text := assistant.Assistant.Text
+	if row.ToolCallCount > 0 {
+		done, err := d.callsCompleted(ctx, row)
+		if err != nil {
+			return d.errorExit(err), true
+		}
+		if !done {
+			return nil, false
+		}
+		// Its calls were the answer; its text, if any, is their narration.
+		text = ""
 	}
 	rejection, err := d.l.sessions.GetSessionEntry(ctx, d.run.Scope, models.SessionEntryID(d.session.ID, models.FinalRejectionEntryKey(row.ID)))
 	switch {
@@ -174,7 +187,7 @@ func (d *drive) resumePlainFinal(ctx context.Context, row *models.AgentTurn) (*E
 	}
 	st := d.finishedStepState(ctx, row)
 	st.assistant, st.output = assistant, assistant.Assistant
-	res := d.plainTextFinal(ctx, st, assistant.Assistant.Text)
+	res := d.plainTextFinal(ctx, st, text)
 	if res.kind == stepExit {
 		return &res.exit, true
 	}
@@ -190,6 +203,20 @@ func (d *drive) resumePlainFinal(ctx context.Context, row *models.AgentTurn) (*E
 		}
 	}
 	return nil, true
+}
+
+// callsCompleted reports whether a completed final row with tool calls is a
+// step whose calls completed the request (a remote's done step,
+// remoteloop.Step.Done): it has no final-tool entry, which a step that
+// answered with a final tool has.
+func (d *drive) callsCompleted(ctx context.Context, row *models.AgentTurn) (bool, error) {
+	entries, err := d.l.sessions.ListAgentSessionEntries(ctx, models.SessionEntryFilter{
+		Scope: d.run.Scope, StepID: row.ID, Types: []models.SessionEntryType{models.SessionEntryTool}, Limit: openToolEntryPage,
+	})
+	if err != nil {
+		return false, err
+	}
+	return finalToolEntryID(entries) == "", nil
 }
 
 // finishedStepState is the loop's view of a finished step an earlier claim

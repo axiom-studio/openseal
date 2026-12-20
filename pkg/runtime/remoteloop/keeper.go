@@ -147,6 +147,9 @@ func (k *Keeper) KeepLate(ctx context.Context, frame *Frame, step Step) ([]*mode
 	if err := CheckSteps(frame, []Step{step}); err != nil {
 		return nil, &RefusedError{Err: err}
 	}
+	// The Run moved on without it: the step is the Run's to read, no
+	// longer its end.
+	step.Done = false
 	if !step.Acted() || len(step.Steering) > 0 {
 		// A step that read messages the Run no longer waited for them:
 		// the Run reads them itself.
@@ -235,6 +238,11 @@ func (k *Keeper) stepWrite(ctx context.Context, frame *Frame, run *models.AgentR
 	if err != nil {
 		return models.RemoteStepWrite{}, nil, &RefusedError{Err: err}
 	}
+	if step.Done {
+		if reason, _ := control.FinishBlocker(rec.tools, ""); reason != "" {
+			return models.RemoteStepWrite{}, nil, &RefusedError{Err: fmt.Errorf("step %d is done although %s", step.Index, reason)}
+		}
+	}
 	write := models.RemoteStepWrite{Entries: append([]*models.SessionEntry{rec.assistant}, rec.tools...), Calls: rec.calls}
 	if step.Screen != nil {
 		entry, call, err := observation(frame, step, stepID, frame.Path.Session.ID, now)
@@ -281,7 +289,9 @@ func (k *Keeper) stepWrite(ctx context.Context, frame *Frame, run *models.AgentR
 	events, err := activity.ApplyStepModelRecord(turn, run, activity.StepModelRecord{
 		WorkerID: "remote:" + frame.LeaseID, ModelProvider: string(assistant.Provider), Model: assistant.Model,
 		AssistantEntryID: rec.assistant.ID, OutputSummary: narration, ToolCallCount: len(assistant.ToolCalls),
-		StopReason: string(assistant.StopReason), Final: len(assistant.ToolCalls) == 0, Usage: usage,
+		// A done step is the Run's last: when it wakes, it ends with no
+		// answer (runloop's resumePlainFinal).
+		StopReason: string(assistant.StopReason), Final: len(assistant.ToolCalls) == 0 || step.Done, Usage: usage,
 	}, now)
 	if err != nil {
 		return write, rec, &RefusedError{Err: err}

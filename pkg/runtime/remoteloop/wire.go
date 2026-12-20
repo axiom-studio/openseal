@@ -12,6 +12,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/runtime/action"
 	"github.com/axiom-studio/openseal/pkg/runtime/control"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
+	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
 // Frame is what a remote needs to run a Run's steps: the step's prepared
@@ -272,6 +273,11 @@ type Step struct {
 	// before the step's steering and the step, where its model call saw it:
 	// right after the request.
 	Screen *Screen `json:"screen,omitempty"`
+	// Done says a call of the step set done (workspace.DoneArgument) and
+	// every call succeeded (control.FinishBlocker): the step completed the
+	// request and ends the Run with no answer and no further model call,
+	// as a silent finish does. A step with a finish call leaves done to it.
+	Done bool `json:"done,omitempty"`
 }
 
 // Messages are the messages of a Run its remote has not read yet
@@ -321,8 +327,20 @@ func (s *Step) Finishes() bool {
 }
 
 // Last reports whether no step may follow s: it ends the Run (Final,
-// Finishes) or is the host's (Handback).
-func (s *Step) Last() bool { return s.Final() || s.Finishes() || s.Handback }
+// Finishes, Done) or is the host's (Handback).
+func (s *Step) Last() bool { return s.Final() || s.Finishes() || s.Done || s.Handback }
+
+// marksDone reports whether a call of step set done
+// (workspace.DoneArgument).
+func marksDone(step *Step) bool {
+	for _, call := range step.Assistant.ToolCalls {
+		var args map[string]json.RawMessage
+		if json.Unmarshal(call.Arguments, &args) == nil && strings.TrimSpace(string(args[workspace.DoneArgument])) == "true" {
+			return true
+		}
+	}
+	return false
+}
 
 // finishCall is the index of step's one finish call, -1 when it has none
 // and -2 when it has more than one (the host refuses all but one).
@@ -450,6 +468,9 @@ func CheckSteps(frame *Frame, steps []Step) error {
 }
 
 func checkCalls(frame *Frame, step *Step) error {
+	if step.Done && (step.Handback || step.Final() || finishCall(step) != -1 || !marksDone(step)) {
+		return fmt.Errorf("step %d says it is done without a call that set done, or beside a finish", step.Index)
+	}
 	if step.Handback {
 		if len(step.Results) > 0 {
 			return fmt.Errorf("step %d was handed back with results", step.Index)
