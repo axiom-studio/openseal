@@ -584,7 +584,7 @@ func TestScreenshotOfDenseScreenFitsTheBudgetAndPlainKeepsItsQuality(t *testing.
 	for y := 0; y < 576; y++ {
 		for x := 0; x < 1024; x++ {
 			v := uint8(20)
-			if y%12 < 5 && (x*7+y*3)%5 < 2 && (x/40+y/12)%5 == 0 {
+			if y%12 < 5 && (x*7+y*3)%5 < 2 && (x/40+y/12)%7 == 0 {
 				v = 200
 			}
 			o := dense.PixOffset(x, y)

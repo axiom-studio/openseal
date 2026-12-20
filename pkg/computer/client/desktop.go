@@ -884,19 +884,22 @@ func (v view) region(r workspace.Region) (image.Rectangle, error) {
 // screenshotQualities are the JPEG qualities a full screenshot is tried at
 // until it fits screenshotBudget. 60 keeps interface text readable (its
 // ringing stays fainter than the strokes) at about 60% of the bytes of
-// 80, which mattered mostly for photos, not for screens.
-var screenshotQualities = []int{60, 35, 25}
+// 80, which mattered mostly for photos, not for screens; 45 and 35 each
+// take off about a tenth more before 25.
+var screenshotQualities = []int{60, 45, 35, 25}
 
 // screenshotBudget is the size a full screenshot aims for. The picture goes
-// to the model in every step's request, base64 and gzipped, next to about
-// 10 KB of instructions, tools and history; Cloudflare in front of the
-// gateway waits one more round trip (~230 ms) for a body over 64 KiB. Most
-// screens fit at 60 (a sparse one is 25–45 KB), a screen full of small
-// text (terminals, long pages) is 75–90 KB there and is sent at a lower
-// quality: shrunk to 1024 wide its text is a few pixels tall and barely
-// sharper at 60 than at 25, while layout, buttons and colours hold; the
-// model zooms (zoomQualities) to read it.
-const screenshotBudget = 44 << 10
+// to the model in every step's request, base64 and gzipped (to about 74% of
+// the JPEG's bytes), next to instructions, tools and history that gzip to
+// about 35–45 KB on a run's first steps; Cloudflare in front of the gateway
+// waits one more round trip (~230 ms) for a body over 64 KiB. At 30 KB the
+// picture is at most about 22 KB of a request, which keeps a typical one
+// near 58 KB. A sparse screen fits at 60, a busy one (36–42 KB there) at
+// 45 or 35, a screen full of small text at 25: shrunk to 1024 wide its
+// text is a few pixels tall and barely sharper at 60 than at 25, while
+// layout, buttons and colours hold; the model zooms (zoomQualities) to
+// read it.
+const screenshotBudget = 30 << 10
 
 // zoomQualities are those of a region: it keeps more detail, falling back
 // further only when a large picture would not fit.
