@@ -121,7 +121,7 @@ func TestDriverResumesFromTheJournalWithoutCallingTheModelAgain(t *testing.T) {
 	journal := &memoryJournal{}
 	first := Step{Index: 0, Assistant: modelsteptest.StepResult(models.ModelStepRequest{}, "", keyCall("call-1")).Assistant,
 		Results: []CallResult{{ToolCallID: "call-1", Output: map[string]interface{}{"ok": true}}}}
-	_ = journal.Save(context.Background(), "run-1", first)
+	_ = journal.Save(context.Background(), "lease-1", first)
 	end, calls, recorder, host := drive(t, testFrame(), journal, func(_ int, req models.ModelStepRequest) models.ModelStepResult {
 		return modelsteptest.StepResult(req, "")
 	})
@@ -135,7 +135,7 @@ func TestDriverResumesFromTheJournalWithoutCallingTheModelAgain(t *testing.T) {
 
 func TestDriverTellsTheModelAJournaledCallWasInterrupted(t *testing.T) {
 	journal := &memoryJournal{}
-	_ = journal.Save(context.Background(), "run-1", Step{Index: 0, Assistant: modelsteptest.StepResult(models.ModelStepRequest{}, "", keyCall("call-1")).Assistant})
+	_ = journal.Save(context.Background(), "lease-1", Step{Index: 0, Assistant: modelsteptest.StepResult(models.ModelStepRequest{}, "", keyCall("call-1")).Assistant})
 	end, calls, recorder, _ := drive(t, testFrame(), journal, func(_ int, req models.ModelStepRequest) models.ModelStepResult {
 		return modelsteptest.StepResult(req, "")
 	})
@@ -246,6 +246,9 @@ func (s *fakeSource) Offer(_ context.Context, _ *models.AgentRun, frame Frame) (
 }
 func (s *fakeSource) End(_ context.Context, _ *models.AgentRun, reason EndReason) error {
 	s.ended, s.state = reason, LeaseEnded
+	if reason.OffersAgain() {
+		s.state = LeaseNone
+	}
 	return nil
 }
 
@@ -299,8 +302,32 @@ func TestProducerTakesTheRunBackWhileTheLeaseIsOpen(t *testing.T) {
 	if _, err := producer.Produce(context.Background(), producerInput(frame)); err != nil || inner.calls != 1 || source.ended != EndTakenBack {
 		t.Fatalf("err %v, inner %d, ended %q; want the lease ended and the step made here", err, inner.calls, source.ended)
 	}
-	if _, err := producer.Produce(context.Background(), producerInput(frame)); err != nil || inner.calls != 2 || source.offered != nil {
-		t.Fatalf("err %v, inner %d; an ended lease is never offered again", err, inner.calls)
+	// The step after goes back to the remote.
+	source.accept = true
+	_, err := producer.Produce(context.Background(), producerInput(frame))
+	var handoff *agentrun.StepsHandedOff
+	if !errors.As(err, &handoff) || inner.calls != 1 || source.offered == nil {
+		t.Fatalf("err %v, inner %d; want the next step offered again", err, inner.calls)
+	}
+}
+
+// A Run that goes on after its remote finished or handed back offers its
+// next step to the remote again; one whose remote stopped or failed stays
+// on the host.
+func TestARunGoesBackToItsRemoteAfterAnOrderlyEnd(t *testing.T) {
+	frame := testFrame()
+	for reason, again := range map[EndReason]bool{EndFinished: true, EndHandback: true, EndTakenBack: true, EndStopped: false, EndFailed: false} {
+		if reason.OffersAgain() != again {
+			t.Fatalf("%s offers again = %v", reason, !again)
+		}
+		source, inner := &fakeSource{state: LeaseActive, accept: true}, &innerProducer{}
+		_ = source.End(t.Context(), nil, reason)
+		producer := &Producer{Inner: inner, Framer: staticFramer{frame}, Source: source, SkillID: "openseal.computer"}
+		_, err := producer.Produce(t.Context(), producerInput(frame))
+		var handoff *agentrun.StepsHandedOff
+		if handedOff := errors.As(err, &handoff); handedOff != again || (inner.calls == 1) == again {
+			t.Fatalf("after %s: handed off %v, inner %d", reason, handedOff, inner.calls)
+		}
 	}
 }
 

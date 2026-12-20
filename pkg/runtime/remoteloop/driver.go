@@ -22,15 +22,16 @@ type Calls interface {
 	Run(ctx context.Context, runID string, action string, input map[string]interface{}) (map[string]interface{}, error)
 }
 
-// Journal keeps a Run's steps on the remote machine. A step is saved before
-// anything else happens to it (right after its model call, again with its
-// results), so a crash or a lost connection never repeats a model call:
-// the Driver resumes from the journal.
+// Journal keeps a lease's steps on the remote machine. A step is saved
+// before anything else happens to it (right after its model call, again
+// with its results), so a crash or a lost connection never repeats a model
+// call: the Driver resumes from the journal. Steps are kept per lease, not
+// per Run: a Run offered again numbers its next lease's steps from 0.
 type Journal interface {
-	// Steps are the Run's saved steps in index order.
-	Steps(ctx context.Context, runID string) ([]Step, error)
+	// Steps are the lease's saved steps in index order.
+	Steps(ctx context.Context, leaseID string) ([]Step, error)
 	// Save stores step, replacing the one of the same index.
-	Save(ctx context.Context, runID string, step Step) error
+	Save(ctx context.Context, leaseID string, step Step) error
 }
 
 // Recorder sends steps to the host. Record must not block on the network:
@@ -107,7 +108,7 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 	producer.Media = modelstep.Media{ImageInput: func(context.Context, agentrun.StepInput, models.ModelStepRequest) bool { return frame.ImageInput }}
 	producer.Now = d.now
 
-	saved, err := d.Journal.Steps(ctx, frame.RunID)
+	saved, err := d.Journal.Steps(ctx, frame.LeaseID)
 	if err != nil {
 		return EndFailed, err
 	}
@@ -116,7 +117,7 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 	for i := range saved {
 		step := saved[i]
 		if step.Index != index {
-			return EndFailed, fmt.Errorf("journal of run %s skips step %d", frame.RunID, index)
+			return EndFailed, fmt.Errorf("journal of lease %s skips step %d", frame.LeaseID, index)
 		}
 		for _, message := range step.Steering {
 			read[message.ID] = true
@@ -187,7 +188,7 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		}
 		step.Assistant.Limits = nil
 		saved := d.now()
-		if err := d.Journal.Save(ctx, frame.RunID, step); err != nil {
+		if err := d.Journal.Save(ctx, frame.LeaseID, step); err != nil {
 			return EndFailed, err
 		}
 		timings.Add("journal", d.now().Sub(saved))
@@ -264,7 +265,7 @@ func (d *Driver) messages(runID string, read map[string]bool) []models.AgentRunI
 func (d *Driver) resume(ctx context.Context, frame *Frame, local *session, step *Step) (EndReason, bool) {
 	if !step.Complete() {
 		step.Results = notRun(step, notRunInterrupted)
-		if err := d.Journal.Save(ctx, frame.RunID, *step); err != nil {
+		if err := d.Journal.Save(ctx, frame.LeaseID, *step); err != nil {
 			return EndFailed, true
 		}
 	}
@@ -305,7 +306,7 @@ func (d *Driver) finish(ctx context.Context, frame *Frame, local *session, step 
 			// would; a failure is left for the next step to read.
 			step.Done = finish == -1 && ctx.Err() == nil && marksDone(step) && d.goesOn(ctx, frame, step, -1) == ""
 		}
-		if err := d.Journal.Save(ctx, frame.RunID, *step); err != nil {
+		if err := d.Journal.Save(ctx, frame.LeaseID, *step); err != nil {
 			return EndFailed, true
 		}
 	}

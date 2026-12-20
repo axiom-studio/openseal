@@ -412,6 +412,16 @@ func (r EndReason) Valid() bool {
 	return r == EndFinished || r == EndHandback || r == EndStopped || r == EndFailed || r == EndTakenBack
 }
 
+// OffersAgain reports whether a Run whose lease ended for r offers its
+// next step to the remote again: the remote ended its steps in good order
+// (finished, handed back) or the host took one step back. A Run that goes
+// on (a new message, the host ran the handed-back calls) runs its steps
+// where it was sent from. Any other end (stopped, failed, a remote that
+// went quiet or could not take it) keeps the rest on the host.
+func (r EndReason) OffersAgain() bool {
+	return r == EndFinished || r == EndHandback || r == EndTakenBack
+}
+
 // Batch is what a remote records at once: new steps and, last, its end.
 type Batch struct {
 	RunID   string    `json:"runId"`

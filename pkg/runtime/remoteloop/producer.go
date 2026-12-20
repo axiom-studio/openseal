@@ -14,12 +14,14 @@ import (
 type LeaseState string
 
 const (
-	// LeaseNone: never offered; the Run's next step offers it.
+	// LeaseNone: no lease holds the Run: never offered, or its last lease
+	// ended for a reason that offers again (EndReason.OffersAgain). The
+	// Run's next step offers it, under a new lease.
 	LeaseNone LeaseState = "none"
 	// LeaseActive: a remote runs the Run's steps.
 	LeaseActive LeaseState = "active"
-	// LeaseEnded: the remote handed back, stopped or its lease ran out;
-	// the host runs the rest.
+	// LeaseEnded: the remote stopped or failed, its lease ran out or it
+	// could not take the Run; the host runs the rest.
 	LeaseEnded LeaseState = "ended"
 )
 
@@ -60,7 +62,8 @@ type Records interface {
 }
 
 // Producer is the host's step producer of a Run whose steps a remote may
-// run. At a step with no lease yet it offers the Run to the remote; taken,
+// run. At a step with no lease it offers the Run to the remote (again,
+// each time the Run goes on after a lease that offers again); taken,
 // the step is handed off (agentrun.StepsHandedOff): the Run waits while
 // the remote stores its steps (Keeper) and resumes from them when the
 // lease ends. A new message meanwhile is handed to the remote's steps
