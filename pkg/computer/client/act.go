@@ -10,6 +10,7 @@ import (
 	"github.com/axiom-studio/openseal/pkg/computer/apps"
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
 	"github.com/axiom-studio/openseal/pkg/runtime/steptiming"
+	"github.com/axiom-studio/openseal/pkg/trace"
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
@@ -182,6 +183,7 @@ func (s *screenControl) outOfApp(ctx context.Context, app apps.App) (string, err
 
 // step runs one step; prev is the one before it, nil for the first.
 func (s *screenControl) step(ctx context.Context, prev *workspace.ActStep, step workspace.ActStep) error {
+	defer trace.Since(ctx, "input", time.Now(), "op", step.Op)
 	switch step.Op {
 	case workspace.OpWait:
 		return s.waitStill(ctx, prev, time.Duration(step.Ms)*time.Millisecond)

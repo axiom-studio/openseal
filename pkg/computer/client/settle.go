@@ -9,6 +9,7 @@ import (
 
 	"github.com/axiom-studio/openseal/pkg/capability"
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
+	"github.com/axiom-studio/openseal/pkg/trace"
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
@@ -155,11 +156,15 @@ func (s *screenControl) overlaysIn(area image.Rectangle, width, height int) []im
 
 // frame is a picture of area at width × height, and its fingerprint.
 func (s *screenControl) frame(ctx context.Context, area image.Rectangle, width, height int) (*image.RGBA, fingerprint, error) {
+	grabbed := time.Now()
 	picture, err := s.desktop.Screen.Capture(ctx, area, image.Pt(width, height))
+	trace.Since(ctx, "capture.grab", grabbed)
 	if err != nil {
 		return nil, fingerprint{}, err
 	}
+	scaling := time.Now()
 	scaled := asRGBA(scaleTo(picture, width, height))
+	trace.Since(ctx, "capture.scale", scaling, "width", width, "height", height)
 	return scaled, fingerprintOf(scaled, s.overlaysIn(area, width, height)), nil
 }
 

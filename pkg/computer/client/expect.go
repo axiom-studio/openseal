@@ -9,6 +9,7 @@ import (
 
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
+	"github.com/axiom-studio/openseal/pkg/trace"
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
@@ -145,6 +146,7 @@ func (s *screenControl) expect(ctx context.Context, in workspace.ActInput, looks
 	if len(in.Expect) == 0 {
 		return nil, nil
 	}
+	defer trace.Since(ctx, "expect", time.Now(), "conditions", len(in.Expect))
 	timeout := time.Duration(bounded(in.ExpectTimeoutMs, workspace.DefaultExpectMs, 1, workspace.MaximumWaitForMs)) * time.Millisecond
 	deadline := time.Now().Add(timeout)
 	for {

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
+	"github.com/axiom-studio/openseal/pkg/trace"
 )
 
 // errDisconnected is ErrDisconnected in HelloSeal's words: it was
@@ -64,8 +65,9 @@ const pollTimeout = (bridge.LongPollSeconds + 5) * time.Second
 // NewAPI is an API for server, signing as computerID when key is set.
 func NewAPI(server, computerID string, key ed25519.PrivateKey) *API {
 	return &API{
-		Base:       server + APIPath,
-		HTTP:       &http.Client{Timeout: pollTimeout},
+		Base: server + APIPath,
+		// Requests made for a run carry its trace id (trace.Transport).
+		HTTP:       &http.Client{Timeout: pollTimeout, Transport: trace.Transport{}},
 		ComputerID: computerID,
 		Key:        key,
 	}
