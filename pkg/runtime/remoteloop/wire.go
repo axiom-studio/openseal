@@ -64,8 +64,6 @@ type Frame struct {
 	Trigger Trigger `json:"trigger,omitempty"`
 	// ImageInput reports whether the model takes pictures.
 	ImageInput bool `json:"imageInput"`
-	// MaxSteps bounds the steps the remote runs before it hands back.
-	MaxSteps int `json:"maxSteps"`
 }
 
 // Offer is a lease on a Run's steps as the host hands it to the remote
@@ -437,9 +435,6 @@ func CheckSteps(frame *Frame, steps []Step) error {
 		}
 		if i > 0 && steps[i-1].Last() {
 			return fmt.Errorf("step %d follows the remote's last step", step.Index)
-		}
-		if frame.MaxSteps > 0 && step.Index >= frame.MaxSteps {
-			return fmt.Errorf("step %d is past the lease's %d steps", step.Index, frame.MaxSteps)
 		}
 		if step.Assistant.Limits != nil {
 			return fmt.Errorf("step %d sets kernel-filled limits", step.Index)

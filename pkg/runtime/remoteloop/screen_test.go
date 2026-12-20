@@ -170,13 +170,19 @@ func TestDriverKeepsTheScreenWhenItMakesTheFirstStepAgain(t *testing.T) {
 
 func TestKeeperStoresTheScreenAsTheRemoteShowedIt(t *testing.T) {
 	frame := screenFrame()
+	// The run is stopped as its second step is asked for, so it keeps one.
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	asked := 0
 	host := &modelsteptest.RecordingStepHost{Reply: func(req models.ModelStepRequest) models.ModelStepResult {
+		if asked++; asked > 1 {
+			stop()
+		}
 		return modelsteptest.StepResult(req, "", keyCall("call-1"))
 	}}
 	recorder := &memoryRecorder{}
 	driver := &Driver{Host: host, Calls: &countingCalls{}, Journal: &memoryJournal{}, Recorder: recorder, Screen: testScreen(t)}
-	frame.MaxSteps = 1
-	if _, err := driver.Run(context.Background(), frame); err != nil {
+	if _, err := driver.Run(ctx, frame); err != nil {
 		t.Fatal(err)
 	}
 	store := newKeeperStore()

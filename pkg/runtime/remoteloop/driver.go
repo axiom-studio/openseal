@@ -141,9 +141,6 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		if ctx.Err() != nil {
 			return EndStopped, nil
 		}
-		if frame.MaxSteps > 0 && index >= frame.MaxSteps {
-			return EndHandback, nil
-		}
 		step := Step{Index: index, Steering: d.messages(frame.RunID, read)}
 		if index == 0 {
 			step.Screen = screen
