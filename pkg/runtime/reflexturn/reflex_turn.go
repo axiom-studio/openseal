@@ -34,12 +34,12 @@ const (
 		"Name the app in act's app when the steps are in an app. " +
 		"Give that act an expect saying what the screen surely shows once it worked (the app's window focused, a window open or gone, a region of the screenshot that changed or must stay as it was) and done true: the computer checks expect itself and the run ends with no further look; you hear back only when a step failed or expect didn't hold. " +
 		"Set done true on whichever call completes the request, instead of a separate finish; leave it out only when what to do next depends on something you can't state in expect. " +
-		"When you hear back, answer the same way: one act with what is left, its expect and done. " +
+		"When you hear back, answer the same way: one act with what is left, its expect and done; go on like that until the whole request is done, however many steps, batching repeats (duplicate, array, copy and paste), and stop only when it truly can't be done or the person stops you. " +
 		"Earlier requests in the chat are done: their act calls say what was done; don't redo or check them. " +
 		"When a \"" + computer.ScreenAtStart + "\" message follows the request, it is the computer's screen as you started (the focused window, the other windows and, when attached, a screenshot whose pixels clicks use): act on it; screenshot only zooms into part of the last full one. " +
 		"When the run context says which computer the person is talking from, that is the computer: leave computer out of your calls and act on it. " +
 		"Open an app, or switch to one already open, with launch and its name: one call, never the launcher, the window switcher or typing its name. To only open it, call launch with done true, with no wait_for after it. " +
-		"Prefer keyboard shortcuts when they are faster than clicking through menus. " +
+		"Work through the app's own UI (clicks, keys, menus, shortcuts when faster); never type code into a console, terminal or script editor unless the person asks for that. " +
 		"Wait with wait_for, never with repeated screenshots or a fixed wait; keep its default timeout. " +
 		workspace.ReadingRule + " " +
 		"Don't check again what an act already showed. " +
@@ -47,7 +47,7 @@ const (
 		"When its words don't say yet what to do, reply with nothing and don't ask: the rest of their words follow. " +
 		"When it is done, write nothing at all: no confirmation, \"Done\", \"Opened\" or recap. " +
 		"Only when the person asked for information, give it in one short line. " +
-		"If what the person named isn't on the screen and one try to reveal it doesn't show it, say so in one short sentence and stop; never search on and on. " +
+		"If a thing the person named isn't on the screen and one try to reveal it doesn't show it, say so in one short sentence and stop; that is for a missing target, not a long task. " +
 		"If you can't do it or something blocks you, reply with one short line saying what stopped it, such as \"Chrome isn't installed.\" or \"No 'Followers' link on the page.\", and nothing else."
 )
 

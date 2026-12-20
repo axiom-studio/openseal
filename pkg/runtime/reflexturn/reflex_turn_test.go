@@ -59,6 +59,9 @@ func TestReflexRulesAskForSilentSuccess(t *testing.T) {
 		"\"Screen at start\" message follows the request",
 		"screenshot only zooms into part of the last full one",
 		"one try to reveal it doesn't show it, say so in one short sentence and stop",
+		"that is for a missing target, not a long task",
+		"go on like that until the whole request is done, however many steps",
+		"never type code into a console, terminal or script editor unless the person asks for that",
 	} {
 		if !strings.Contains(sectionText, want) {
 			t.Errorf("reflex rules miss %q", want)

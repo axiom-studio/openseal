@@ -404,7 +404,7 @@ type EndReason string
 const (
 	// EndFinished: the last step had no tool calls; the host delivers it.
 	EndFinished EndReason = "finished"
-	// EndHandback: a call is the host's, or the step limit was reached.
+	// EndHandback: a call is the host's.
 	EndHandback EndReason = "handback"
 	// EndStopped: the person stopped it on the computer.
 	EndStopped EndReason = "stopped"
@@ -414,8 +414,8 @@ const (
 	EndTakenBack EndReason = "taken_back"
 	// EndHostStep is how the host keeps a hand-back that came without a
 	// handed-back step (Batch.Ended): the remote could not send its step
-	// (a tool only the Run's binding knows) or reached its step limit, so
-	// the host makes that step itself. A remote never sends it.
+	// (a tool only the Run's binding knows), so the host makes that step
+	// itself. A remote never sends it.
 	EndHostStep EndReason = "host_step"
 )
 

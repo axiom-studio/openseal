@@ -102,7 +102,7 @@ func (p framePreparer) PrepareModelStep(context.Context, agentrun.StepInput) (mo
 }
 
 // Run runs the frame's steps until one ends the Run, a step is the host's
-// (handed back before any of it ran), the step limit, ctx ending
+// (handed back before any of it ran), ctx ending
 // (EndStopped) or a failure (EndFailed with the error). Steps already in the
 // journal are not run again.
 func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
