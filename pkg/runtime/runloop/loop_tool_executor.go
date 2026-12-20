@@ -816,7 +816,7 @@ func (r *stepToolRun) runCapability(ctx context.Context, i int) error {
 	}
 	var kernel *models.ToolEntryKernelPatch
 	if len(loaded) > 0 {
-		kernel = loadKernelPatch(set, r.binding.ModelActions, loaded)
+		kernel = loadKernelPatch(set, r.binding.ModelActions, r.binding.Authority.ApprovalMode, loaded)
 	}
 	result := &models.ToolResult{Status: status, IsError: isError, Content: []models.ContentPart{{Type: models.ContentPartJSON, Value: content}}}
 	return r.transition(ctx, i, to, result, nil, "", kernel, true)
@@ -825,12 +825,12 @@ func (r *stepToolRun) runCapability(ctx context.Context, i int) error {
 // loadKernelPatch freezes what a load made visible on its tool entry: the
 // definition of each new tool exactly as later steps declare it, and the IDs
 // of the instructions and runbooks its result carried.
-func loadKernelPatch(set *modelstep.CapabilitySet, actions []capability.ModelAction, loaded []string) *models.ToolEntryKernelPatch {
+func loadKernelPatch(set *modelstep.CapabilitySet, actions []capability.ModelAction, mode models.ConversationApprovalMode, loaded []string) *models.ToolEntryKernelPatch {
 	names := modelstep.LoopGovernedToolNames(actions)
 	patch := &models.ToolEntryKernelPatch{}
 	for _, id := range loaded {
 		if action, ok := set.CatalogAction(id); ok {
-			patch.SurfacedTools = append(patch.SurfacedTools, modelstep.NewSurfacedTool(id, governedModelStepTool(action, names[action.Name], models.ModelStepToolLoaded)))
+			patch.SurfacedTools = append(patch.SurfacedTools, modelstep.NewSurfacedTool(id, governedModelStepTool(action, names[action.Name], mode, models.ModelStepToolLoaded)))
 			continue
 		}
 		if spec, ok := set.CatalogHostTool(id); ok {

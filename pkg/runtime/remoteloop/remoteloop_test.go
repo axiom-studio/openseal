@@ -536,7 +536,7 @@ func TestKeeperRefusesALateStepTheRunMovedPastOrThatRanNothing(t *testing.T) {
 	}
 }
 
-// A call whose input its action refuses (here a missing _reviewSummary)
+// A call whose input its action refuses (here a blank _reviewSummary)
 // is answered on the remote with the refusal, as the host would, instead
 // of handing the Run back for the host to refuse it.
 func TestDriverAnswersARefusedInputItselfAndTheKeeperKeepsIt(t *testing.T) {
@@ -547,7 +547,7 @@ func TestDriverAnswersARefusedInputItselfAndTheKeeperKeepsIt(t *testing.T) {
 	frame.Actions[0].Action.InputSchema = strict
 	end, calls, recorder, host := drive(t, frame, &memoryJournal{}, func(n int, req models.ModelStepRequest) models.ModelStepResult {
 		if n == 1 {
-			return modelsteptest.StepResult(req, "", keyCall("k"))
+			return modelsteptest.StepResult(req, "", models.ModelToolCall{ID: "k", Name: "computer_key", Arguments: json.RawMessage(`{"keys":"k","_reviewSummary":" "}`)})
 		}
 		return modelsteptest.StepResult(req, "")
 	})
@@ -556,7 +556,7 @@ func TestDriverAnswersARefusedInputItselfAndTheKeeperKeepsIt(t *testing.T) {
 	}
 	first := recorder.steps[0]
 	if first.Handback || len(first.Results) != 1 || !first.Results[0].NotRun || !strings.Contains(first.Results[0].Error, "_reviewSummary") {
-		t.Fatalf("first step %+v; want the call refused for its missing _reviewSummary", first)
+		t.Fatalf("first step %+v; want the call refused for its blank _reviewSummary", first)
 	}
 	if err := CheckSteps(frame, recorder.steps); err != nil {
 		t.Fatalf("the host refuses the steps: %v", err)

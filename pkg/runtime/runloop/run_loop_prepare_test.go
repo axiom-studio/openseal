@@ -201,7 +201,7 @@ func (f *prepareFixture) addLoad(step, call string, ids ...string) *models.Sessi
 		ToolCalls: []models.ModelToolCall{{ID: call, Name: modelstep.LoadCapabilitiesTool, Arguments: arguments}},
 	}})
 	set := f.preparer.CapabilitySet(agentrun.StepInput{Run: f.run, Binding: f.binding, Path: f.render.Path()})
-	patch := loadKernelPatch(set, f.binding.ModelActions, ids)
+	patch := loadKernelPatch(set, f.binding.ModelActions, f.binding.Authority.ApprovalMode, ids)
 	return f.render.Add(&models.SessionEntry{RunID: f.run.ID, StepID: step, Type: models.SessionEntryTool, State: models.ToolEntryCompleted, ToolCallID: call, Tool: &models.ToolEntry{
 		Name: modelstep.LoadCapabilitiesTool, Arguments: arguments, SideEffect: models.ToolSideEffectNone,
 		SurfacedTools: patch.SurfacedTools, LoadedInstructions: patch.LoadedInstructions,

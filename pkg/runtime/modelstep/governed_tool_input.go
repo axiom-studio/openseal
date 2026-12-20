@@ -116,16 +116,23 @@ func governedReviewedInput(action capability.ModelAction, raw json.RawMessage) (
 	}, nil
 }
 
+// governedPlainInput takes _reviewSummary out of a plain call's input. It
+// is optional here: the schema asks for it only where an approval may need
+// it (GovernedToolAsksReviewSummary), and a call that does go to a person
+// without one is refused when it is proposed.
 func governedPlainInput(action capability.ModelAction, arguments map[string]interface{}) (GovernedToolInput, error) {
 	input := GovernedToolInput{Arguments: arguments}
-	if !GovernedToolNeedsReviewSummary(action) {
+	if !GovernedToolTakesReviewSummary(action) {
 		return input, nil
 	}
 	value, present := arguments[GovernedReviewSummaryField]
+	if !present {
+		return input, nil
+	}
 	delete(arguments, GovernedReviewSummaryField)
 	text, _ := value.(string)
 	text = strings.TrimSpace(text)
-	if !present || !utf8.ValidString(text) || text == "" || utf8.RuneCountInString(text) > maxGovernedReviewSummaryRunes {
+	if !utf8.ValidString(text) || text == "" || utf8.RuneCountInString(text) > maxGovernedReviewSummaryRunes {
 		return GovernedToolInput{}, &runtimeaction.ProposalRejection{Code: runtimeaction.ProposalRejectionReviewInvalid, Message: governedReviewSummaryInvalidMessage}
 	}
 	input.ReviewSummary = text

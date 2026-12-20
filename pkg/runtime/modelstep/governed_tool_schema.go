@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/axiom-studio/openseal/pkg/capability"
+	"github.com/axiom-studio/openseal/pkg/models"
 	runtimeaction "github.com/axiom-studio/openseal/pkg/runtime/action"
 )
 
@@ -27,10 +28,10 @@ func GovernedToolReviewed(action capability.ModelAction) bool {
 	return action.SideEffect == capability.SideEffectExternal || action.SideEffect == capability.SideEffectDestructive
 }
 
-// GovernedToolNeedsReviewSummary reports whether a governed call carries a
-// required _reviewSummary next to its arguments: writes and non-read-risk
-// actions whose input schema can be extended safely.
-func GovernedToolNeedsReviewSummary(action capability.ModelAction) bool {
+// GovernedToolTakesReviewSummary reports whether a governed call may carry
+// a _reviewSummary next to its arguments: writes and non-read-risk actions
+// whose input schema can be extended safely.
+func GovernedToolTakesReviewSummary(action capability.ModelAction) bool {
 	if GovernedToolReviewed(action) {
 		return false
 	}
@@ -39,6 +40,15 @@ func GovernedToolNeedsReviewSummary(action capability.ModelAction) bool {
 		return false
 	}
 	return governedSummaryExtendable(governedArgumentsSchema(action.InputSchema))
+}
+
+// GovernedToolAsksReviewSummary reports whether the tool offered to a Run
+// whose conversation has approval mode asks for _reviewSummary (required):
+// only when the action takes one and the mode may stop it for a person's
+// approval, whose card shows the summary. A call the mode lets through never
+// shows a card, so the model is not asked to write one.
+func GovernedToolAsksReviewSummary(action capability.ModelAction, mode models.ConversationApprovalMode) bool {
+	return GovernedToolTakesReviewSummary(action) && !runtimeaction.AllowsWithoutReview(mode, "", action.Risk, action.SideEffect)
 }
 
 // governedExternalOperationOffered reports whether the reviewed envelope
@@ -52,13 +62,14 @@ func governedExternalOperationRequired(action capability.ModelAction) bool {
 }
 
 // GovernedToolInputSchema is the input schema the step host offers for a
-// governed action, before provider dialect lowering (atlas keeps lowering).
-func GovernedToolInputSchema(action capability.ModelAction) map[string]interface{} {
+// governed action to a Run whose conversation has approval mode, before
+// provider dialect lowering (atlas keeps lowering).
+func GovernedToolInputSchema(action capability.ModelAction, mode models.ConversationApprovalMode) map[string]interface{} {
 	arguments := governedArgumentsSchema(action.InputSchema)
 	switch {
 	case GovernedToolReviewed(action):
 		return governedReviewedEnvelopeSchema(action, arguments)
-	case GovernedToolNeedsReviewSummary(action):
+	case GovernedToolAsksReviewSummary(action, mode):
 		return governedSchemaWithReviewSummary(arguments)
 	default:
 		return arguments

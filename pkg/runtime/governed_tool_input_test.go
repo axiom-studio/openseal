@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/axiom-studio/openseal/pkg/capability"
+	"github.com/axiom-studio/openseal/pkg/models"
 	runtimeaction "github.com/axiom-studio/openseal/pkg/runtime/action"
 	"github.com/axiom-studio/openseal/pkg/runtime/activity"
 	"github.com/axiom-studio/openseal/pkg/runtime/modelstep"
@@ -68,10 +69,10 @@ func TestGovernedSchemaReviewedEnvelope(t *testing.T) {
 	action := governedTestAction(capability.SideEffectExternal, capability.RiskLevelExternal, capability.ExternalOperationRequired)
 	action.InputSchema["$defs"] = map[string]interface{}{"t": map[string]interface{}{"type": "string"}}
 	action.InputSchema["properties"].(map[string]interface{})["ref"] = map[string]interface{}{"$ref": "#/$defs/t"}
-	if !modelstep.GovernedToolReviewed(action) || modelstep.GovernedToolNeedsReviewSummary(action) {
+	if !modelstep.GovernedToolReviewed(action) || modelstep.GovernedToolTakesReviewSummary(action) {
 		t.Fatal("external action must be reviewed and carry no _reviewSummary")
 	}
-	schema := schemaJSON(t, modelstep.GovernedToolInputSchema(action))
+	schema := schemaJSON(t, modelstep.GovernedToolInputSchema(action, models.ConversationApprovalManual))
 	if schema["additionalProperties"] != false || schema["type"] != "object" {
 		t.Fatalf("envelope not closed: %v", schema)
 	}
@@ -113,7 +114,7 @@ func TestGovernedSchemaReviewedEnvelope(t *testing.T) {
 	}
 
 	optional := governedTestAction(capability.SideEffectExternal, capability.RiskLevelExternal, capability.ExternalOperationOptional)
-	optionalSchema := schemaJSON(t, modelstep.GovernedToolInputSchema(optional))
+	optionalSchema := schemaJSON(t, modelstep.GovernedToolInputSchema(optional, models.ConversationApprovalManual))
 	if got := requiredOf(optionalSchema); !reflect.DeepEqual(got, []string{"arguments", "reviewContext"}) {
 		t.Fatalf("optional required = %v", got)
 	}
@@ -121,11 +122,11 @@ func TestGovernedSchemaReviewedEnvelope(t *testing.T) {
 		t.Fatal("optional policy must offer externalOperation")
 	}
 	forbidden := governedTestAction(capability.SideEffectExternal, capability.RiskLevelExternal, capability.ExternalOperationForbidden)
-	if _, ok := schemaJSON(t, modelstep.GovernedToolInputSchema(forbidden))["properties"].(map[string]interface{})["externalOperation"]; ok {
+	if _, ok := schemaJSON(t, modelstep.GovernedToolInputSchema(forbidden, models.ConversationApprovalManual))["properties"].(map[string]interface{})["externalOperation"]; ok {
 		t.Fatal("forbidden policy must not offer externalOperation")
 	}
 	destructive := governedTestAction(capability.SideEffectDestructive, capability.RiskLevelDestructive, "")
-	destructiveSchema := schemaJSON(t, modelstep.GovernedToolInputSchema(destructive))
+	destructiveSchema := schemaJSON(t, modelstep.GovernedToolInputSchema(destructive, models.ConversationApprovalManual))
 	if _, ok := destructiveSchema["properties"].(map[string]interface{})["externalOperation"]; ok {
 		t.Fatal("destructive actions have no externalOperation")
 	}
@@ -139,10 +140,10 @@ func TestGovernedSchemaWriteAddsRequiredReviewSummary(t *testing.T) {
 		governedTestAction(capability.SideEffectWrite, capability.RiskLevelWrite, ""),
 		governedTestAction(capability.SideEffectRead, capability.RiskLevelProduction, ""),
 	} {
-		if !modelstep.GovernedToolNeedsReviewSummary(action) {
-			t.Fatalf("%s/%s must need a review summary", action.SideEffect, action.Risk)
+		if !modelstep.GovernedToolTakesReviewSummary(action) {
+			t.Fatalf("%s/%s must take a review summary", action.SideEffect, action.Risk)
 		}
-		schema := schemaJSON(t, modelstep.GovernedToolInputSchema(action))
+		schema := schemaJSON(t, modelstep.GovernedToolInputSchema(action, models.ConversationApprovalManual))
 		if got := requiredOf(schema); !reflect.DeepEqual(got, []string{"text", modelstep.GovernedReviewSummaryField}) {
 			t.Fatalf("required = %v", got)
 		}
@@ -157,13 +158,40 @@ func TestGovernedSchemaWriteAddsRequiredReviewSummary(t *testing.T) {
 	}
 }
 
+// A mode that lets the call through never shows an approval card, so the
+// model is not asked for a summary; a mode that may stop it asks.
+func TestGovernedSchemaAsksReviewSummaryOnlyWhereTheModeMayAsk(t *testing.T) {
+	write := governedTestAction(capability.SideEffectWrite, capability.RiskLevelWrite, "")
+	production := governedTestAction(capability.SideEffectRead, capability.RiskLevelProduction, "")
+	for _, tc := range []struct {
+		action capability.ModelAction
+		mode   models.ConversationApprovalMode
+		asks   bool
+	}{
+		{write, models.ConversationApprovalManual, true},
+		{write, "", true},
+		{write, models.ConversationApprovalAuto, false},
+		{write, models.ConversationApprovalSkip, false},
+		{production, models.ConversationApprovalAuto, true},
+		{production, models.ConversationApprovalSkip, false},
+	} {
+		if got := modelstep.GovernedToolAsksReviewSummary(tc.action, tc.mode); got != tc.asks {
+			t.Fatalf("%s/%s in mode %q asks %t; want %t", tc.action.SideEffect, tc.action.Risk, tc.mode, got, tc.asks)
+		}
+		_, offered := schemaJSON(t, modelstep.GovernedToolInputSchema(tc.action, tc.mode))["properties"].(map[string]interface{})[modelstep.GovernedReviewSummaryField]
+		if offered != tc.asks {
+			t.Fatalf("%s/%s in mode %q offers _reviewSummary %t; want %t", tc.action.SideEffect, tc.action.Risk, tc.mode, offered, tc.asks)
+		}
+	}
+}
+
 func TestGovernedSchemaReadUnchanged(t *testing.T) {
 	for _, sideEffect := range []capability.SideEffect{capability.SideEffectRead, capability.SideEffectNone} {
 		action := governedTestAction(sideEffect, capability.RiskLevelRead, "")
-		if modelstep.GovernedToolReviewed(action) || modelstep.GovernedToolNeedsReviewSummary(action) {
+		if modelstep.GovernedToolReviewed(action) || modelstep.GovernedToolTakesReviewSummary(action) {
 			t.Fatalf("%s read must be offered as is", sideEffect)
 		}
-		schema := schemaJSON(t, modelstep.GovernedToolInputSchema(action))
+		schema := schemaJSON(t, modelstep.GovernedToolInputSchema(action, models.ConversationApprovalManual))
 		properties := schema["properties"].(map[string]interface{})
 		if _, ok := properties[modelstep.GovernedReviewSummaryField]; ok {
 			t.Fatal("read got _reviewSummary")
@@ -173,7 +201,7 @@ func TestGovernedSchemaReadUnchanged(t *testing.T) {
 		}
 	}
 	empty := capability.ModelAction{Name: "demo.list", Risk: capability.RiskLevelRead, SideEffect: capability.SideEffectRead}
-	if got := modelstep.GovernedToolInputSchema(empty); !reflect.DeepEqual(got, map[string]interface{}{"type": "object"}) {
+	if got := modelstep.GovernedToolInputSchema(empty, models.ConversationApprovalManual); !reflect.DeepEqual(got, map[string]interface{}{"type": "object"}) {
 		t.Fatalf("empty schema = %v", got)
 	}
 }
@@ -193,10 +221,10 @@ func TestGovernedSchemaNonExtendableUnchanged(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			action := governedTestAction(capability.SideEffectWrite, capability.RiskLevelWrite, "")
 			mutate(action.InputSchema)
-			if modelstep.GovernedToolNeedsReviewSummary(action) {
-				t.Fatal("non-extendable schema must not need _reviewSummary")
+			if modelstep.GovernedToolTakesReviewSummary(action) {
+				t.Fatal("non-extendable schema must not take _reviewSummary")
 			}
-			if _, ok := modelstep.GovernedToolInputSchema(action)["properties"].(map[string]interface{})[modelstep.GovernedReviewSummaryField]; ok && name != "collision" {
+			if _, ok := modelstep.GovernedToolInputSchema(action, models.ConversationApprovalManual)["properties"].(map[string]interface{})[modelstep.GovernedReviewSummaryField]; ok && name != "collision" {
 				t.Fatal("non-extendable schema got _reviewSummary")
 			}
 			// A plain call is accepted and _reviewSummary (if a real field) is kept.
@@ -274,8 +302,13 @@ func TestParseStripsReviewSummaryAndIdempotencyKey(t *testing.T) {
 	if input.ReviewSummary != "Save the note to Inbox." || !reflect.DeepEqual(input.Arguments, map[string]interface{}{"text": "x"}) {
 		t.Fatalf("input = %+v", input)
 	}
+	// Left out, it is no error: an approval that needs one refuses the
+	// call when it is proposed.
+	input, err = modelstep.ParseGovernedToolInput(write, json.RawMessage(`{"text":"x"}`), nil)
+	if err != nil || input.ReviewSummary != "" || !reflect.DeepEqual(input.Arguments, map[string]interface{}{"text": "x"}) {
+		t.Fatalf("without a summary = %+v, %v", input, err)
+	}
 	for name, raw := range map[string]string{
-		"missing":  `{"text":"x"}`,
 		"blank":    `{"text":"x","_reviewSummary":"   "}`,
 		"not text": `{"text":"x","_reviewSummary":3}`,
 		"too long": `{"text":"x","_reviewSummary":"` + strings.Repeat("é", 601) + `"}`,

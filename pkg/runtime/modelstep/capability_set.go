@@ -350,7 +350,8 @@ func (s *CapabilitySet) toolCost(id string) int {
 	var name, description string
 	var schema map[string]interface{}
 	if a, ok := s.actions[id]; ok {
-		name, description, schema = a.Name, a.Description, GovernedToolInputSchema(a)
+		// The strictest mode's schema: the cost never undercounts.
+		name, description, schema = a.Name, a.Description, GovernedToolInputSchema(a, models.ConversationApprovalManual)
 	} else if o, ok := s.hostTools[id]; ok {
 		name, description, schema = o.ToolName, o.Description, o.InputSchema
 	} else {

@@ -261,7 +261,7 @@ func (p *CatalogModelStepPreparer) tools(binding *agentrun.TurnRunnerBinding, se
 	}
 	for _, action := range visibleActions {
 		if set.Pinned(models.CapabilityActionPrefix + action.Name) {
-			core = append(core, governedModelStepTool(action, names[action.Name], models.ModelStepToolCore))
+			core = append(core, governedModelStepTool(action, names[action.Name], binding.Authority.ApprovalMode, models.ModelStepToolCore))
 		}
 	}
 	sort.SliceStable(core, func(i, j int) bool { return core[i].Name < core[j].Name })
@@ -287,10 +287,10 @@ func hostModelStepTool(spec modelstep.HostToolSpec, group models.ModelStepToolGr
 	}
 }
 
-func governedModelStepTool(action capability.ModelAction, name string, group models.ModelStepToolGroup) models.ModelStepTool {
+func governedModelStepTool(action capability.ModelAction, name string, mode models.ConversationApprovalMode, group models.ModelStepToolGroup) models.ModelStepTool {
 	return models.ModelStepTool{
 		Name: name, Description: action.Description,
-		InputSchema: modelstep.GovernedToolInputSchema(action), Group: group,
+		InputSchema: modelstep.GovernedToolInputSchema(action, mode), Group: group,
 		Capability: action.Name,
 	}
 }
@@ -458,7 +458,7 @@ func (p *CatalogModelStepPreparer) CapabilityListing(in agentrun.StepInput) mode
 		listing.Items = append(listing.Items, modelstep.CapabilityNoteItem{Key: "guide:skill_access", Section: modelstep.CapabilityNoteGuidance, Text: modelstep.LoopSkillAccessText})
 	}
 	for _, action := range binding.ModelActions {
-		if authority.OffersCapabilities() && (modelstep.GovernedToolReviewed(action) || modelstep.GovernedToolNeedsReviewSummary(action)) {
+		if authority.OffersCapabilities() && (modelstep.GovernedToolReviewed(action) || modelstep.GovernedToolAsksReviewSummary(action, authority.ApprovalMode)) {
 			listing.Items = append(listing.Items, modelstep.CapabilityNoteItem{Key: "guide:review_summaries", Section: modelstep.CapabilityNoteGuidance, Text: modelstep.LoopReviewSummariesText})
 			break
 		}
