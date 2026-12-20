@@ -30,11 +30,11 @@ func TestSkillDefinitionRegistersWithPolicies(t *testing.T) {
 	if err := catalog.Register(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
-	if d.ID != "openseal.computer" || d.Version != "1.12.0" || d.Name != "Computers" || d.Icon != "computer" || d.Category != "integrations" ||
-		d.Transport.Kind != "tool" || d.Transport.Endpoint != SkillID || d.BindingTools != nil || len(d.Actions) != len(Actions()) || len(Actions()) != 21 {
+	if d.ID != "openseal.computer" || d.Version != "2.0.0" || d.Name != "Computers" || d.Icon != "computer" || d.Category != "integrations" ||
+		d.Transport.Kind != "tool" || d.Transport.Endpoint != SkillID || d.BindingTools != nil || len(d.Actions) != len(Actions()) || len(Actions()) != 20 {
 		t.Fatalf("definition = %#v", d)
 	}
-	for _, name := range []string{ListComputers, ListDirectory, ReadFile, SearchFiles, Present, Screenshot, ReadScreen, workspace.OpWaitFor} {
+	for _, name := range []string{ListComputers, ListDirectory, ReadFile, SearchFiles, Present, Screenshot, workspace.OpWaitFor} {
 		action := d.Actions[name]
 		if !Reads(name) || action.SideEffect != skill.SideEffectRead || action.Risk != skill.RiskLevelRead || action.AlwaysReview() {
 			t.Errorf("%s must be a read", name)
@@ -134,13 +134,12 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 		RunCommand:    {"computer": "Studio Mac", "command": "git status", "workingDirectory": "~/code/app", "timeoutSeconds": 600},
 		Present:       {"computer": "Studio Mac", "paths": []interface{}{"~/Documents/q3.pdf", "/Users/k/deck.pptx"}},
 		Screenshot:    {"computer": "Studio Mac", "region": map[string]interface{}{"x": 10, "y": 20, "width": 300, "height": 200}, "maxWidth": 1024, "maxHeight": 768, "format": "png"},
-		ReadScreen:    {"scope": "window", "maxNodes": 200},
 		Click:         {"x": 640, "y": 400, "button": "right", "clicks": 2, "modifiers": []interface{}{"cmd", "shift"}},
 		Move:          {"x": 0, "y": 0},
 		Drag:          {"x": 10, "y": 10, "toX": 400, "toY": 300},
 		Scroll:        {"x": 640, "y": 400, "direction": "down", "amount": 5},
 		Type:          {"text": "Hello, world"},
-		Key:           {"keys": "ctrl+shift+t", "repeat": 2, "screenshot": false},
+		Key:           {"keys": "ctrl+shift+t", "repeat": 2},
 		Launch:        {"app": "kitty"},
 		Act: {"steps": []interface{}{
 			map[string]interface{}{"op": "launch", "app": "Firefox"},
@@ -148,14 +147,10 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 			map[string]interface{}{"op": "type", "text": "hello"},
 			map[string]interface{}{"op": "wait", "ms": 200},
 			map[string]interface{}{"op": "key", "keys": "enter", "consequential": true},
-			map[string]interface{}{"op": "wait_for", "target": map[string]interface{}{"text": "Sent", "role": "label"}, "timeoutMs": 8000},
-			map[string]interface{}{"op": "wait_for", "target": map[string]interface{}{"text": "Sending"}, "gone": true},
-			map[string]interface{}{"op": "click", "target": map[string]interface{}{"text": "Followers", "role": "link"}},
+			map[string]interface{}{"op": "wait_for", "window": "Sent", "timeoutMs": 8000},
+			map[string]interface{}{"op": "wait_for", "window": "Sending", "gone": true},
+			map[string]interface{}{"op": "wait_for", "until": "settle"},
 		}},
-	}
-	// A click names an element instead of a point.
-	if err := catalog.ValidateDefinitionInput(t.Context(), d.ID, d.Version, source, Click, map[string]interface{}{"target": map[string]interface{}{"text": "Followers"}, "consequential": true}); err != nil {
-		t.Errorf("click by target: %v", err)
 	}
 	for _, input := range []map[string]interface{}{
 		{"target": map[string]interface{}{"role": "link"}},
@@ -176,22 +171,22 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 		}
 	}
 	invalid := map[string]map[string]interface{}{
-		RunCommand:    {"command": "sleep 1000", "timeoutSeconds": 601},
-		ListDirectory: {"path": "~", "depth": 9},
-		ReadFile:      {"path": "~/a", "chat": "c2"},
-		WriteFile:     {"path": "~/a"},
-		MoveFile:      {"path": "~/a"},
-		Present:       {"paths": []interface{}{}},
-		Screenshot:    {"format": "gif"},
-		ReadScreen:    {"maxNodes": 5000},
-		Click:         {"x": 1, "y": 1, "clicks": 4},
-		Move:          {"x": -1, "y": 0},
-		Drag:          {"x": 1, "y": 1},
-		Scroll:        {"x": 1, "y": 1},
-		Type:          {"text": ""},
-		Key:           {"keys": "ctrl+ c"},
-		Launch:        {"app": ""},
-		Act:           {"steps": []interface{}{map[string]interface{}{"op": "open"}}},
+		RunCommand:          {"command": "sleep 1000", "timeoutSeconds": 601},
+		ListDirectory:       {"path": "~", "depth": 9},
+		ReadFile:            {"path": "~/a", "chat": "c2"},
+		WriteFile:           {"path": "~/a"},
+		MoveFile:            {"path": "~/a"},
+		Present:             {"paths": []interface{}{}},
+		Screenshot:          {"format": "gif"},
+		workspace.OpWaitFor: {"target": map[string]interface{}{"text": "Sent"}},
+		Click:               {"target": map[string]interface{}{"text": "Followers"}},
+		Move:                {"x": -1, "y": 0},
+		Drag:                {"x": 1, "y": 1},
+		Scroll:              {"x": 1, "y": 1},
+		Type:                {"text": ""},
+		Key:                 {"keys": "ctrl+ c"},
+		Launch:              {"app": ""},
+		Act:                 {"steps": []interface{}{map[string]interface{}{"op": "open"}}},
 	}
 	tooMany := make([]interface{}, 11)
 	for i := range tooMany {
@@ -209,7 +204,6 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 	}
 
 	seen := time.Unix(1_800_000_000, 0).UTC()
-	x, y := 12, 40
 	outputs := map[string]interface{}{
 		ListComputers: ListComputersOutput{Computers: []ComputerInfo{
 			{Name: "Studio Mac", OS: "darwin", Online: true, LastSeenAt: &seen, Folders: []Folder{{Path: "~/code", Access: "write"}}, IsDefault: true},
@@ -226,14 +220,13 @@ func TestInputsAndOutputsMatchSchemas(t *testing.T) {
 		RunCommand:    workspace.CommandResult{ExitStatus: 1, Stderr: "boom", DurationMs: 12},
 		Present:       map[string]interface{}{"artifactRefs": []interface{}{map[string]interface{}{"id": "file-1", "version": 1, "path": "computers/studio-mac/q3.pdf"}}},
 		Screenshot: workspace.ScreenshotResult{ModelMedia: workspace.ModelMedia{MediaType: "image/jpeg", ContentBase64: "aGk="}, Width: 1280, Height: 800, Scale: 1.5, Display: 0,
-			Displays: []workspace.Display{{Index: 0, Width: 1920, Height: 1200, Primary: true}}, Note: "x and y are this screenshot's pixels."},
-		ReadScreen: workspace.ReadScreenResult{App: "Safari", Window: "Start", Width: 1280, Height: 800, Scale: 1.5,
-			Nodes: []workspace.ScreenNode{{Depth: 0, Role: "window", Name: "Start"}, {Depth: 1, Role: "button", Name: "Back", X: &x, Y: &y, Width: 20, Height: 20, Focused: true}}},
+			Displays: []workspace.Display{{Index: 0, Width: 1920, Height: 1200, Primary: true}}, Note: "x and y are this screenshot's pixels.", View: workspace.ViewFull},
 		Click: workspace.DesktopActionResult{Success: true, ScreenshotResult: &workspace.ScreenshotResult{ModelMedia: workspace.ModelMedia{MediaType: "image/jpeg", ContentBase64: "aGk="},
-			Width: 1280, Height: 800, Scale: 1.5, Displays: []workspace.Display{{Index: 0, Width: 1920, Height: 1200, Primary: true}}, Note: "x and y are this screenshot's pixels."}, Clicked: `link "Followers" at 412, 230`},
-		Key:  workspace.DesktopActionResult{Success: true, ScreenNote: workspace.ScreenUnchanged},
-		Type: workspace.DesktopActionResult{Success: true, ScreenshotError: "The screen did not answer in time."},
-		Act:  workspace.DesktopActionResult{Success: false, Steps: 3, Error: "Step 4 of 5 (wait_for): Waited 5 s for 'Sent' and it didn't appear. Steps 1–3 were done."},
+			Width: 1280, Height: 800, Scale: 1.5, Displays: []workspace.Display{{Index: 0, Width: 1920, Height: 1200, Primary: true}}, Note: "x and y are this screenshot's pixels.", View: workspace.ViewFull}},
+		Launch: workspace.DesktopActionResult{Success: true, Launched: "kitty (Terminal emulator)", ScreenNote: workspace.ScreenUnchanged},
+		Key:    workspace.DesktopActionResult{Success: true, ScreenNote: workspace.ScreenUnchanged},
+		Type:   workspace.DesktopActionResult{Success: true, ScreenshotError: "The screen did not answer in time."},
+		Act:    workspace.DesktopActionResult{Success: false, Steps: 3, Error: "Step 4 of 5 (wait_for): Waited 5 s for 'Sent' and it didn't appear. Steps 1–3 were done."},
 	}
 	binding := &skill.Binding{ID: "computer"}
 	for action, output := range outputs {

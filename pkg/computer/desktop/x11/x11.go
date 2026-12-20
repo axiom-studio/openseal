@@ -17,7 +17,6 @@ import (
 	"github.com/kbinani/screenshot"
 
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
-	"github.com/axiom-studio/openseal/pkg/computer/desktop/atspi"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop/keysym"
 )
 
@@ -301,8 +300,4 @@ func (x *Desktop) Type(ctx context.Context, text string) error {
 		}
 	}
 	return nil
-}
-
-func (x *Desktop) Tree(ctx context.Context, screen bool, maxNodes int) (desktop.Tree, error) {
-	return atspi.Read(ctx, screen, maxNodes, atspi.OnScreen)
 }

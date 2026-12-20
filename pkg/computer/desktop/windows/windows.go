@@ -19,8 +19,8 @@ import (
 )
 
 // Desktop drives Windows with plain user32 calls: kbinani/screenshot
-// captures through GDI, SendInput moves the pointer and presses keys, and
-// UI Automation (uia_windows.go) reads the tree. The process is made
+// captures through GDI, and SendInput moves the pointer and presses keys.
+// The process is made
 // DPI-aware first, so screen coordinates are physical pixels everywhere.
 type Desktop struct {
 	mu sync.Mutex
@@ -33,7 +33,6 @@ var (
 	procSetCursorPos                  = user32.NewProc("SetCursorPos")
 	procSendInput                     = user32.NewProc("SendInput")
 	procVkKeyScanW                    = user32.NewProc("VkKeyScanW")
-	procGetForegroundWindow           = user32.NewProc("GetForegroundWindow")
 )
 
 var dpiOnce sync.Once
@@ -270,12 +269,4 @@ func (d *Desktop) Type(ctx context.Context, text string) error {
 		time.Sleep(time.Millisecond)
 	}
 	return nil
-}
-
-func (d *Desktop) Tree(ctx context.Context, screen bool, maxNodes int) (desktop.Tree, error) {
-	window, _, _ := procGetForegroundWindow.Call()
-	if !screen && window == 0 {
-		return desktop.Tree{}, fmt.Errorf("no window has focus")
-	}
-	return readUIAutomation(ctx, window, screen, maxNodes)
 }

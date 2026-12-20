@@ -2,7 +2,6 @@ package client
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"image"
 	"image/draw"
@@ -10,7 +9,6 @@ import (
 	"time"
 
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
-	"github.com/axiom-studio/openseal/pkg/computer/desktop"
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
@@ -28,37 +26,27 @@ const (
 	settledBy = 0.5
 )
 
-// ocrPoll is how often wait_for reads the screen's text (OCR) again: a
-// recognition takes a few hundred milliseconds of the computer's time.
-const ocrPoll = 400 * time.Millisecond
-
 // checkWaitFor finds what would make a wait_for fail before it starts.
 func checkWaitFor(step workspace.ActStep) error {
 	switch {
 	case step.TimeoutMs < 0 || step.TimeoutMs > workspace.MaximumWaitForMs:
 		return callError(bridge.ErrorFailed, fmt.Sprintf("timeoutMs must be 1–%d.", workspace.MaximumWaitForMs))
-	case step.Target != nil && step.Window != "":
-		return callError(bridge.ErrorFailed, "wait_for takes target or window, not both.")
 	case len(step.Window) > workspace.MaximumWindowText:
 		return callError(bridge.ErrorFailed, fmt.Sprintf("window may be at most %d bytes.", workspace.MaximumWindowText))
 	case step.Until != "" && step.Until != workspace.UntilChange && step.Until != workspace.UntilSettle:
 		return callError(bridge.ErrorFailed, "until must be change or settle.")
-	case step.Until != "" && (step.Target != nil || step.Window != ""):
-		return callError(bridge.ErrorFailed, "until is for waiting on the screen itself, without target or window.")
-	case step.Gone && step.Target == nil && step.Window == "":
-		return callError(bridge.ErrorFailed, "gone needs the target or window to wait for.")
-	case step.Target != nil:
-		return checkTarget(*step.Target)
+	case step.Until != "" && step.Window != "":
+		return callError(bridge.ErrorFailed, "until is for waiting on the screen itself, without window.")
+	case step.Gone && step.Window == "":
+		return callError(bridge.ErrorFailed, "gone needs the window to wait for.")
 	}
 	return nil
 }
 
-// waitFor waits until what step names happens: an element matching its
-// target on screen (or gone, with step.Gone), read from the accessibility
-// tree every waitPoll, or from the screen's text (OCR) when the tree
-// cannot see the screen; a window by its title or app; or, with neither,
-// the screen changing and settling (or only settling, Until settle). No
-// screenshot is taken for the model; the caller takes one at the end.
+// waitFor waits until what step names happens: a window by its title or
+// app (or gone, with step.Gone); or, without one, the screen changing and
+// settling (or only settling, Until settle). No screenshot is taken for
+// the model; the caller takes one at the end.
 func (s *screenControl) waitFor(ctx context.Context, step workspace.ActStep) error {
 	if err := checkWaitFor(step); err != nil {
 		return err
@@ -68,84 +56,10 @@ func (s *screenControl) waitFor(ctx context.Context, step workspace.ActStep) err
 	switch {
 	case step.Window != "":
 		return s.waitForWindow(ctx, step.Window, step.Gone, deadline, timeout)
-	case step.Target == nil && step.Until == workspace.UntilSettle:
+	case step.Until == workspace.UntilSettle:
 		return s.waitForSettle(ctx, deadline, timeout)
-	case step.Target == nil:
-		return s.waitForChange(ctx, deadline, timeout)
 	}
-	target := *step.Target
-	for {
-		tree, err := s.readTree(ctx, deadline)
-		switch {
-		case ctx.Err() != nil:
-			return ctx.Err()
-		case err != nil && s.desktop.Text != nil && time.Now().Before(deadline):
-			// The tree can't say (no tree, or too slow): read the
-			// screen's text instead.
-			return s.waitForText(ctx, target, step.Gone, deadline, timeout)
-		case errors.Is(err, errAccessSlow):
-			// Nor can OCR: wait for the screen to change and settle.
-			return s.waitForChange(ctx, deadline, time.Until(deadline))
-		case err != nil && !time.Now().Before(deadline):
-			return waitedFor(target, step.Gone, timeout)
-		case err != nil:
-			reason := strings.TrimSuffix(screenError(err).Message, ".")
-			return callError(bridge.ErrorFailed, fmt.Sprintf("wait_for cannot look for %q: the accessibility tree does not show this screen (%s). Take a screenshot instead.", target.Text, reason))
-		}
-		if onScreen(tree, target) != step.Gone {
-			return nil
-		}
-		if !time.Now().Add(waitPoll).Before(deadline) {
-			return waitedFor(target, step.Gone, timeout)
-		}
-		if err := settle(ctx, waitPoll); err != nil {
-			return err
-		}
-	}
-}
-
-// waitForText waits until the screen's text, recognized in a picture of
-// the display the agent works on (OCR), has a line containing target's
-// text (or none, with gone). The role is not seen this way.
-func (s *screenControl) waitForText(ctx context.Context, target workspace.Target, gone bool, deadline time.Time, timeout time.Duration) error {
-	if s.desktop.Screen == nil {
-		return unsupported("no screen capture")
-	}
-	want := strings.ToLower(strings.TrimSpace(target.Text))
-	for {
-		shown, err := s.current(ctx)
-		if err != nil {
-			return err
-		}
-		width, height := fit(shown.area.Size(), workspace.ReadScreenshotEdge, workspace.ReadScreenshotEdge)
-		picture, err := s.desktop.Screen.Capture(ctx, shown.area, image.Pt(width, height))
-		if err != nil {
-			return err
-		}
-		lines, err := s.desktop.Text.ReadText(ctx, picture)
-		if errors.Is(err, desktop.ErrNoOCR) {
-			return s.waitForChange(ctx, deadline, time.Until(deadline))
-		}
-		if err != nil {
-			return err
-		}
-		found := false
-		for _, line := range lines {
-			if strings.Contains(strings.ToLower(line.Text), want) {
-				found = true
-				break
-			}
-		}
-		if found != gone {
-			return nil
-		}
-		if !time.Now().Add(ocrPoll).Before(deadline) {
-			return waitedFor(target, gone, timeout)
-		}
-		if err := settle(ctx, ocrPoll); err != nil {
-			return err
-		}
-	}
+	return s.waitForChange(ctx, deadline, timeout)
 }
 
 // waitForWindow waits until a window whose title or app contains name is
@@ -174,7 +88,7 @@ func (s *screenControl) waitForWindow(ctx context.Context, name string, gone boo
 			return nil
 		}
 		if !time.Now().Add(waitPoll).Before(deadline) {
-			return waitedFor(workspace.Target{Text: name, Role: "window"}, gone, timeout)
+			return waitedFor(name, gone, timeout)
 		}
 		if err := settle(ctx, waitPoll); err != nil {
 			return err
@@ -182,36 +96,10 @@ func (s *screenControl) waitForWindow(ctx context.Context, name string, gone boo
 	}
 }
 
-// readTree reads every window's tree, giving up at deadline.
-func (s *screenControl) readTree(ctx context.Context, deadline time.Time) (desktop.Tree, error) {
-	limited, cancel := context.WithDeadline(ctx, deadline)
-	defer cancel()
-	return s.tree(limited, true, workspace.MaximumScreenNodes)
-}
-
-// onScreen reports whether tree has an element whose name or value
-// contains target's text and whose role matches its role (roleMatches),
-// ignoring case. Without a role, the window's title counts too.
-func onScreen(tree desktop.Tree, target workspace.Target) bool {
-	text := strings.ToLower(strings.TrimSpace(target.Text))
-	has := func(field string) bool { return strings.Contains(strings.ToLower(field), text) }
-	if target.Role == "" && (has(tree.Window) || has(tree.App)) {
-		return true
-	}
-	for _, node := range tree.Nodes {
-		if workspace.RoleMatches(node.Role, target.Role) && (has(node.Name) || has(node.Value)) {
-			return true
-		}
-	}
-	return false
-}
-
-// waitedFor is a wait_for that ran out of time, as the model reads it.
-func waitedFor(target workspace.Target, gone bool, timeout time.Duration) error {
-	what := fmt.Sprintf("'%s'", target.Text)
-	if target.Role != "" {
-		what += " (" + target.Role + ")"
-	}
+// waitedFor is a wait_for on a window that ran out of time, as the model
+// reads it.
+func waitedFor(window string, gone bool, timeout time.Duration) error {
+	what := fmt.Sprintf("the window '%s'", window)
 	outcome := "it didn't appear"
 	if gone {
 		outcome = "it didn't go away"

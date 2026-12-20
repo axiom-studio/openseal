@@ -8,7 +8,6 @@ import (
 
 	"github.com/axiom-studio/openseal/pkg/computer/client"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
-	"github.com/axiom-studio/openseal/pkg/computer/desktop/tesseract"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop/wayland"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop/wlrinput"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop/x11"
@@ -27,7 +26,7 @@ func openDesktop() (client.Desktop, error) {
 		if err != nil {
 			return client.Desktop{}, err
 		}
-		return client.Desktop{Screen: d, Input: d, Reader: d, Text: tesseract.Reader{}, Closer: d}, nil
+		return client.Desktop{Screen: d, Input: d, Closer: d}, nil
 	}
 	return client.Desktop{}, errors.New("the bridge sees no graphical session on this computer (neither WAYLAND_DISPLAY nor DISPLAY is set); " +
 		"log in to the desktop and start the bridge from it, or restart its service after logging in")
@@ -45,17 +44,17 @@ func openWayland() (client.Desktop, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if d.RemoteDesktop(ctx) {
-		return client.Desktop{Screen: d, Input: d, Reader: d, Text: tesseract.Reader{}, Closer: d}, nil
+		return client.Desktop{Screen: d, Input: d, Closer: d}, nil
 	}
 	input, err := wlrinput.Open(d)
 	if errors.Is(err, desktop.ErrUnsupported) {
-		return client.Desktop{Screen: d, Reader: d, Text: tesseract.Reader{}, Closer: d}, nil
+		return client.Desktop{Screen: d, Closer: d}, nil
 	}
 	if err != nil {
 		_ = d.Close()
 		return client.Desktop{}, err
 	}
-	return client.Desktop{Screen: d, Input: input, Reader: d, Text: tesseract.Reader{}, Closer: closers{input, d}}, nil
+	return client.Desktop{Screen: d, Input: input, Closer: closers{input, d}}, nil
 }
 
 // closers closes each in turn.

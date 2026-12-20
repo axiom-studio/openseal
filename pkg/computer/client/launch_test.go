@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"image"
 	"strings"
 	"testing"
 
@@ -25,18 +26,20 @@ func (f *fakeApps) Launch(_ context.Context, app apps.App) error {
 }
 
 func newLaunchScreen() (*screenControl, *fakeDesktop, *fakeApps) {
-	fake := &fakeDesktop{}
+	fake := &fakeDesktop{displays: []desktop.Display{{Bounds: image.Rect(0, 0, 1024, 640), Primary: true}}}
 	installed := &fakeApps{installed: []apps.App{
 		{Name: "kitty", ID: "kitty", Also: []string{"Terminal emulator", "System", "TerminalEmulator"}},
 		{Name: "Console", ID: "org.gnome.Console", Also: []string{"Terminal", "System", "TerminalEmulator"}},
 		{Name: "Firefox", ID: "firefox", Also: []string{"Web Browser", "Network", "WebBrowser"}},
 	}}
 	// No pointer or keyboard: opening an app needs neither.
-	return newScreenControl(func() (Desktop, error) { return Desktop{Screen: fake, Apps: installed}, nil }, nil), fake, installed
+	s := newScreenControl(func() (Desktop, error) { return Desktop{Screen: fake, Apps: installed}, nil }, nil)
+	// The fake screen never changes: don't wait for the app's window.
+	s.launchWait = 0
+	return s, fake, installed
 }
 
-// It returns once the app started, with no screenshot: the next look at
-// the screen waits for its window.
+// It answers with the screen after the app started, like every action.
 func TestLaunchOpensTheAppNamed(t *testing.T) {
 	s, _, installed := newLaunchScreen()
 	result := desktopCall(t, s, workspace.OpLaunch, workspace.LaunchInput{App: "browser"})
@@ -47,7 +50,7 @@ func TestLaunchOpensTheAppNamed(t *testing.T) {
 	if err := json.Unmarshal(result.Result, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !out.Success || out.Launched != "Firefox (Web Browser)" || strings.Join(installed.launched, ",") != "firefox" || out.ScreenshotResult != nil {
+	if !out.Success || out.Launched != "Firefox (Web Browser)" || strings.Join(installed.launched, ",") != "firefox" || out.ScreenshotResult == nil {
 		t.Fatalf("launch result = %s, launched %v", result.Result, installed.launched)
 	}
 }
@@ -72,9 +75,8 @@ func TestLaunchListsTheAppsANameCouldMean(t *testing.T) {
 func TestActLaunchesAnAppAsAStep(t *testing.T) {
 	s, fake := newFakeScreen()
 	installed := &fakeApps{installed: []apps.App{{Name: "kitty", ID: "kitty"}}}
-	s.open = func() (Desktop, error) { return Desktop{Screen: fake, Input: fake, Reader: fake, Apps: installed}, nil }
-	no := false
-	result := desktopCall(t, s, workspace.OpAct, workspace.ActInput{Screenshot: &no, Steps: []workspace.ActStep{
+	s.open = func() (Desktop, error) { return Desktop{Screen: fake, Input: fake, Apps: installed}, nil }
+	result := desktopCall(t, s, workspace.OpAct, workspace.ActInput{Steps: []workspace.ActStep{
 		{Op: workspace.OpLaunch, App: "Kitty"},
 		{Op: workspace.OpType, Text: "ls"},
 	}})
@@ -123,6 +125,7 @@ func TestLaunchFocusesAnOpenAppsWindow(t *testing.T) {
 	s := newScreenControl(func() (Desktop, error) {
 		return Desktop{Screen: &fakeDesktop{}, Apps: installed, Windows: windows}, nil
 	}, nil)
+	s.launchWait = 0
 	result := desktopCall(t, s, workspace.OpLaunch, workspace.LaunchInput{App: "firefox"})
 	if !result.OK || strings.Join(windows.focused, ",") != "0x2" || len(installed.launched) != 0 {
 		t.Fatalf("launch = %+v, focused %v, launched %v", result.Error, windows.focused, installed.launched)

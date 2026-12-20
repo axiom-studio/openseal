@@ -56,18 +56,6 @@ type Input interface {
 	Type(ctx context.Context, text string) error
 }
 
-// ScreenReader reads the accessibility tree: of every window when screen
-// is set, else of the focused window.
-type ScreenReader interface {
-	Tree(ctx context.Context, screen bool, maxNodes int) (desktop.Tree, error)
-}
-
-// TextReader recognizes the text in a picture of the screen (OCR). It
-// returns an error wrapping desktop.ErrNoOCR when this computer cannot.
-type TextReader interface {
-	ReadText(ctx context.Context, picture image.Image) ([]desktop.TextLine, error)
-}
-
 // Windows lists the windows on the screen, the focused one marked, from
 // what the desktop says of them (names and focus, never their contents),
 // so it is cheap.
@@ -118,9 +106,6 @@ var ErrCancelled = errors.New("the person cancelled this step")
 type Desktop struct {
 	Screen Screen
 	Input  Input
-	Reader ScreenReader
-	// Text, when set, recognizes text in screenshots taken with text.
-	Text TextReader
 	// Apps, when set, opens installed apps by name (launch).
 	Apps   Apps
 	Closer io.Closer
@@ -131,9 +116,6 @@ type Desktop struct {
 	// pointer. They change without the screen changing, so telling
 	// whether the screen changed leaves them out.
 	Overlays func() []image.Rectangle
-	// Elements, when set, clicks and types into elements named by target
-	// through accessibility, without the pointer (element.go).
-	Elements Elements
 	// Cursor, when set, says where the person's pointer is, so an action
 	// that needs the real pointer puts it back right after (pointer.go).
 	Cursor Cursor
@@ -148,8 +130,8 @@ type Desktop struct {
 // desktop on first use, and again after a failed open (the person may log
 // in to the desktop later), and keeps the last full screenshot's view, so
 // the x and y of later calls are read in that screenshot's pixels. A zoom
-// (a region, or a screenshot taken to read) leaves the view alone: x and y
-// are read in a zoom's pixels only when a call names its region.
+// (a region) leaves the view alone: x and y are read in a zoom's pixels
+// only when a call names its region.
 type screenControl struct {
 	open    func() (Desktop, error)
 	confirm Confirmer
@@ -174,18 +156,14 @@ type screenControl struct {
 	// run was sent (settle.go).
 	caller string
 	sent   map[string]map[int]fingerprint
-	// read is a digest of the text each run's last read_screen returned,
-	// to tell when it read the same again.
-	read map[string]uint64
 	// lent is the person's pointer while a move left it hovering.
 	lent *lent
-	// reads and acts rest the accessibility tree's reads and element
-	// actions after one ran out of time (accessibility.go).
-	reads, acts accessGate
+	// launchWait bounds the wait for a launched app's window (launchWait).
+	launchWait time.Duration
 }
 
 func newScreenControl(open func() (Desktop, error), confirm Confirmer) *screenControl {
-	return &screenControl{open: open, confirm: confirm}
+	return &screenControl{open: open, confirm: confirm, launchWait: launchWait}
 }
 
 // confirmed asks the Confirmer about a consequential step; without one the
@@ -424,12 +402,6 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 			return nil, err
 		}
 		return s.screenshot(ctx, in)
-	case workspace.OpReadScreen:
-		var in workspace.ReadScreenInput
-		if err := decodeArgs(call, &in); err != nil {
-			return nil, err
-		}
-		return s.readScreen(ctx, in)
 	case workspace.OpType:
 		var in workspace.TypeInput
 		if err := decodeArgs(call, &in); err != nil {
@@ -438,7 +410,7 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 		if err := s.typeText(ctx, in); err != nil {
 			return nil, err
 		}
-		return s.after(ctx, in.Screenshot), nil
+		return s.after(ctx), nil
 	case workspace.OpKey:
 		var in workspace.KeyInput
 		if err := decodeArgs(call, &in); err != nil {
@@ -447,7 +419,7 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 		if err := s.key(ctx, in); err != nil {
 			return nil, err
 		}
-		return s.after(ctx, in.Screenshot), nil
+		return s.after(ctx), nil
 	case workspace.OpAct:
 		var in workspace.ActInput
 		if err := decodeArgs(call, &in); err != nil {
@@ -457,7 +429,7 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 		if err != nil {
 			return nil, err
 		}
-		result := s.after(ctx, in.Screenshot)
+		result := s.after(ctx)
 		result.Steps = steps
 		if stopped != nil {
 			result.Success, result.Error = false, stopped.Message
@@ -468,13 +440,10 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 		if err := decodeArgs(call, &in); err != nil {
 			return nil, err
 		}
-		clicked, err := s.click(ctx, in)
-		if err != nil {
+		if err := s.click(ctx, in); err != nil {
 			return nil, err
 		}
-		result := s.after(ctx, in.Screenshot)
-		result.Clicked = clicked
-		return result, nil
+		return s.after(ctx), nil
 	case workspace.OpMove, workspace.OpDrag, workspace.OpScroll:
 		var in workspace.PointerInput
 		if err := decodeArgs(call, &in); err != nil {
@@ -483,7 +452,7 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 		if err := s.pointer(ctx, call.Op, in); err != nil {
 			return nil, err
 		}
-		return s.after(ctx, in.Screenshot), nil
+		return s.after(ctx), nil
 	case workspace.OpWaitFor:
 		var in workspace.WaitForInput
 		if err := decodeArgs(call, &in); err != nil {
@@ -495,26 +464,23 @@ func (s *screenControl) run(ctx context.Context, call bridge.Call) (any, error) 
 		if err := decodeArgs(call, &in); err != nil {
 			return nil, err
 		}
-		// Started is done: the window shows when the app is ready, and the
-		// next look at the screen (or act's wait_for) waits for it.
 		launched, err := s.launch(ctx, in.App)
 		if err != nil {
 			return nil, err
 		}
-		return workspace.DesktopActionResult{Success: true, Launched: launched}, nil
+		s.awaitLaunch(ctx)
+		result := s.after(ctx)
+		result.Launched = launched
+		return result, nil
 	}
 	return nil, callError(bridge.ErrorFailed, fmt.Sprintf("This version of the bridge cannot run %q. Update the bridge on this computer and start it again.", call.Op))
 }
 
 // pointer runs click, move, drag or scroll.
 func (s *screenControl) pointer(ctx context.Context, op string, in workspace.PointerInput) error {
-	if in.Target != nil && op != workspace.OpClick {
-		return callError(bridge.ErrorFailed, op+" takes x and y; only click and wait_for take a target.")
-	}
 	switch op {
 	case workspace.OpClick:
-		_, err := s.click(ctx, in)
-		return err
+		return s.click(ctx, in)
 	case workspace.OpMove:
 		return s.move(ctx, in)
 	case workspace.OpDrag:
@@ -525,14 +491,15 @@ func (s *screenControl) pointer(ctx context.Context, op string, in workspace.Poi
 
 // after is an input action's result: a screenshot of the display the
 // agent works on, taken once the screen has settled (settledFrame) and at
-// the size its last screenshot asked for, unless the call asked for none.
-// When the run was last shown this very screen, the picture is left out
-// and ScreenNote says so: the model keeps that picture, and learns its
-// step changed nothing it can see. The action is done either way, so a
+// the size its last screenshot asked for. Every action answers with it,
+// so the model never needs a step of its own to look. When the run was
+// last shown this very screen, the picture is left out and ScreenNote
+// says so: the model keeps that picture, and learns its step changed
+// nothing it can see. The action is done either way, so a
 // failed screenshot is reported, not failed.
-func (s *screenControl) after(ctx context.Context, screenshot *bool) workspace.DesktopActionResult {
+func (s *screenControl) after(ctx context.Context) workspace.DesktopActionResult {
 	result := workspace.DesktopActionResult{Success: true}
-	if !workspace.WantsScreenshot(screenshot) || s.desktop.Screen == nil {
+	if s.desktop.Screen == nil {
 		return result
 	}
 	shown, err := s.current(ctx)
@@ -566,7 +533,7 @@ func (s *screenControl) waitAndLook(ctx context.Context, in workspace.WaitForInp
 	if err != nil && (!errors.As(err, &timedOut) || timedOut.Code != bridge.ErrorTimeout || ctx.Err() != nil) {
 		return workspace.DesktopActionResult{}, err
 	}
-	result := s.after(ctx, nil)
+	result := s.after(ctx)
 	result.WaitedMs = int(time.Since(started).Milliseconds())
 	if err != nil {
 		result.Success, result.Error = false, timedOut.Message
@@ -641,56 +608,24 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 			return workspace.ScreenshotResult{}, fingerprint{}, callError(bridge.ErrorFailed, fmt.Sprintf("This computer has %d display(s), numbered 0–%d.", len(displays), len(displays)-1))
 		}
 		area = displays[index].Bounds
-		if in.Reading() {
-			// A picture to read is larger than the ones input actions
-			// answer with. Were it full, x and y would switch between its
-			// pixels and theirs from one call to the next, and models carry
-			// a point over from the picture before: it is a zoom of the
-			// whole display instead.
-			if full, err = s.current(ctx); err != nil {
-				return workspace.ScreenshotResult{}, fingerprint{}, err
-			}
-			if full.display != index || full.area != area {
-				full = s.see(s.actView(area, index))
-			}
-			zoom = &workspace.Region{Width: full.width, Height: full.height}
-		}
 	}
-	if in.Purpose != "" && in.Purpose != workspace.PurposeAct && in.Purpose != workspace.PurposeRead {
-		return workspace.ScreenshotResult{}, fingerprint{}, callError(bridge.ErrorFailed, "purpose must be act or read.")
-	}
-	if in.Text && s.desktop.Text == nil {
-		return workspace.ScreenshotResult{}, fingerprint{}, noOCR()
-	}
-	// A picture to read is larger and a region keeps its detail; the
-	// screenshots after input actions keep the size of the last one taken
-	// to act.
-	defaultWidth, defaultHeight := workspace.DefaultScreenshotWidth, workspace.DefaultScreenshotHeight
-	switch {
-	case in.Reading() && in.Region != nil:
-		defaultWidth, defaultHeight = workspace.MaximumScreenshotEdge, workspace.MaximumScreenshotEdge
-	case in.Reading():
-		defaultWidth, defaultHeight = workspace.ReadScreenshotEdge, workspace.ReadScreenshotEdge
-	case in.Region == nil:
+	// The screenshots after input actions keep the size of the last full
+	// one.
+	if in.Region == nil {
 		s.shotSize = image.Pt(in.MaxWidth, in.MaxHeight)
 	}
-	maxWidth := bounded(in.MaxWidth, defaultWidth, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
-	maxHeight := bounded(in.MaxHeight, defaultHeight, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
+	maxWidth := bounded(in.MaxWidth, workspace.DefaultScreenshotWidth, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
+	maxHeight := bounded(in.MaxHeight, workspace.DefaultScreenshotHeight, workspace.MinimumScreenshotEdge, workspace.MaximumScreenshotEdge)
 	width, height := fit(area.Size(), maxWidth, maxHeight)
 	started := time.Now()
 	var (
 		scaled *image.RGBA
 		fp     fingerprint
 		frames = 1
-		// sharp is the picture text is recognized in: the screen at its
-		// own size, which a smaller picture to send loses.
-		sharp image.Image
 	)
 	switch {
 	case settled:
 		scaled, fp, frames, err = s.settledFrame(ctx, area, width, height)
-	case in.Text:
-		scaled, fp, sharp, err = s.sharpFrame(ctx, area, width, height)
 	default:
 		scaled, fp, err = s.frame(ctx, area, width, height)
 	}
@@ -702,8 +637,8 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 	// input action (settledFrame).
 	steptiming.From(ctx).Add("capture", captured.Sub(started))
 	qualities := screenshotQualities
-	if in.Region != nil || in.Reading() {
-		qualities = readQualities
+	if in.Region != nil {
+		qualities = zoomQualities
 	}
 	data, mediaType, err := encodeScreenshot(scaled, in.Format, qualities)
 	if err != nil {
@@ -733,14 +668,6 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 	} else {
 		full = s.see(shown)
 	}
-	if in.Text {
-		if sharp == nil {
-			sharp = scaled
-		}
-		if result.Lines, result.TextNote, err = s.recognize(ctx, sharp, area, full); err != nil {
-			return workspace.ScreenshotResult{}, fingerprint{}, err
-		}
-	}
 	for i, display := range displays {
 		result.Displays[i] = workspace.Display{Index: i, Width: display.Bounds.Dx(), Height: display.Bounds.Dy(), Primary: display.Primary}
 	}
@@ -749,7 +676,7 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 
 // fullNote says what a full screenshot's pixels are for.
 func fullNote(width, height int) string {
-	return fmt.Sprintf("x and y everywhere (click, move, drag, scroll, act steps, regions, positions in results) are this screenshot's pixels, x 0–%d and y 0–%d, until the next full screenshot.", width-1, height-1)
+	return fmt.Sprintf("x and y everywhere (click, move, drag, scroll, act steps, regions) are this screenshot's pixels, x 0–%d and y 0–%d, until the next full screenshot.", width-1, height-1)
 }
 
 // zoomNote says how a zoom maps onto the full screenshot x and y are in,
@@ -836,10 +763,9 @@ func (v view) region(r workspace.Region) (image.Rectangle, error) {
 // 80, which mattered mostly for photos, not for screens.
 var screenshotQualities = []int{60, 45, 35}
 
-// readQualities are those of a screenshot taken to read text, a region or
-// one with purpose read: it keeps more detail, falling back further only
-// when a large screen's picture would not fit.
-var readQualities = []int{80, 60, 45, 35}
+// zoomQualities are those of a region: it keeps more detail, falling back
+// further only when a large picture would not fit.
+var zoomQualities = []int{80, 60, 45, 35}
 
 func encodeScreenshot(picture image.Image, format string, qualities []int) ([]byte, string, error) {
 	limit := workspace.MaximumScreenshotBytes
@@ -867,73 +793,6 @@ func encodeScreenshot(picture image.Image, format string, qualities []int) ([]by
 		}
 	}
 	return nil, "", callError(bridge.ErrorTooLarge, "The screenshot is too large even at low quality; use a region or a smaller maxWidth and maxHeight.")
-}
-
-func (s *screenControl) readScreen(ctx context.Context, in workspace.ReadScreenInput) (workspace.ReadScreenResult, error) {
-	defer steptiming.Since(ctx, "read_screen", time.Now())
-	if in.Scope != "" && in.Scope != workspace.ScopeWindow && in.Scope != workspace.ScopeScreen {
-		return workspace.ReadScreenResult{}, callError(bridge.ErrorFailed, "scope must be window or screen.")
-	}
-	if s.desktop.Reader == nil {
-		return workspace.ReadScreenResult{}, unsupported("no accessibility tree")
-	}
-	shown, err := s.current(ctx)
-	if err != nil {
-		return workspace.ReadScreenResult{}, err
-	}
-	tree, err := s.tree(ctx, in.Scope == workspace.ScopeScreen, bounded(in.MaxNodes, workspace.DefaultScreenNodes, 1, workspace.MaximumScreenNodes))
-	fellBack := ""
-	if errors.Is(err, errAccessSlow) && s.desktop.Text != nil && s.desktop.Screen != nil {
-		// The same call reads the screen's text another way, so the
-		// model needs no step to ask for it.
-		tree, err = s.recognizedTree(ctx, shown)
-		fellBack = recognizedNote
-	}
-	if err != nil {
-		return workspace.ReadScreenResult{}, err
-	}
-	text, lines, cut := screenText(tree, shown, workspace.ScreenTextLimit)
-	note := screenNote(tree, lines, cut)
-	if fellBack != "" {
-		note = strings.TrimSpace(fellBack + " " + note)
-	}
-	result := workspace.ReadScreenResult{App: clip(tree.App), Window: clip(tree.Window), Text: text, Truncated: tree.Truncated,
-		Note: note, Nodes: make([]workspace.ScreenNode, 0, len(tree.Nodes)), Width: shown.width, Height: shown.height,
-		Scale: math.Round(shown.scale()*1000) / 1000}
-	for _, n := range tree.Nodes {
-		// Plain text is in text already, and elements that say nothing
-		// can be neither read nor named.
-		if plainText(n) || (nodeText(n) == "" && !n.Focused) {
-			continue
-		}
-		node := workspace.ScreenNode{Depth: n.Depth, Role: clip(n.Role), Name: clip(n.Name), Value: clip(n.Value), Focused: n.Focused, Disabled: n.Disabled}
-		if !n.Bounds.Empty() {
-			centre := n.Bounds.Min.Add(n.Bounds.Size().Div(2))
-			if x, y, ok := shown.fromScreen(centre); ok {
-				node.X, node.Y = &x, &y
-				node.Width = max(1, int(math.Round(float64(n.Bounds.Dx())/shown.scale())))
-				node.Height = max(1, int(math.Round(float64(n.Bounds.Dy())/shown.scale())))
-			}
-		}
-		result.Nodes = append(result.Nodes, node)
-	}
-	if s.readAgain(text) {
-		result.Progress = capability.ResultProgressNone
-	}
-	return result, nil
-}
-
-// clip trims text to workspace.ScreenTextBytes on a character boundary.
-func clip(text string) string {
-	text = strings.TrimSpace(text)
-	if len(text) <= workspace.ScreenTextBytes {
-		return text
-	}
-	cut := workspace.ScreenTextBytes
-	for cut > 0 && !utf8.RuneStart(text[cut]) {
-		cut--
-	}
-	return text[:cut] + "…"
 }
 
 // settle gives the app under the pointer a moment to react, as a person's
@@ -1001,28 +860,17 @@ func (s *screenControl) hold(ctx context.Context, keys []desktop.Key) (func(), e
 	return release, nil
 }
 
-// click clicks x,y of the last full screenshot or the element in.Target
-// names; clicked names that element.
-func (s *screenControl) click(ctx context.Context, in workspace.PointerInput) (clicked string, err error) {
+// click clicks x,y of the last full screenshot, or of a zoom.
+func (s *screenControl) click(ctx context.Context, in workspace.PointerInput) error {
 	which, err := button(in.Button)
 	if err != nil {
-		return "", err
-	}
-	if in.Target != nil {
-		if in.X != nil || in.Y != nil || in.Region != nil {
-			return "", callError(bridge.ErrorFailed, "Give target or x and y, not both.")
-		}
-		found, clicked, err := s.locate(ctx, *in.Target)
-		if err != nil {
-			return "", err
-		}
-		return clicked, s.clickElement(ctx, in, which, found)
+		return err
 	}
 	at, err := s.point(ctx, in.Region, in.X, in.Y)
 	if err != nil {
-		return "", err
+		return err
 	}
-	return "", s.press(ctx, in, which, at)
+	return s.press(ctx, in, which, at)
 }
 
 // press clicks at as in asks: without the person's pointer when the
@@ -1082,20 +930,15 @@ func (s *screenControl) press(ctx context.Context, in workspace.PointerInput, wh
 }
 
 // clickSummary is a click in plain words, such as "Double-clicking at 412,
-// 230 with cmd held" or "Clicking \"Send\"".
+// 230 with cmd held".
 func clickSummary(in workspace.PointerInput, clicks int) string {
 	verb := [...]string{"Clicking", "Double-clicking", "Triple-clicking"}[clicks-1]
 	if in.Button == workspace.ButtonRight || in.Button == workspace.ButtonMiddle {
 		verb = strings.ToUpper(in.Button[:1]) + in.Button[1:] + "-" + strings.ToLower(verb)
 	}
-	var summary string
-	switch {
-	case in.Target != nil:
-		summary = verb + " " + targetText(*in.Target)
-	case in.X != nil && in.Y != nil:
+	summary := verb
+	if in.X != nil && in.Y != nil {
 		summary = fmt.Sprintf("%s at %d, %d", verb, *in.X, *in.Y)
-	default:
-		summary = verb
 	}
 	if len(in.Modifiers) > 0 {
 		summary += " with " + strings.Join(in.Modifiers, "+") + " held"

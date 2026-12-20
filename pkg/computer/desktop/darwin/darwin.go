@@ -18,8 +18,8 @@ static int screen_access(int ask) {
 	return 0;
 }
 
-// input_access reports Accessibility permission, which posting input and
-// reading other apps' elements need, prompting when ask is set.
+// input_access reports Accessibility permission, which posting input
+// needs, prompting when ask is set.
 static int input_access(int ask) {
 	if (!ask) return AXIsProcessTrusted();
 	const void *keys[] = { kAXTrustedCheckOptionPrompt };
@@ -81,234 +81,6 @@ static void post_text(const UniChar *chars, int length) {
 	if (up) CFRelease(up);
 }
 
-typedef struct {
-	int depth;
-	char *role;
-	char *name;
-	char *value;
-	double x, y, w, h;
-	int has_frame;
-	int focused;
-	int enabled;
-	// ref finds the element again (elements.go): root, then the index of
-	// each child on the way down from it.
-	char *ref;
-} ax_node;
-
-typedef struct {
-	ax_node *nodes;
-	int count;
-	int capacity;
-	int limit;
-	int truncated;
-	// root names the walk's root: "w" and the pid for an app's focused
-	// window, "a" and the pid for the app; path[d] is the child index
-	// taken at depth d.
-	char root[24];
-	int path[66];
-} ax_tree;
-
-// ax_ref is the ref of the element at depth on the walk's path.
-static char *ax_ref(ax_tree *tree, int depth) {
-	char buffer[24 + 66 * 12];
-	int n = snprintf(buffer, sizeof buffer, "%s", tree->root);
-	for (int i = 1; i <= depth && n > 0 && n < (int)sizeof buffer; i++) {
-		n += snprintf(buffer + n, sizeof buffer - n, ".%d", tree->path[i]);
-	}
-	return strdup(buffer);
-}
-
-static char *cf_string(CFTypeRef value) {
-	if (!value || CFGetTypeID(value) != CFStringGetTypeID()) return NULL;
-	CFStringRef text = (CFStringRef)value;
-	CFIndex size = CFStringGetMaximumSizeForEncoding(CFStringGetLength(text), kCFStringEncodingUTF8) + 1;
-	char *out = malloc(size);
-	if (!out) return NULL;
-	if (!CFStringGetCString(text, out, size, kCFStringEncodingUTF8)) {
-		free(out);
-		return NULL;
-	}
-	return out;
-}
-
-static CFTypeRef ax_copy(AXUIElementRef element, CFStringRef attribute) {
-	CFTypeRef value = NULL;
-	if (AXUIElementCopyAttributeValue(element, attribute, &value) != kAXErrorSuccess) return NULL;
-	return value;
-}
-
-static char *ax_string(AXUIElementRef element, CFStringRef attribute) {
-	CFTypeRef value = ax_copy(element, attribute);
-	if (!value) return NULL;
-	char *out = cf_string(value);
-	CFRelease(value);
-	return out;
-}
-
-static int ax_bool(AXUIElementRef element, CFStringRef attribute, int fallback) {
-	CFTypeRef value = ax_copy(element, attribute);
-	if (!value) return fallback;
-	int out = fallback;
-	if (CFGetTypeID(value) == CFBooleanGetTypeID()) out = CFBooleanGetValue((CFBooleanRef)value) ? 1 : 0;
-	CFRelease(value);
-	return out;
-}
-
-static int ax_frame(AXUIElementRef element, ax_node *node) {
-	CFTypeRef position = ax_copy(element, kAXPositionAttribute);
-	CFTypeRef size = ax_copy(element, kAXSizeAttribute);
-	CGPoint at;
-	CGSize extent;
-	int ok = position && size &&
-		CFGetTypeID(position) == AXValueGetTypeID() && CFGetTypeID(size) == AXValueGetTypeID() &&
-		AXValueGetValue((AXValueRef)position, kAXValueCGPointType, &at) &&
-		AXValueGetValue((AXValueRef)size, kAXValueCGSizeType, &extent);
-	if (ok) {
-		node->x = at.x;
-		node->y = at.y;
-		node->w = extent.width;
-		node->h = extent.height;
-	}
-	if (position) CFRelease(position);
-	if (size) CFRelease(size);
-	return ok;
-}
-
-static void ax_walk(ax_tree *tree, AXUIElementRef element, int depth) {
-	if (tree->count >= tree->limit) {
-		tree->truncated = 1;
-		return;
-	}
-	if (depth > 64) return;
-	if (tree->count == tree->capacity) {
-		int capacity = tree->capacity ? tree->capacity * 2 : 64;
-		ax_node *grown = realloc(tree->nodes, capacity * sizeof(ax_node));
-		if (!grown) {
-			tree->truncated = 1;
-			return;
-		}
-		tree->nodes = grown;
-		tree->capacity = capacity;
-	}
-	// node is only used before the walk below grows the array.
-	ax_node *node = &tree->nodes[tree->count++];
-	memset(node, 0, sizeof(*node));
-	node->depth = depth;
-	node->role = ax_string(element, kAXRoleAttribute);
-	node->name = ax_string(element, kAXTitleAttribute);
-	if (!node->name || !node->name[0]) {
-		free(node->name);
-		node->name = ax_string(element, kAXDescriptionAttribute);
-	}
-	if (!node->role || strcmp(node->role, "AXSecureTextField") != 0) {
-		node->value = ax_string(element, kAXValueAttribute);
-	}
-	node->focused = ax_bool(element, kAXFocusedAttribute, 0);
-	node->enabled = ax_bool(element, kAXEnabledAttribute, 1);
-	// An element with nothing to say, a group or a split view, is only
-	// walked through: it would use up the limit and tell the reader nothing.
-	if ((!node->name || !node->name[0]) && (!node->value || !node->value[0]) && !node->focused) {
-		free(node->role);
-		free(node->name);
-		free(node->value);
-		tree->count--;
-	} else {
-		node->has_frame = ax_frame(element, node);
-		node->ref = ax_ref(tree, depth);
-	}
-	CFTypeRef children = ax_copy(element, kAXChildrenAttribute);
-	if (!children) return;
-	if (CFGetTypeID(children) == CFArrayGetTypeID()) {
-		CFIndex count = CFArrayGetCount((CFArrayRef)children);
-		for (CFIndex i = 0; i < count && !tree->truncated; i++) {
-			tree->path[depth + 1] = (int)i;
-			ax_walk(tree, (AXUIElementRef)CFArrayGetValueAtIndex((CFArrayRef)children, i), depth + 1);
-		}
-	}
-	CFRelease(children);
-}
-
-// ax_expose asks app to build its accessibility tree. Apps built on
-// Chromium, Electron's among them, build it only for assistive technology
-// that asks: VoiceOver, or a client setting AXManualAccessibility, which
-// unlike AXEnhancedUserInterface changes nothing else about the app. Other
-// apps refuse the attribute, which is fine.
-static void ax_expose(AXUIElementRef app) {
-	AXUIElementSetAttributeValue(app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
-}
-
-// ax_read reads the focused window, or every app with a window on screen
-// (from the window list, front to back). It returns 0, or 2 when nothing
-// has focus.
-static int ax_read(int screen, int limit, ax_tree *tree, char **app_name, char **window_name) {
-	tree->limit = limit;
-	// The system-wide element's timeout is every element's: a hung app
-	// must not stall the read.
-	AXUIElementRef system = AXUIElementCreateSystemWide();
-	AXUIElementSetMessagingTimeout(system, 1.0);
-	if (!screen) {
-		CFTypeRef app = ax_copy(system, kAXFocusedApplicationAttribute);
-		CFRelease(system);
-		if (!app) return 2;
-		ax_expose((AXUIElementRef)app);
-		pid_t pid = 0;
-		AXUIElementGetPid((AXUIElementRef)app, &pid);
-		// Our own window is never read: AppKit answers a process's own
-		// accessibility calls on the calling thread, and WebKit kills the
-		// app when that isn't the main thread.
-		if (pid == getpid()) {
-			CFRelease(app);
-			return 2;
-		}
-		snprintf(tree->root, sizeof tree->root, "w%d", (int)pid);
-		*app_name = ax_string((AXUIElementRef)app, kAXTitleAttribute);
-		CFTypeRef window = ax_copy((AXUIElementRef)app, kAXFocusedWindowAttribute);
-		CFRelease(app);
-		if (!window) return 2;
-		*window_name = ax_string((AXUIElementRef)window, kAXTitleAttribute);
-		ax_walk(tree, (AXUIElementRef)window, 0);
-		CFRelease(window);
-		return 0;
-	}
-	CFRelease(system);
-	CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
-	if (!windows) return 2;
-	pid_t seen[64];
-	int seen_count = 0;
-	for (CFIndex i = 0; i < CFArrayGetCount(windows) && !tree->truncated; i++) {
-		CFDictionaryRef info = (CFDictionaryRef)CFArrayGetValueAtIndex(windows, i);
-		int layer = 0;
-		int pid = 0;
-		CFNumberRef number = (CFNumberRef)CFDictionaryGetValue(info, kCGWindowLayer);
-		if (number) CFNumberGetValue(number, kCFNumberIntType, &layer);
-		if (layer != 0) continue;
-		number = (CFNumberRef)CFDictionaryGetValue(info, kCGWindowOwnerPID);
-		if (!number || !CFNumberGetValue(number, kCFNumberIntType, &pid)) continue;
-		int known = 0;
-		for (int j = 0; j < seen_count; j++) known |= seen[j] == pid;
-		if (known || seen_count == 64 || pid == getpid()) continue;
-		seen[seen_count++] = pid;
-		AXUIElementRef app = AXUIElementCreateApplication(pid);
-		ax_expose(app);
-		snprintf(tree->root, sizeof tree->root, "a%d", pid);
-		ax_walk(tree, app, 0);
-		CFRelease(app);
-	}
-	CFRelease(windows);
-	return 0;
-}
-
-static void ax_free(ax_tree *tree, char *app_name, char *window_name) {
-	for (int i = 0; i < tree->count; i++) {
-		free(tree->nodes[i].role);
-		free(tree->nodes[i].name);
-		free(tree->nodes[i].value);
-		free(tree->nodes[i].ref);
-	}
-	free(tree->nodes);
-	free(app_name);
-	free(window_name);
-}
 */
 import "C"
 
@@ -329,8 +101,8 @@ import (
 )
 
 // Desktop drives macOS: ScreenCaptureKit captures (screen.go), CGEvent
-// posts input and the AX API reads the tree. Screen coordinates are points, with
-// the main display's top-left at 0,0.
+// posts input. Screen coordinates are points, with the main display's
+// top-left at 0,0.
 type Desktop struct {
 	mu sync.Mutex
 	// flags are the modifiers held down; macOS applies them per event.
@@ -355,7 +127,7 @@ func (d *Desktop) Position(context.Context) (image.Point, error) {
 
 var (
 	errScreenRecording = errors.New("macOS has not allowed the bridge to see the screen: turn it on in System Settings → Privacy & Security → Screen Recording, restart the bridge, and try again")
-	errAccessibility   = errors.New("macOS has not allowed the bridge to use the pointer and keyboard or read windows: turn it on in System Settings → Privacy & Security → Accessibility, and try again")
+	errAccessibility   = errors.New("macOS has not allowed the bridge to use the pointer and keyboard: turn it on in System Settings → Privacy & Security → Accessibility, and try again")
 )
 
 // screenAllowed reports Screen Recording permission, asking for it the
@@ -517,41 +289,4 @@ func (d *Desktop) Type(ctx context.Context, text string) error {
 		time.Sleep(time.Millisecond)
 	}
 	return nil
-}
-
-func (d *Desktop) Tree(ctx context.Context, screen bool, maxNodes int) (desktop.Tree, error) {
-	if err := requireInput(); err != nil {
-		return desktop.Tree{}, err
-	}
-	var (
-		raw    C.ax_tree
-		app    *C.char
-		window *C.char
-	)
-	status := C.ax_read(boolInt(screen), C.int(maxNodes), &raw, &app, &window)
-	defer C.ax_free(&raw, app, window)
-	if status != 0 {
-		return desktop.Tree{}, errors.New("no window has focus, or its app does not expose its accessibility tree; take a screenshot with text true to read its text instead")
-	}
-	tree := desktop.Tree{App: goString(app), Window: goString(window), Truncated: raw.truncated != 0, Nodes: make([]desktop.Node, 0, int(raw.count))}
-	if raw.count == 0 {
-		return tree, nil
-	}
-	for _, n := range unsafe.Slice(raw.nodes, int(raw.count)) {
-		node := desktop.Node{Depth: int(n.depth), Role: strings.TrimPrefix(goString(n.role), "AX"), Name: goString(n.name), Value: goString(n.value),
-			Focused: n.focused != 0, Disabled: n.enabled == 0, Ref: goString(n.ref)}
-		if n.has_frame != 0 && n.w > 0 && n.h > 0 {
-			x, y := int(math.Round(float64(n.x))), int(math.Round(float64(n.y)))
-			node.Bounds = image.Rect(x, y, x+int(math.Round(float64(n.w))), y+int(math.Round(float64(n.h))))
-		}
-		tree.Nodes = append(tree.Nodes, node)
-	}
-	return tree, nil
-}
-
-func goString(text *C.char) string {
-	if text == nil {
-		return ""
-	}
-	return C.GoString(text)
 }

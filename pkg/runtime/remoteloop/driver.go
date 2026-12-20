@@ -160,7 +160,7 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		step.Steering, heard = append(heard, step.Steering...), nil
 		started := d.now()
 		// Where the step's time goes, for its log line: the model call's
-		// phases (llm), the computer's (capture, encode, ocr, read_screen)
+		// phases (llm), the computer's (capture, encode)
 		// and the driver's own.
 		timings := steptiming.New()
 		stepCtx := steptiming.With(ctx, timings)

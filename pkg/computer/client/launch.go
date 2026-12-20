@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/axiom-studio/openseal/pkg/computer/apps"
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
@@ -60,4 +61,19 @@ func (s *screenControl) raise(ctx context.Context, app apps.App) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// launchWait bounds how long launch waits for the app's window to change
+// the screen before it answers with a screenshot.
+const launchWait = 3 * time.Second
+
+// awaitLaunch waits until the screen changed and held still after a
+// launch, at most s.launchWait: a launched app shows its window a moment
+// after it started. A screen that doesn't change in time is no failure;
+// the screenshot after shows it as it is.
+func (s *screenControl) awaitLaunch(ctx context.Context) {
+	if s.desktop.Screen == nil {
+		return
+	}
+	_ = s.waitForChange(ctx, time.Now().Add(s.launchWait), s.launchWait)
 }

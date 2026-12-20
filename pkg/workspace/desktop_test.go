@@ -18,12 +18,12 @@ func TestDesktopOpsAreComputerOnlyAndApartFromMachineOps(t *testing.T) {
 	if DesktopOp(OpReadFile) || DesktopOp("screenshots") {
 		t.Fatal("DesktopOp accepts what is not a desktop operation")
 	}
-	for _, op := range []string{OpScreenshot, OpReadScreen} {
+	for _, op := range []string{OpScreenshot, OpWaitFor} {
 		if !DesktopOpReads(op) {
 			t.Errorf("%s only looks at the screen", op)
 		}
 	}
-	for _, op := range []string{OpClick, OpMove, OpDrag, OpScroll, OpType, OpKey} {
+	for _, op := range []string{OpClick, OpMove, OpDrag, OpScroll, OpType, OpKey, OpLaunch, OpAct} {
 		if DesktopOpReads(op) {
 			t.Errorf("%s changes the computer and must follow its approval setting", op)
 		}
@@ -73,55 +73,29 @@ func TestDesktopOperationsDescribeCoordinatesForTheModel(t *testing.T) {
 	}
 }
 
-// read_screen and act's wait_for tell the model what to do when the focused
-// app exposes no accessibility tree, so it stops asking for one.
-func TestScreenTreeDescriptionsSayWhatToDoWithoutATree(t *testing.T) {
-	if text := desktopDescription(OpReadScreen); !strings.Contains(text, "exposes no tree, don't call it again for that app: use screenshots") {
-		t.Errorf("read_screen = %q", text)
-	}
-	if text := desktopDescription(OpWaitFor); !strings.Contains(text, "OCR") || !strings.Contains(text, "no tree") {
-		t.Errorf("wait_for = %q", text)
-	}
-}
-
-// click and act's click and wait_for steps name an element by its text,
-// and the descriptions say when to prefer it over coordinates.
-func TestClickNamesAnElementInsteadOfAPoint(t *testing.T) {
+// The computer is seen in pictures and driven by pointer and keyboard
+// only: no action names an element by its text, reads an accessibility
+// tree or recognizes text, and click takes a point.
+func TestDesktopOperationsArePixelsOnly(t *testing.T) {
 	operations := DesktopOperations(ComputerTarget("computer", map[string]interface{}{"type": "string"}))
 	for _, operation := range operations {
 		properties := operation.InputSchema["properties"].(map[string]interface{})
-		_, hasTarget := properties["target"]
-		if hasTarget != (operation.Op == OpClick || operation.Op == OpWaitFor) {
-			t.Errorf("%s: target offered = %v", operation.Op, hasTarget)
+		if operation.Op == OpAct {
+			properties = properties["steps"].(map[string]interface{})["items"].(map[string]interface{})["properties"].(map[string]interface{})
 		}
-		if operation.Op != OpClick {
-			continue
-		}
-		if _, required := operation.InputSchema["required"]; required {
-			t.Error("click must take x and y or target, so neither is required")
-		}
-		for _, phrase := range []string{"Prefer target", "accessibility tree", "use x and y", "canvases"} {
-			if !strings.Contains(operation.Description, phrase) {
-				t.Errorf("click description lacks %q", phrase)
+		for _, name := range []string{"target", "role", "purpose", "text", "screenshot", "scope", "maxNodes"} {
+			if _, ok := properties[name]; ok && !(name == "text" && (operation.Op == OpType || operation.Op == OpAct)) {
+				t.Errorf("%s takes %s", operation.Op, name)
 			}
 		}
-		target := properties["target"].(map[string]interface{})
-		if fmt.Sprint(target["required"]) != "[text]" || target["additionalProperties"] != false {
-			t.Errorf("target schema = %v", target)
+		for _, word := range []string{"OCR", "accessibility", "read_screen"} {
+			if strings.Contains(operation.Description, word) {
+				t.Errorf("%s description mentions %s: %q", operation.Op, word, operation.Description)
+			}
 		}
-	}
-	var act MachineOperation
-	for _, operation := range operations {
-		if operation.Op == OpAct {
-			act = operation
+		if operation.Op == OpClick && fmt.Sprint(operation.InputSchema["required"]) != "[x y]" {
+			t.Errorf("click requires %v, want x and y", operation.InputSchema["required"])
 		}
-	}
-	step := act.InputSchema["properties"].(map[string]interface{})["steps"].(map[string]interface{})["items"].(map[string]interface{})["properties"].(map[string]interface{})
-	if _, ok := step["target"]; !ok {
-		t.Error("act steps must take a target")
-	}
-	if _, ok := step["role"]; ok {
-		t.Error("wait_for's role moved into target")
 	}
 }
 
@@ -150,20 +124,17 @@ func TestOnlyClickAndKeyCanBeMarkedConsequential(t *testing.T) {
 	}
 }
 
-func TestInputActionsOfferTheScreenshotAfterThem(t *testing.T) {
+// Every action but screenshot itself answers with the screen after it,
+// launch included, with no way to opt out.
+func TestEveryActionReturnsTheScreenshotAfterIt(t *testing.T) {
 	for _, operation := range DesktopOperations(ComputerTarget("computer", map[string]interface{}{"type": "string"})) {
-		properties := operation.InputSchema["properties"].(map[string]interface{})
-		_, offered := properties["screenshot"]
 		output := operation.OutputSchema["properties"].(map[string]interface{})
 		_, returned := output["modelMedia"]
-		if !DesktopOpShowsAfter(operation.Op) {
-			if offered || returned && !operation.Reads {
-				t.Errorf("%s has no screenshot after it", operation.Op)
-			}
-			continue
+		if DesktopOpShowsAfter(operation.Op) != (operation.Op != OpScreenshot) {
+			t.Errorf("%s: shows after = %v", operation.Op, DesktopOpShowsAfter(operation.Op))
 		}
-		if offered == (operation.Op == OpWaitFor) || !returned || !strings.Contains(operation.Description, "screenshot") {
-			t.Errorf("%s: screenshot offered %v, returned %v, described %q", operation.Op, offered, returned, operation.Description)
+		if !returned || !strings.Contains(operation.Description, "screenshot") {
+			t.Errorf("%s: screenshot returned %v, described %q", operation.Op, returned, operation.Description)
 		}
 		for _, key := range []string{"display", "view"} {
 			if _, ok := output[key]; !ok {
@@ -227,32 +198,5 @@ func TestActTellsTheModelWhenToUseIt(t *testing.T) {
 	op := steps["items"].(map[string]interface{})["properties"].(map[string]interface{})["op"].(map[string]interface{})
 	if len(op["enum"].([]interface{})) != len(ActStepOps) {
 		t.Errorf("op enum = %v", op["enum"])
-	}
-}
-
-// screenshot and read_screen tell the model to read text, not zoom
-// into strip after strip.
-func TestDesktopDescriptionsSayHowToReadTheScreen(t *testing.T) {
-	for _, op := range []string{OpScreenshot, OpReadScreen} {
-		if !strings.Contains(desktopDescription(op), ReadingRule) {
-			t.Errorf("%s description misses the reading rule", op)
-		}
-	}
-}
-func TestRoleMatchesAcrossPlatforms(t *testing.T) {
-	for _, tc := range []struct {
-		role, asked string
-		want        bool
-	}{
-		{"push button", "button", true}, {"AXButton", "button", true}, {"Button", "button", true},
-		{"hyperlink", "link", true}, {"Hyperlink", "link", true},
-		{"entry", "textbox", true}, {"Edit", "textbox", true}, {"TextField", "textbox", true},
-		{"check box", "checkbox", true}, {"CheckBox", "checkbox", true},
-		{"menu item", "menuitem", true}, {"page tab", "tab", true},
-		{"link", "button", false}, {"label", "textbox", false}, {"anything", "", true},
-	} {
-		if got := RoleMatches(tc.role, tc.asked); got != tc.want {
-			t.Errorf("RoleMatches(%q, %q) = %v", tc.role, tc.asked, got)
-		}
 	}
 }

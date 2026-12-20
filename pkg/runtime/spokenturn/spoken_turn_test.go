@@ -127,10 +127,10 @@ func TestModuleStartsTheVoicesHistoryAtTheCall(t *testing.T) {
 	}
 }
 
-// A spoken turn working on the computer's screen reads its text instead of
-// zooming in strip by strip.
+// A spoken turn working on the computer's screen reads the pictures its
+// actions return instead of taking screenshots or zooming strip by strip.
 func TestComputerRulesSayHowToReadTheScreen(t *testing.T) {
-	if !strings.Contains(computerSectionText, "don't zoom strip by strip") {
+	if !strings.Contains(computerSectionText, "take no screenshot just to look") || !strings.Contains(computerSectionText, "zoom into a region only to check a small detail") {
 		t.Errorf("computer rules = %q", computerSectionText)
 	}
 }

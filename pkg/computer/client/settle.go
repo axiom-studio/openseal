@@ -3,7 +3,6 @@ package client
 import (
 	"context"
 	"encoding/json"
-	"hash/fnv"
 	"image"
 	"math"
 	"time"
@@ -136,17 +135,6 @@ func (s *screenControl) frame(ctx context.Context, area image.Rectangle, width, 
 	return scaled, fingerprintOf(scaled, s.overlaysIn(area, width, height)), nil
 }
 
-// sharpFrame is frame from a capture at the screen's own size, and that
-// capture: text is recognized in it.
-func (s *screenControl) sharpFrame(ctx context.Context, area image.Rectangle, width, height int) (*image.RGBA, fingerprint, image.Image, error) {
-	sharp, err := s.desktop.Screen.Capture(ctx, area, area.Size())
-	if err != nil {
-		return nil, fingerprint{}, nil, err
-	}
-	scaled := asRGBA(scaleTo(sharp, width, height))
-	return scaled, fingerprintOf(scaled, s.overlaysIn(area, width, height)), sharp, nil
-}
-
 // settledFrame is frame once the screen holds still after an input
 // action (see settleFirst), and how many frames that took.
 func (s *screenControl) settledFrame(ctx context.Context, area image.Rectangle, width, height int) (*image.RGBA, fingerprint, int, error) {
@@ -204,23 +192,6 @@ func (s *screenControl) remember(display int, fp fingerprint) {
 		s.sent[s.caller] = map[int]fingerprint{}
 	}
 	s.sent[s.caller][display] = fp
-}
-
-// readAgain reports whether the current call's run last read this very
-// text with read_screen, and remembers it as that run's last.
-func (s *screenControl) readAgain(text string) bool {
-	if s.caller == "" {
-		return false
-	}
-	digest := fnv.New64a()
-	_, _ = digest.Write([]byte(text))
-	sum := digest.Sum64()
-	if s.read == nil || len(s.read) >= maxRunsRemembered && s.read[s.caller] == 0 {
-		s.read = map[string]uint64{}
-	}
-	again := s.read[s.caller] == sum
-	s.read[s.caller] = sum
-	return again
 }
 
 // inputProgress is an input action's progress: none when the screen did

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"time"
 
 	"github.com/axiom-studio/openseal/pkg/computer/bridge"
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
@@ -48,10 +49,10 @@ type lent struct{ home, at image.Point }
 
 // errPersonActed is an action the person interrupted by moving their
 // pointer while the agent had it. The agent carries on: it checks the
-// screen and tries again, by element where it can so it needs no pointer.
+// screen and tries again.
 var errPersonActed = callError(bridge.ErrorCancelled,
 	"The person moved the mouse during this action, so it may have missed. "+
-		"Check the screen and try again; target the element by its text where you can, which doesn't need their pointer.")
+		"Check the screen and try again.")
 
 // home is where the person's pointer goes back to after the agent borrows
 // it, and where it is now; ok is false when this computer can't say, and
@@ -113,4 +114,12 @@ func (s *screenControl) pointPress(down bool) {
 func near(a, b image.Point) bool {
 	d := a.Sub(b)
 	return d.X >= -nearPointer && d.X <= nearPointer && d.Y >= -nearPointer && d.Y <= nearPointer
+}
+
+// logClick logs how a click went, by the pointer-free clicker or the
+// person's pointer, and how long it took.
+func (s *screenControl) logClick(how string, started time.Time) {
+	if s.log != nil {
+		fmt.Fprintf(s.log, "click: by %s in %s\n", how, time.Since(started).Round(time.Millisecond))
+	}
 }

@@ -20,7 +20,7 @@ import (
 // text and schemas come from pkg/workspace, so a change there is one too.
 const (
 	SkillID      = "openseal.computer"
-	SkillVersion = "1.12.0"
+	SkillVersion = "2.0.0"
 
 	// ListComputers is the only computer-only action; the host answers it.
 	ListComputers = "list_computers"
@@ -40,7 +40,6 @@ const (
 	// (pkg/workspace desktop.go). The bridge runs them; only a computer
 	// offers them.
 	Screenshot = workspace.OpScreenshot
-	ReadScreen = workspace.OpReadScreen
 	Click      = workspace.OpClick
 	Move       = workspace.OpMove
 	Drag       = workspace.OpDrag
@@ -85,7 +84,7 @@ func ScreenActions() []string {
 
 // Reads reports whether an action only reads the computer: list_computers,
 // the machine reads, present, which copies files into the chat but changes
-// nothing on the computer, and screenshot and read_screen, which only look
+// nothing on the computer, and screenshot and wait_for, which only look
 // at its screen. Every other action changes files, runs a command or drives
 // the pointer and keyboard, and follows the computer's approval setting.
 func Reads(action string) bool {

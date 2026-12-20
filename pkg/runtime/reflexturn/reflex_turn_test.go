@@ -51,7 +51,7 @@ func TestReflexRulesAskForSilentSuccess(t *testing.T) {
 		"wait_for",
 		"one act call",
 		"never one action per response",
-		"screenshot with text true",
+		"take no screenshot just to look",
 		"\"Screen at start\" message follows the request",
 		"take no screenshot first unless something has changed",
 	} {
@@ -61,6 +61,12 @@ func TestReflexRulesAskForSilentSuccess(t *testing.T) {
 	}
 	if strings.Contains(sectionText, "a few words") {
 		t.Errorf("reflex rules still allow a few words before tool calls")
+	}
+	// The screen is seen in pictures only.
+	for _, gone := range []string{"text true", "OCR", "accessibility", "read_screen", "a text appearing"} {
+		if strings.Contains(sectionText, gone) {
+			t.Errorf("reflex rules still mention %q", gone)
+		}
 	}
 }
 
@@ -95,7 +101,7 @@ func TestReflexRulesExplainTheStillTalkingMark(t *testing.T) {
 }
 
 // A Reflex Run works the screen with the pointer and keyboard and opens
-// apps with launch: no commands, file operations, read_screen, present or
+// apps with launch: no commands, file operations, present or
 // list_computers, wherever it was sent from.
 func TestReflexWorksTheScreenAndLaunches(t *testing.T) {
 	// A ModelAction's Name is its tool name, Action the Skill's action.

@@ -17,7 +17,6 @@ import (
 	"strings"
 
 	"github.com/axiom-studio/openseal/pkg/computer/desktop"
-	"github.com/axiom-studio/openseal/pkg/computer/desktop/atspi"
 )
 
 // maxReply bounds an IPC reply.
@@ -171,62 +170,9 @@ func (Windows) Focus(ctx context.Context, window desktop.Window) error {
 	return nil
 }
 
-// placer places AT-SPI windows by the visible Hyprland windows.
-type placer struct {
-	clients []Client
-	// toScreen maps the layout's logical coordinates to screen ones.
-	toScreen func(image.Rectangle) image.Rectangle
-}
-
-// Place finds the window by its app's process and, when that process has
-// several, its title. A window it can't tell apart gets no positions
-// rather than another window's.
-func (p placer) Place(window atspi.Window) (func(image.Rectangle) image.Rectangle, bool) {
-	var found []Client
-	for _, c := range p.clients {
-		if window.PID != 0 && c.PID != window.PID {
-			continue
-		}
-		found = append(found, c)
-	}
-	if len(found) != 1 {
-		titled := found[:0:0]
-		for _, c := range found {
-			if c.Title == window.Title {
-				titled = append(titled, c)
-			}
-		}
-		found = titled
-	}
-	if len(found) != 1 {
-		return nil, false
-	}
-	origin := image.Pt(found[0].At[0], found[0].At[1])
-	return func(r image.Rectangle) image.Rectangle { return p.toScreen(r.Add(origin)) }, true
-}
-
-// Reader reads the accessibility tree with each element placed on the
-// screen. Layout maps the layout's logical coordinates to the screen
-// coordinates the screen backend uses (wlrscreen's FromLayout).
-//
-// AT-SPI's window coordinates start at the app's surface, which for an
-// app that draws its own shadows (GTK outside a tiled layout) lies a
-// shadow's width outside the window Hyprland places.
-type Reader struct {
-	Layout func(image.Rectangle) image.Rectangle
-}
-
-func (r Reader) Tree(ctx context.Context, screen bool, maxNodes int) (desktop.Tree, error) {
-	clients, err := Visible(ctx)
-	if err != nil {
-		return desktop.Tree{}, fmt.Errorf("place windows on the screen: %w", err)
-	}
-	return atspi.Read(ctx, screen, maxNodes, placer{clients: clients, toScreen: r.Layout})
-}
-
 // Cursor says where the person's pointer is, from Hyprland's IPC
 // (client.Cursor). Layout maps the layout's logical coordinates to the
-// screen coordinates the screen backend uses, as Reader's does.
+// screen coordinates the screen backend uses (wlrscreen's FromLayout).
 type Cursor struct {
 	Layout func(image.Rectangle) image.Rectangle
 }

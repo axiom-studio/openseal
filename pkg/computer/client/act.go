@@ -58,10 +58,6 @@ func (s *screenControl) step(ctx context.Context, step workspace.ActStep) error 
 	case workspace.OpWaitFor:
 		return s.waitFor(ctx, step)
 	case workspace.OpType:
-		if step.Target != nil {
-			// The field is found when its step runs.
-			return s.typeInto(ctx, *step.Target, step.Typing())
-		}
 		return s.typeText(ctx, step.Typing())
 	case workspace.OpKey:
 		return s.key(ctx, step.Press())
@@ -84,9 +80,6 @@ func (s *screenControl) checkStep(ctx context.Context, step workspace.ActStep) e
 		}
 		return nil
 	}
-	if step.Target != nil && step.Op != workspace.OpClick && step.Op != workspace.OpType && step.Op != workspace.OpWaitFor {
-		return callError(bridge.ErrorFailed, step.Op+" takes no target; only click, type and wait_for do.")
-	}
 	switch step.Op {
 	case workspace.OpClick:
 		if _, err := button(step.Button); err != nil {
@@ -96,14 +89,6 @@ func (s *screenControl) checkStep(ctx context.Context, step workspace.ActStep) e
 			if key, ok := keyNamed(name); !ok || !key.Modifier() {
 				return callError(bridge.ErrorFailed, fmt.Sprintf("%q is not a modifier; use %s.", name, strings.Join(workspace.Modifiers, ", ")))
 			}
-		}
-		// A target is found when its step runs: earlier steps change
-		// the screen.
-		if step.Target != nil {
-			if step.X != nil || step.Y != nil || step.Region != nil {
-				return callError(bridge.ErrorFailed, "Give target or x and y, not both.")
-			}
-			return checkTarget(*step.Target)
 		}
 		return points(step.X, step.Y)
 	case workspace.OpMove:
@@ -124,9 +109,6 @@ func (s *screenControl) checkStep(ctx context.Context, step workspace.ActStep) e
 		if count := utf8.RuneCountInString(step.Text); count > workspace.MaximumTypeText {
 			return callError(bridge.ErrorTooLarge, fmt.Sprintf("The text is %d characters; type at most %d at a time.", count, workspace.MaximumTypeText))
 		}
-		if step.Target != nil {
-			return checkTarget(*step.Target)
-		}
 		return nil
 	case workspace.OpKey:
 		_, err := parseKeys(step.Keys)
@@ -145,9 +127,6 @@ func (s *screenControl) checkStep(ctx context.Context, step workspace.ActStep) e
 		}
 		return nil
 	case workspace.OpWaitFor:
-		if step.Text != "" {
-			return callError(bridge.ErrorFailed, `wait_for names its element in target, such as {"op": "wait_for", "target": {"text": "Inbox"}}.`)
-		}
 		return checkWaitFor(step)
 	}
 	return callError(bridge.ErrorFailed, fmt.Sprintf("op must be one of %s.", strings.Join(workspace.ActStepOps, ", ")))
