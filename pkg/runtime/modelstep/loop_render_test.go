@@ -510,3 +510,26 @@ func TestRenderedSupersededResultPassesModelStepValidate(t *testing.T) {
 	}
 	modelsteptest.RequireRenderedStep(t, views)
 }
+
+// The window of the last messages starts at a message that moves three
+// messages at a time, so each of the next two messages only adds to the
+// prompt the step before it sent (its cached prefix holds).
+func TestHistoryLastMessagesMovesInBlocks(t *testing.T) {
+	render := modelsteptest.NewRenderFixture(t, "lane")
+	starts := make([]string, 0, 8)
+	for i := 1; i <= 8; i++ {
+		message := render.User("run", "command")
+		message.User.MessageID = "message-" + string(rune('0'+i))
+		render.Assistant("run", "step")
+		window := modelstep.HistoryLastMessages(render.Path(), 3)
+		first := window.Entries[0]
+		if first.User == nil || first.User.MessageID == "" {
+			t.Fatalf("after %d messages the window starts at %s, not a message", i, first.ID)
+		}
+		starts = append(starts, first.User.MessageID)
+	}
+	want := []string{"message-1", "message-1", "message-1", "message-1", "message-1", "message-4", "message-4", "message-4"}
+	if strings.Join(starts, ",") != strings.Join(want, ",") {
+		t.Fatalf("window starts %v; want %v", starts, want)
+	}
+}

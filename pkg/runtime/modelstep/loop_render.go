@@ -147,26 +147,30 @@ func StepHistory(path *models.AgentSessionPath, prompt agentrun.PromptContributi
 	return HistoryLastMessages(HistoryFrom(path, prompt.HistoryFromMessageID), prompt.HistoryMessages)
 }
 
-// HistoryLastMessages starts path at its n-th newest channel message entry,
-// so the model reads only the last n messages and what followed each. A path
-// with fewer messages, or n <= 0, is returned whole.
+// HistoryLastMessages starts path at a channel message entry so the model
+// reads at least the last n messages and what followed each. The start
+// moves n messages at a time, counted from the path's first message, not
+// with every new message: a new message then only adds to the prompt the
+// step before sent, whose cached prefix the provider reuses, for n-1 of
+// every n messages. The model reads n to 2n-1 messages. A path with fewer
+// than n messages, or n <= 0, is returned whole.
 func HistoryLastMessages(path *models.AgentSessionPath, n int) *models.AgentSessionPath {
 	if path == nil || n <= 0 {
 		return path
 	}
-	seen := 0
-	for i := len(path.Entries) - 1; i >= 0; i-- {
-		entry := path.Entries[i]
-		if entry == nil || entry.Type != models.SessionEntryUser || entry.User == nil || entry.User.MessageID == "" {
-			continue
-		}
-		if seen++; seen == n {
-			from := *path
-			from.Compaction, from.Entries = nil, path.Entries[i:]
-			return &from
+	var messages []int
+	for i, entry := range path.Entries {
+		if entry != nil && entry.Type == models.SessionEntryUser && entry.User != nil && entry.User.MessageID != "" {
+			messages = append(messages, i)
 		}
 	}
-	return path
+	if len(messages) < n {
+		return path
+	}
+	start := messages[(len(messages)-n)/n*n]
+	from := *path
+	from.Compaction, from.Entries = nil, path.Entries[start:]
+	return &from
 }
 
 // ProjectSessionPath renders path in model step order. A store error other
