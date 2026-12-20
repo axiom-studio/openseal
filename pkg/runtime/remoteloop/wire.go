@@ -406,6 +406,11 @@ const (
 	EndFailed EndReason = "failed"
 	// EndTakenBack: the host took the Run back (a new message woke it).
 	EndTakenBack EndReason = "taken_back"
+	// EndHostStep is how the host keeps a hand-back that came without a
+	// handed-back step (Batch.Ended): the remote could not send its step
+	// (a tool only the Run's binding knows) or reached its step limit, so
+	// the host makes that step itself. A remote never sends it.
+	EndHostStep EndReason = "host_step"
 )
 
 func (r EndReason) Valid() bool {
@@ -414,12 +419,27 @@ func (r EndReason) Valid() bool {
 
 // OffersAgain reports whether a Run whose lease ended for r offers its
 // next step to the remote again: the remote ended its steps in good order
-// (finished, handed back) or the host took one step back. A Run that goes
-// on (a new message, the host ran the handed-back calls) runs its steps
-// where it was sent from. Any other end (stopped, failed, a remote that
-// went quiet or could not take it) keeps the rest on the host.
+// (finished, handed back a step for the host to run its calls) or the host
+// took one step back. A Run that goes on (a new message, the host ran the
+// handed-back calls) runs its steps where it was sent from. Any other end
+// (stopped, failed, a step only the host can make, a remote that went
+// quiet or could not take it) keeps the rest on the host; offering a step
+// the remote cannot make would repeat its model call without end.
 func (r EndReason) OffersAgain() bool {
 	return r == EndFinished || r == EndHandback || r == EndTakenBack
+}
+
+// Ended is why the batch's remote stopped, as the host keeps it: a
+// hand-back whose last step is not a handed-back one is EndHostStep. The
+// last step always travels with the end.
+func (b Batch) Ended() EndReason {
+	if b.End != EndHandback {
+		return b.End
+	}
+	if n := len(b.Steps); n > 0 && b.Steps[n-1].Handback {
+		return EndHandback
+	}
+	return EndHostStep
 }
 
 // Batch is what a remote records at once: new steps and, last, its end.

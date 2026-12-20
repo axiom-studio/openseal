@@ -607,3 +607,25 @@ func TestOfferCarriesItsLeasesFrameAndAGrant(t *testing.T) {
 		t.Fatal("an offer without a grant was taken")
 	}
 }
+
+// A hand-back with no handed-back step leaves the step to the host: it is
+// never offered again, or the remote would make the same model call again.
+func TestAHandBackWithoutItsStepIsTheHostsToMake(t *testing.T) {
+	handedBack := Step{Index: 0, Handback: true}
+	for _, c := range []struct {
+		batch Batch
+		want  EndReason
+	}{
+		{Batch{End: EndHandback, Steps: []Step{handedBack}}, EndHandback},
+		{Batch{End: EndHandback}, EndHostStep},
+		{Batch{End: EndHandback, Steps: []Step{{Index: 0}}}, EndHostStep},
+		{Batch{End: EndFinished}, EndFinished},
+	} {
+		if got := c.batch.Ended(); got != c.want {
+			t.Errorf("%+v ended %s, want %s", c.batch, got, c.want)
+		}
+	}
+	if EndHostStep.OffersAgain() || EndHostStep.Valid() {
+		t.Error("a step only the host can make must stay on the host and is never sent by a remote")
+	}
+}
