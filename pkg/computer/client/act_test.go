@@ -80,7 +80,6 @@ func TestActRunsManySteps(t *testing.T) {
 func TestActStopsAtACancelledStep(t *testing.T) {
 	s, fake, confirm := newConfirmedScreen(ErrCancelled)
 	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
-	fake.captured = nil
 	result := desktopCall(t, s, workspace.OpAct, map[string]any{"steps": []map[string]any{
 		{"op": "type", "text": "see you soon"},
 		{"op": "key", "keys": "enter", "consequential": true},
@@ -96,7 +95,7 @@ func TestActStopsAtACancelledStep(t *testing.T) {
 		t.Errorf("asked = %+v", confirm.asked)
 	}
 	fake.took(t, "type see you soon")
-	if len(fake.captured) != 0 {
-		t.Error("a failed act takes no picture")
+	if result.Result != nil {
+		t.Error("a failed act answers with no picture")
 	}
 }

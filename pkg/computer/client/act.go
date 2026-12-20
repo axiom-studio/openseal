@@ -11,14 +11,15 @@ import (
 	"github.com/axiom-studio/openseal/pkg/workspace"
 )
 
-// stepPause is the pause between act's steps, a quick hand's pace: the app
-// gets to open the menu or focus the field one step acted on before the
-// next.
-const stepPause = 80 * time.Millisecond
+// stepSettleMost bounds the wait between two of act's steps for the screen
+// to hold still: long enough for a menu or dialog to open, short enough
+// that a screen that never holds still (a video) costs little.
+const stepSettleMost = 400 * time.Millisecond
 
 // act runs act's steps in order and returns how many it did. Every step is
-// checked against the last full screenshot first, so a mistyped step fails the
-// call before anything happens. A step that fails while running stops the
+// checked against the last full screenshot first, so a mistyped step fails
+// the call before anything happens. Between steps it waits for the screen
+// to hold still (settleStep). A step that fails while running stops the
 // rest: stopped says which and why, and the call still answers, with the
 // screen where it stopped. A cancelled step, or the call running out of
 // time, fails the call instead.
@@ -35,7 +36,7 @@ func (s *screenControl) act(ctx context.Context, in workspace.ActInput) (done in
 	}
 	for i, step := range in.Steps {
 		if i > 0 {
-			if err := settle(ctx, stepPause); err != nil {
+			if err := s.settleStep(ctx); err != nil {
 				return i, nil, stepError(i, total, step.Op, err, i)
 			}
 		}
@@ -150,4 +151,21 @@ func stepError(index, total int, op string, err error, done int) *bridge.CallErr
 		op = "no op"
 	}
 	return callError(failure.Code, fmt.Sprintf("Step %d of %d (%s): %s %s", index+1, total, op, failure.Message, did))
+}
+
+// settleStep waits between two of act's steps until the screen holds
+// still, so the next step acts on what the last one opened, at most
+// stepSettleMost.
+func (s *screenControl) settleStep(ctx context.Context) error {
+	if s.desktop.Screen == nil {
+		// Nothing to look at: a step without a screen is a key or text.
+		return settle(ctx, settleFirst)
+	}
+	shown, err := s.current(ctx)
+	if err != nil {
+		return err
+	}
+	width, height := fit(shown.area.Size(), changeFrame, changeFrame)
+	_, _, _, err = s.settledFrame(ctx, shown.area, width, height, stepSettleMost)
+	return err
 }

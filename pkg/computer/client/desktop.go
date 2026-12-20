@@ -625,7 +625,7 @@ func (s *screenControl) shoot(ctx context.Context, in workspace.ScreenshotInput,
 	)
 	switch {
 	case settled:
-		scaled, fp, frames, err = s.settledFrame(ctx, area, width, height)
+		scaled, fp, frames, err = s.settledFrame(ctx, area, width, height, settleMost)
 	default:
 		scaled, fp, err = s.frame(ctx, area, width, height)
 	}

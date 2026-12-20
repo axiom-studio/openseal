@@ -62,7 +62,7 @@ func TestSettledFrameWaitsForTheScreenToHoldStill(t *testing.T) {
 	s := newWaitScreen(screen, nil)
 	desktopCall(t, s, workspace.OpScreenshot, map[string]any{})
 	screen.shots = 1
-	_, fp, frames, err := s.settledFrame(t.Context(), image.Rect(0, 0, 1600, 1000), 1024, 640)
+	_, fp, frames, err := s.settledFrame(t.Context(), image.Rect(0, 0, 1600, 1000), 1024, 640, settleMost)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestSettledFrameWaitsForTheScreenToHoldStill(t *testing.T) {
 	moving := &changingScreen{frames: []uint8{0, 40, 80, 120, 160, 200, 240}}
 	m := newWaitScreen(moving, nil)
 	desktopCall(t, m, workspace.OpScreenshot, map[string]any{})
-	if _, _, frames, err := m.settledFrame(t.Context(), image.Rect(0, 0, 1600, 1000), 1024, 640); err != nil || frames > 5 {
+	if _, _, frames, err := m.settledFrame(t.Context(), image.Rect(0, 0, 1600, 1000), 1024, 640, settleMost); err != nil || frames > 5 {
 		t.Fatalf("moving screen: %d frames, %v", frames, err)
 	}
 }
