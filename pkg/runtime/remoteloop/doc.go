@@ -9,7 +9,10 @@
 // Run waits on the remote's lease. The remote Driver makes each step's
 // model call with the same rendering (modelstep.Producer), runs a step's
 // calls only when it may run all of them itself, journals each Step before
-// anything else and hands it to a write-behind Recorder. The host's Keeper
+// anything else and hands it to a write-behind Recorder. With
+// Driver.Starts a call starts as soon as its streamed arguments are
+// complete (Stream); a step that ran something that way is the remote's,
+// whatever becomes of the rest of its response. The host's Keeper
 // checks each recorded step against the frame and stores it straight into
 // the Run's session log, step row and action calls, as the loop would have
 // recorded it. A step the remote may not run is handed back before any of

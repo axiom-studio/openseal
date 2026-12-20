@@ -91,6 +91,9 @@ func RunStep(ctx context.Context, provider StepProvider, client *http.Client, bi
 	system, systemDigest := SystemPrompt(request.System, request.Tools)
 	toolsDigest := ToolsDigest(request.Tools)
 	current := NewStepBinding(provider, binding, systemDigest, toolsDigest)
+	if answerer, ok := preview.(StepAnswerer); ok {
+		answerer.Answering(provider.API(), binding.Model)
+	}
 	now := time.Now()
 	summary := request.Purpose == models.ModelStepPurposeSummary
 	call := Call{

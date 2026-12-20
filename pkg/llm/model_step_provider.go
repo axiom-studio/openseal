@@ -44,6 +44,13 @@ type Preview interface {
 	Restart(ctx context.Context) error
 }
 
+// StepAnswerer is a Preview that is told which API and model answer the
+// step before anything streams: a remote that runs calls while they stream
+// records them under that model when the response then fails.
+type StepAnswerer interface {
+	Answering(api models.ModelStepProvider, model string)
+}
+
 // noStepPreview previews nothing.
 type noStepPreview struct{}
 

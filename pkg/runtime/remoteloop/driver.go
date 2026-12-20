@@ -73,6 +73,11 @@ type Driver struct {
 	// keeps what the frame allows). A step made again on the person's
 	// later words keeps it; a journaled first step keeps its own.
 	Screen *Screen
+	// Starts, when set, lets a call start while its step's model response
+	// still streams (Stream): it reports whether the action may run with
+	// input before the whole response is in, such as anything that can be
+	// taken back. nil starts none early.
+	Starts func(action string, input map[string]interface{}) bool
 	// Log, when set, takes a line per step with where its time went.
 	Log io.Writer
 	Now func() time.Time
@@ -162,14 +167,34 @@ func (d *Driver) Run(ctx context.Context, frame *Frame) (EndReason, error) {
 		// and the driver's own.
 		timings := steptiming.New()
 		stepCtx := steptiming.With(ctx, timings)
-		out, err := producer.Produce(stepCtx, local.input(index))
-		if err != nil {
+		stream := d.stream(stepCtx, frame, &step)
+		out, err := producer.Produce(stream.with(stepCtx), local.input(index))
+		ran, results, first, journalErr := stream.stop()
+		if journalErr != nil {
+			return EndFailed, journalErr
+		}
+		switch {
+		case len(ran) > 0:
+			// Calls ran while the response streamed: the step keeps them,
+			// whatever became of the response.
+			var assistant *models.AssistantEntry
+			if err == nil {
+				assistant = out.Assistant
+			}
+			var why string
+			step.Assistant, step.Results, why = stream.settle(assistant, err, ran, results)
+			d.logf("step %d: %d call(s) started %s before the response was in", index, len(ran), d.now().Sub(first).Round(time.Millisecond))
+			if why != "" {
+				d.logf("step %d: kept only the calls that ran: %s", index, why)
+			}
+		case err != nil:
 			if ctx.Err() != nil {
 				return EndStopped, nil
 			}
 			return EndFailed, err
+		default:
+			step.Assistant = *out.Assistant
 		}
-		step.Assistant = *out.Assistant
 		made := d.now()
 		if step.Final() {
 			more, err := d.listen(ctx, frame)
@@ -281,9 +306,15 @@ func (d *Driver) resume(ctx context.Context, frame *Frame, local *session, step 
 func (d *Driver) finish(ctx context.Context, frame *Frame, local *session, step *Step) (EndReason, bool) {
 	if !step.Final() {
 		finish := finishCall(step)
-		step.Handback = finish == -2 || !runsAll(frame, step, finish)
+		// Calls that ran while the response streamed (Stream) already have
+		// their results; such a step is the remote's.
+		ran := len(step.Results)
+		step.Handback = ran == 0 && (finish == -2 || !runsAll(frame, step, finish))
 		if !step.Handback {
 			for i, call := range step.Assistant.ToolCalls {
+				if i < ran {
+					continue
+				}
 				if ctx.Err() != nil {
 					break
 				}

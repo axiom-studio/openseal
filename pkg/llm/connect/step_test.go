@@ -72,11 +72,31 @@ func TestClientStepSendsToTheBindingEndpoint(t *testing.T) {
 		Entries: []models.SessionEntryView{{ID: "u1", Sequence: 1, Type: models.SessionEntryUser, CreatedAt: time.Now(),
 			User: &models.UserEntryView{Content: []models.ContentPart{{Type: models.ContentPartText, Text: "hi"}}}}},
 	}
-	result, err := client.Step(context.Background(), request, nil)
+	preview := &answeringPreview{}
+	result, err := client.Step(context.Background(), request, preview)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if asked != 1 || auth != "Bearer agw.grant" || path != "/v1/chat/completions" || result.Assistant.Text != "Done." || result.StepID != "step-1" {
 		t.Fatalf("asked %d auth %q path %q result %+v", asked, auth, path, result)
 	}
+	// A preview that records calls by their model is told it first.
+	if preview.api != models.ModelStepProviderChat || preview.model != "m" {
+		t.Fatalf("preview told %q %q; want the chat API and model m", preview.api, preview.model)
+	}
 }
+
+type answeringPreview struct {
+	api   models.ModelStepProvider
+	model string
+}
+
+func (p *answeringPreview) Answering(api models.ModelStepProvider, model string) {
+	p.api, p.model = api, model
+}
+func (*answeringPreview) Thinking(context.Context)           {}
+func (*answeringPreview) Text(context.Context, string) error { return nil }
+func (*answeringPreview) ToolCalls(context.Context, []models.ModelToolCall) error {
+	return nil
+}
+func (*answeringPreview) Restart(context.Context) error { return nil }
