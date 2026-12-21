@@ -171,6 +171,7 @@ func (p *Producer) offer(ctx context.Context, in agentrun.StepInput) (*Offered, 
 		}
 		frame.HistoryFromMessageID = in.Binding.Prompt.HistoryFromMessageID
 		frame.HistoryMessages = in.Binding.Prompt.HistoryMessages
+		frame.FullSteps = in.Binding.Prompt.FullSteps
 	}
 	for _, tool := range req.Tools {
 		if tool.Capability == "" {

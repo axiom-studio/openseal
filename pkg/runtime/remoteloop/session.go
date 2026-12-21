@@ -75,7 +75,7 @@ func (s *session) input(index int) agentrun.StepInput {
 	binding := &agentrun.TurnRunnerBinding{
 		DeploymentID: s.frame.AgentID, DefinitionID: s.frame.DefinitionID, DefinitionVersion: s.frame.DefinitionVersion,
 		Session: path.Session,
-		Prompt:  agentrun.PromptContribution{HistoryFromMessageID: s.frame.HistoryFromMessageID, HistoryMessages: s.frame.HistoryMessages},
+		Prompt:  agentrun.PromptContribution{HistoryFromMessageID: s.frame.HistoryFromMessageID, HistoryMessages: s.frame.HistoryMessages, FullSteps: s.frame.FullSteps},
 	}
 	return agentrun.StepInput{Run: run, Step: step, Session: path.Session, Path: &path, Binding: binding, Mode: agentrun.StepModeNormal}
 }

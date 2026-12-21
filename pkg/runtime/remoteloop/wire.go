@@ -41,6 +41,9 @@ type Frame struct {
 	// window (agentrun.PromptContribution); Path is already narrowed to it.
 	HistoryFromMessageID string `json:"historyFromMessageId,omitempty"`
 	HistoryMessages      int    `json:"historyMessages,omitempty"`
+	// FullSteps is the binding's agentrun.PromptContribution.FullSteps:
+	// how many newest model steps the requests keep whole.
+	FullSteps int `json:"fullSteps,omitempty"`
 	// ActionCalls are the host's calls whose pictures Path shows.
 	ActionCalls []*models.ActionCall `json:"actionCalls,omitempty"`
 	// Actions are the tools of the remote's Skill: the ones marked Here

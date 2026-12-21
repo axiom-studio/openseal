@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -654,5 +655,38 @@ func TestDriverWritesEachStepsModelCallToolsAndPhasesAsSpansOfItsRun(t *testing.
 	// Two model steps, one tool call, a journal phase per step.
 	if got["model.step"] != 2 || got["tool"] != 1 || got["journal"] != 2 {
 		t.Fatalf("spans = %v", got)
+	}
+}
+
+// A frame's FullSteps reaches the remote's requests: steps older than the
+// newest ones render as a line each and reasoning of the newest only is
+// sent back, as the host's own steps do.
+func TestDriverKeepsOnlyTheNewestStepsWhole(t *testing.T) {
+	frame := testFrame()
+	frame.FullSteps = 2
+	_, _, _, host := drive(t, frame, &memoryJournal{}, func(n int, req models.ModelStepRequest) models.ModelStepResult {
+		if n <= 4 {
+			return modelsteptest.StepResult(req, "", keyCall(fmt.Sprintf("call-%d", n)))
+		}
+		return modelsteptest.StepResult(req, "")
+	})
+	last := host.Requests[len(host.Requests)-1]
+	if last.ReasoningSteps != 2 {
+		t.Fatalf("reasoning steps = %d, want 2", last.ReasoningSteps)
+	}
+	assistants, notes := 0, 0
+	for _, entry := range last.Entries {
+		switch entry.Type {
+		case models.SessionEntryAssistant:
+			assistants++
+		case models.SessionEntryNote:
+			notes++
+			if !strings.Contains(entry.Note.Text, "computer_key keys=ctrl+l") {
+				t.Fatalf("note = %q", entry.Note.Text)
+			}
+		}
+	}
+	if assistants != 2 || notes != 1 {
+		t.Fatalf("fifth request has %d whole steps and %d notes, want 2 and 1", assistants, notes)
 	}
 }
