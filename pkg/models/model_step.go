@@ -86,6 +86,11 @@ type ModelStepRequest struct {
 	// Routing is the Run's preference for a model the gateway picks
 	// (Automatic); nil keeps the Agent's own. It never picks a model.
 	Routing *ModelStepRouting `json:"routing,omitempty"`
+	// ReasoningSteps, when positive, replays provider reasoning of only the
+	// newest 1 to ReasoningSteps assistant entries, the boundary moving
+	// ReasoningSteps entries at a time, on APIs that allow leaving older
+	// reasoning out (Responses). The binding's FullSteps sets it.
+	ReasoningSteps int `json:"reasoningSteps,omitempty"`
 }
 
 // ModelStepRouting is a Run's routing preference for its model steps.

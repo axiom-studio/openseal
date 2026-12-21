@@ -22,6 +22,15 @@ type StepBinding struct {
 	gateway      bool   // produced through the AxiomCloud gateway
 	systemDigest string
 	toolsDigest  string
+	// reasoningSteps is the request's ReasoningSteps.
+	reasoningSteps int
+}
+
+// WithReasoningSteps is b replaying reasoning of only the newest steps
+// (models.ModelStepRequest.ReasoningSteps).
+func (b StepBinding) WithReasoningSteps(steps int) StepBinding {
+	b.reasoningSteps = steps
+	return b
 }
 
 // NewStepBinding describes a resolved provider binding for one step sent
@@ -159,6 +168,9 @@ func ReasoningCutoff(entries []models.SessionEntryView, current StepBinding, now
 			force(s)
 		}
 	}
+	// (h) the request keeps reasoning of the newest steps only, on an API
+	// that allows leaving an earlier step's out.
+	force(newestStepsCutoff(assistants, current))
 	// (e) the gateway accepts at most 128 encrypted reasoning items. The
 	// reasoning still replayed is dropped oldest first in whole blocks of
 	// half the cap, so the cutoff moves only once per 64 new items instead
@@ -168,6 +180,23 @@ func ReasoningCutoff(entries []models.SessionEntryView, current StepBinding, now
 		force(gatewayReasoningCapCutoff(assistants, current, cutoff))
 	}
 	return cutoff
+}
+
+// newestStepsCutoff is rule (h): with N = reasoningSteps and n assistant
+// entries, reasoning stays on the entries from index N*floor(n/N)-1 on:
+// the newest one always, 1 to N in all. The cutoff moves N entries at a
+// time, at the same steps where the render shortens a block of N older
+// steps (modelstep FullSteps), so it ends the cached prefix no more often.
+func newestStepsCutoff(assistants []*models.SessionEntryView, current StepBinding) int64 {
+	steps := current.reasoningSteps
+	if steps <= 0 || !current.replay.DropsOlderReasoning {
+		return 0
+	}
+	first := len(assistants)/steps*steps - 1
+	if first <= 0 {
+		return 0
+	}
+	return assistants[first-1].Sequence
 }
 
 // gatewayReasoningCapCutoff is rule (e): the cutoff that keeps the encrypted

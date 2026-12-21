@@ -590,9 +590,9 @@ func TestResponsesStepPreviewsReasoningNarrationAndCalls(t *testing.T) {
 }
 
 // Through the gateway, Responses reasoning is replayed for 23 hours and at
-// most 128 encrypted items at a time.
+// most 128 encrypted items at a time; older steps' reasoning may be left out.
 func TestResponsesStepReplayRules(t *testing.T) {
-	want := llm.ReplayRules{GatewayTTL: 23 * time.Hour, GatewayEncryptedCap: 128}
+	want := llm.ReplayRules{GatewayTTL: 23 * time.Hour, GatewayEncryptedCap: 128, DropsOlderReasoning: true}
 	if got := (Responses{}).Replay(); got != want {
 		t.Fatalf("replay rules = %+v, want %+v", got, want)
 	}

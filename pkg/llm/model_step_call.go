@@ -90,7 +90,7 @@ type stepCorrections struct {
 func RunStep(ctx context.Context, provider StepProvider, client *http.Client, binding Binding, request models.ModelStepRequest, preview Preview, started time.Time) (*models.ModelStepResult, error) {
 	system, systemDigest := SystemPrompt(request.System, request.Tools)
 	toolsDigest := ToolsDigest(request.Tools)
-	current := NewStepBinding(provider, binding, systemDigest, toolsDigest)
+	current := NewStepBinding(provider, binding, systemDigest, toolsDigest).WithReasoningSteps(request.ReasoningSteps)
 	if answerer, ok := preview.(StepAnswerer); ok {
 		answerer.Answering(provider.API(), binding.Model)
 	}

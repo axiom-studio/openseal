@@ -33,9 +33,12 @@ const (
 func (Responses) API() models.ModelStepProvider { return models.ModelStepProviderResponses }
 
 // Replay: the gateway keeps Responses provenance for a while and takes a
-// bounded number of encrypted reasoning items.
+// bounded number of encrypted reasoning items. With store=false each
+// reasoning item is sent back by the caller, and a step without its own
+// renders neutrally (function calls without item ids), so older steps'
+// reasoning may be left out.
 func (Responses) Replay() llm.ReplayRules {
-	return llm.ReplayRules{GatewayTTL: stepGatewayReasoningTTL, GatewayEncryptedCap: stepGatewayEncryptedReasoningCap}
+	return llm.ReplayRules{GatewayTTL: stepGatewayReasoningTTL, GatewayEncryptedCap: stepGatewayEncryptedReasoningCap, DropsOlderReasoning: true}
 }
 
 // OutputCap keeps the shared cap; 0 leaves the call to the provider default.

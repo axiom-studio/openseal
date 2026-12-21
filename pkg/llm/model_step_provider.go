@@ -120,6 +120,10 @@ type ReplayRules struct {
 	// CurrentExchangeOnly: reasoning is replayed only after the last user
 	// entry.
 	CurrentExchangeOnly bool
+	// DropsOlderReasoning: the API takes reasoning of only some steps of an
+	// exchange, so a request may leave the older ones out
+	// (ModelStepRequest.ReasoningSteps).
+	DropsOlderReasoning bool
 }
 
 // Failure codes produced by the adapters themselves.

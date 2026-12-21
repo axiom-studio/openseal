@@ -17,7 +17,7 @@ var entriesTestNow = time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
 // stepReplayRules are the replay rules each provider API's adapter reports.
 var stepReplayRules = map[models.ModelStepProvider]ReplayRules{
 	models.ModelStepProviderAnthropic: {GatewayDropsAll: true, SignsPrefix: true},
-	models.ModelStepProviderResponses: {GatewayTTL: 23 * time.Hour, GatewayEncryptedCap: 128},
+	models.ModelStepProviderResponses: {GatewayTTL: 23 * time.Hour, GatewayEncryptedCap: 128, DropsOlderReasoning: true},
 	models.ModelStepProviderChat:      {CurrentExchangeOnly: true},
 }
 
@@ -220,6 +220,40 @@ func TestReasoningCutoffGatewayCapMovesInBlocks(t *testing.T) {
 	// moves at 132, 196 and 260 items.
 	if want := []int64{0, 17, 33, 49}; !slices.Equal(cutoffs, want) {
 		t.Fatalf("cutoffs = %v, want %v", cutoffs, want)
+	}
+}
+
+// With ReasoningSteps N only the newest 1 to N steps replay their
+// reasoning, the cutoff moving N steps at a time; an API that needs every
+// step's reasoning (Chat, for Gemini's thought signatures) keeps it all.
+func TestReasoningCutoffKeepsTheNewestSteps(t *testing.T) {
+	current := entriesTestBinding(models.ModelStepProviderResponses).WithReasoningSteps(3)
+	entries := []models.SessionEntryView{userView(1)}
+	var cutoffs []int64
+	for seq := int64(2); seq < 2+10; seq++ {
+		entries = append(entries, assistantView(seq, current, func(a *models.AssistantEntry) { a.Native = responsesNative(1) }))
+		cutoff := ReasoningCutoff(entries, current, entriesTestNow, false)
+		kept := 0
+		for _, entry := range entries {
+			if entry.Assistant != nil && entry.Sequence > cutoff {
+				kept++
+			}
+		}
+		if kept < 1 || kept > 3 || cutoff >= seq {
+			t.Fatalf("%d steps: cutoff %d keeps %d", seq-1, cutoff, kept)
+		}
+		cutoffs = append(cutoffs, cutoff)
+	}
+	// Steps 1-2 keep all; from 3 steps on reasoning starts at step 3, 6, 9.
+	if want := []int64{0, 0, 3, 3, 3, 6, 6, 6, 9, 9}; !slices.Equal(cutoffs, want) {
+		t.Fatalf("cutoffs = %v, want %v", cutoffs, want)
+	}
+	chat := entriesTestBinding(models.ModelStepProviderChat).WithReasoningSteps(3)
+	for i := 1; i < len(entries); i++ {
+		entries[i].Assistant.Provider = models.ModelStepProviderChat
+	}
+	if got := ReasoningCutoff(entries[1:], chat, entriesTestNow, false); got != 0 {
+		t.Fatalf("chat cutoff = %d, want 0", got)
 	}
 }
 

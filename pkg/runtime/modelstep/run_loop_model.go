@@ -353,6 +353,7 @@ func (p *Producer) render(ctx context.Context, in agentrun.StepInput, prepared m
 	}
 	if in.Binding != nil {
 		opts.FullSteps = in.Binding.Prompt.FullSteps
+		req.ReasoningSteps = in.Binding.Prompt.FullSteps
 	}
 	if p.Media.ImageInput != nil {
 		opts.ImageInput = p.Media.ImageInput(ctx, in, req)
