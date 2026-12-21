@@ -26,6 +26,10 @@ func TestReflexRunMayFinishWithoutAnswer(t *testing.T) {
 	if len(binding.Prompt.Sections) != 1 || binding.Prompt.Sections[0].ID != sectionID {
 		t.Fatalf("sections = %#v", binding.Prompt.Sections)
 	}
+	// A long Run's older steps go to the model as a line each.
+	if binding.Prompt.FullSteps != 3 {
+		t.Fatalf("full steps = %d, want 3", binding.Prompt.FullSteps)
+	}
 }
 
 func TestStandardRunKeepsItsAnswer(t *testing.T) {

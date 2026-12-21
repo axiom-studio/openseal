@@ -35,7 +35,7 @@ const (
 		"Give that act an expect saying what the screen surely shows once it worked (the app's window focused, a window open or gone, a region of the screenshot that changed or must stay as it was) and done true: the computer checks expect itself and the run ends with no further look; you hear back only when a step failed or expect didn't hold. " +
 		"Set done true on whichever call completes the request, instead of a separate finish; leave it out only when what to do next depends on something you can't state in expect. " +
 		"When you hear back, answer the same way: one act with what is left, its expect and done; go on like that until the whole request is done, however many steps, batching repeats (duplicate, array, copy and paste), and stop only when it truly can't be done or the person stops you. " +
-		"Earlier requests in the chat are done: their act calls say what was done; don't redo or check them. " +
+		"Earlier requests in the chat are done: their act calls, or the lines listing earlier steps, say what was done; don't redo or check them. " +
 		"When a \"" + computer.ScreenAtStart + "\" message follows the request, it is the computer's screen as you started (the focused window, the other windows and, when attached, a screenshot whose pixels clicks use): act on it; screenshot only zooms into part of the last full one. " +
 		"When the run context says which computer the person is talking from, that is the computer: leave computer out of your calls and act on it. " +
 		"Open an app, or switch to one already open, with launch and its name: one call, never the launcher, the window switcher or typing its name. To only open it, call launch with done true, with no wait_for after it. " +
@@ -67,6 +67,11 @@ type Config struct {
 	// HistoryMessages is how many of the newest chat messages the steps
 	// read, with what followed each.
 	HistoryMessages int
+	// FullSteps is how many of the newest model steps the requests keep
+	// whole (agentrun.PromptContribution.FullSteps): older ones become a
+	// line each and only the newest steps' reasoning is sent back, so a
+	// long Run's request stays small enough to go out in one round trip.
+	FullSteps int
 	// ContextSections are the run_context sections the Run gets.
 	ContextSections []string
 	// Remote, when set, lets the Run's steps run on the computer the
@@ -86,6 +91,7 @@ func DefaultConfig() Config {
 		ComputerActions: []string{computer.Screenshot, computer.Click, computer.Move, computer.Drag, computer.Scroll,
 			computer.Type, computer.Key, computer.Launch, computer.Act, workspace.OpWaitFor},
 		HistoryMessages: 3,
+		FullSteps:       3,
 		ContextSections: []string{conversation.ContextSectionRespondTo, conversation.ContextSectionReplyParent, conversation.ContextSectionWorkMachine},
 	}
 }
@@ -118,6 +124,7 @@ func (m Module) Attach(trigger *models.ChannelMessage, _ *models.CallSession, bi
 	binding.Prompt.Sections = []models.ModelStepSystemSection{{ID: sectionID, Title: sectionTitle, Text: sectionText}}
 	binding.Prompt.OwnPromptOnly = true
 	binding.Prompt.HistoryMessages = m.config.HistoryMessages
+	binding.Prompt.FullSteps = m.config.FullSteps
 	binding.Prompt.ContextSections = append([]string{}, m.config.ContextSections...)
 	binding.SpokenUpdates = nil
 	if m.config.Remote != nil && binding.Producer != nil {
