@@ -43,6 +43,8 @@ import (
 //     result of its supersession group with a picture replaces it; an
 //     earlier or replaced one's pictures are left out and its text stays,
 //     so old screens neither mislead nor pile up in the prompt.
+//   - R6: with FullSteps, older model steps render as one line each
+//     (loop_step_notes.go).
 //   - Compactions render CompactionSummaryText.
 //
 // View sequences are render positions, not stored sequences: a forked path
@@ -120,6 +122,10 @@ type SessionRenderOptions struct {
 	// either those render as unavailable.
 	ChatFiles ChatFileReader
 	Run       *models.AgentRun
+	// FullSteps, when positive, keeps the newest FullSteps to 2*FullSteps-1
+	// model steps whole and renders each older one as a line of a note
+	// (loop_step_notes.go).
+	FullSteps int
 }
 
 // HistoryFrom is path from the user entry of messageID on, without the
@@ -180,12 +186,6 @@ func ProjectSessionPath(ctx context.Context, path *models.AgentSessionPath, opts
 	if path == nil {
 		return nil, nil
 	}
-	r := &sessionRenderer{opts: opts, images: map[string]*renderedImage{}, superseded: supersededToolResults(path.Entries),
-		observation: newestObservation(path.Entries), screens: supersededObservations(path.Entries)}
-	if path.Session != nil {
-		r.scope = path.Session.Scope
-	}
-
 	// Tool entries by owning step and call id (R1/R3). Directive entries have
 	// no step and no assistant, so they never render.
 	tools := make(map[string]*models.SessionEntry)
@@ -197,6 +197,13 @@ func ProjectSessionPath(ctx context.Context, path *models.AgentSessionPath, opts
 		if _, seen := tools[key]; !seen {
 			tools[key] = entry
 		}
+	}
+	superseded := supersededToolResults(path.Entries)
+	r := &sessionRenderer{opts: opts, images: map[string]*renderedImage{}, superseded: superseded,
+		observation: newestObservation(path.Entries), screens: supersededObservations(path.Entries),
+		shortened: shortenedSteps(path.Entries, tools, superseded, opts.FullSteps)}
+	if path.Session != nil {
+		r.scope = path.Session.Scope
 	}
 
 	segment := renderSegmentIndex(path)
@@ -214,9 +221,9 @@ func ProjectSessionPath(ctx context.Context, path *models.AgentSessionPath, opts
 			return nil, err
 		}
 		if compaction != nil && renderBeforeCompaction(entry, path.Compaction, segment) {
-			kept = append(kept, views...)
+			kept = appendViews(kept, views)
 		} else {
-			later = append(later, views...)
+			later = appendViews(later, views)
 		}
 	}
 
@@ -285,6 +292,9 @@ type sessionRenderer struct {
 	// screens are the observations whose pictures a later tool result
 	// replaced (supersededObservations).
 	screens map[string]bool
+	// shortened are the assistant entries whose steps render as a line
+	// (shortenedSteps).
+	shortened map[string]bool
 }
 
 // entry renders one non-tool entry; an assistant entry brings its tool group.
@@ -318,6 +328,9 @@ func (r *sessionRenderer) entry(ctx context.Context, entry *models.SessionEntry,
 	case models.SessionEntryAssistant:
 		if entry.Assistant == nil {
 			return nil, fmt.Errorf("%w: assistant entry %s has no payload", models.ErrInvalidSessionEntry, entry.ID)
+		}
+		if r.shortened[entry.ID] {
+			return []models.SessionEntryView{stepNoteView(entry, tools)}, nil
 		}
 		assistant := *entry.Assistant
 		assistant.Limits = nil

@@ -627,6 +627,10 @@ const (
 	// NoteSubagent reports that a background subagent ended (finished,
 	// failed or was stopped) to the Run that started it.
 	NoteSubagent NoteKind = "subagent"
+	// NoteStepsShortened is a view-only note: the render (modelstep
+	// FullSteps) writes older model steps as one line each. It is never
+	// stored, so Valid does not accept it.
+	NoteStepsShortened NoteKind = "steps_shortened"
 )
 
 func (k NoteKind) Valid() bool {

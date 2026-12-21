@@ -24,6 +24,11 @@ type PromptContribution struct {
 	// read at the n-th newest channel message instead, if that is later:
 	// a quick Run reads the last few exchanges, not the whole chat.
 	HistoryMessages int
+	// FullSteps, when positive, keeps only the newest FullSteps to
+	// 2*FullSteps-1 model steps whole in the request: each older step (its
+	// reply, tool calls and results) renders as one line of a note. The
+	// stored session is unchanged (modelstep.SessionRenderOptions.FullSteps).
+	FullSteps int
 	// OwnPromptOnly sends only this contribution and the kernel's sections
 	// as the system: no Agent persona or Skill instructions from the claim.
 	OwnPromptOnly bool

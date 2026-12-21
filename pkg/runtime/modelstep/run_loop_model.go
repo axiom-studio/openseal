@@ -351,6 +351,9 @@ func (p *Producer) render(ctx context.Context, in agentrun.StepInput, prepared m
 		Artifacts: p.Media.Artifacts, Content: p.Media.Content, Actions: p.sessions,
 		ChatFiles: p.Media.ChatFiles, Run: in.Run,
 	}
+	if in.Binding != nil {
+		opts.FullSteps = in.Binding.Prompt.FullSteps
+	}
 	if p.Media.ImageInput != nil {
 		opts.ImageInput = p.Media.ImageInput(ctx, in, req)
 	}
